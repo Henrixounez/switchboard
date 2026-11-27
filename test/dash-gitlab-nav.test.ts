@@ -170,7 +170,7 @@ test('gitlab nav: session-only keys do nothing on a GitLab line but say so, writ
   const gl = tabTargets(lines());
   for (const writeActions of [false, true]) {
     const onGl: UiState = { ...onTab(gl, 'mr:' + PROJECT + '!219'), selectedId: 'id-3', writeActions };
-    for (const k of ['p', 's', 'm', 'c', 'M', 'z', 'Z', 'R', 't']) {
+    for (const k of ['p', 's', 'C', 'c', 'M', 'z', 'Z', 'R', 't']) {
       const r = press(onGl, gl, k);
       assert.equal(r.action, null, k + ' returns no action');
       assert.equal(r.ui.prompt, null, k + ' opens no prompt');

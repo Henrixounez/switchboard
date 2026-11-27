@@ -26,6 +26,10 @@ export interface SettingDef {
   /** Setting it to this value first asks y/N (it enables something with side effects). */
   confirmOn?: unknown;
   confirm?: string;
+  /** The screen's heading above this setting (first of a run): "Projects" for the per-project pins. */
+  section?: string;
+  /** Shown instead of the id (a project pin's id is "pin:<path>", its label the project path). */
+  label?: string;
 }
 
 const def = (id: string, kind: SettingDef['kind'], defv: unknown, desc: string, more: Partial<SettingDef> = {}): SettingDef => ({ id, path: id.split('.'), kind, def: defv, desc, ...more });
@@ -49,7 +53,28 @@ export const SETTINGS: SettingDef[] = [
   }),
 ];
 
-export const findSetting = (id: string): SettingDef | undefined => SETTINGS.find((d) => d.id === id);
+export const findSetting = (id: string, defs: readonly SettingDef[] = SETTINGS): SettingDef | undefined => defs.find((d) => d.id === id);
+
+/** A GitLab project with a local checkout: its config key (the main checkout, "~" kept) and its path on GitLab. */
+export interface KnownProject { key: string; projectPath: string }
+
+/** The setting id of a project's pin: case-insensitive, like GitLab paths. */
+export const pinId = (projectPath: string): string => 'pin:' + projectPath.toLowerCase();
+
+/** One bool per known project, writing projects[<checkout>].gitlab.pinned (false removes the key, and a block left empty). */
+export function projectPinDefs(known: readonly KnownProject[]): SettingDef[] {
+  return known.map((p, i) => ({
+    id: pinId(p.projectPath), path: ['projects', p.key, 'gitlab', 'pinned'], kind: 'bool', def: false, label: p.projectPath,
+    desc: 'pinned: listed in the GitLab tab with 0 open MRs, its default branch read first',
+    note: 'projects["' + p.key + '"].gitlab.pinned · P on the project\'s lines in the GitLab tab toggles it too',
+    ...(i === 0 ? { section: 'Projects' } : {}),
+  }));
+}
+
+/** The settings screen's list: the curated keys, then one pin per known project. */
+export function settingDefs(known: readonly KnownProject[] = []): SettingDef[] {
+  return [...SETTINGS, ...projectPinDefs(known)];
+}
 
 export function getAt(obj: unknown, path: readonly string[]): unknown {
   let cur = obj;
@@ -73,9 +98,9 @@ export function isValid(d: SettingDef, v: unknown): boolean {
 const inRange = (d: SettingDef, n: number): boolean => (d.min === undefined || n >= d.min) && (d.max === undefined || n <= d.max);
 
 /** The value in effect for each curated key: the config's, else the default (a value of the wrong type or range counts as unset, as the readers treat it). */
-export function settingValues(cfg: unknown): Record<string, unknown> {
+export function settingValues(cfg: unknown, defs: readonly SettingDef[] = SETTINGS): Record<string, unknown> {
   const out: Record<string, unknown> = {};
-  for (const d of SETTINGS) {
+  for (const d of defs) {
     const v = getAt(cfg, d.path);
     out[d.id] = isValid(d, v) ? v : d.def;
   }

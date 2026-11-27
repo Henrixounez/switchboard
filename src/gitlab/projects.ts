@@ -22,6 +22,33 @@ export function gitlabProjects(cfg: Pick<Config, 'projects'>, read: (cwd: string
   return out;
 }
 
+/**
+ * Every GitLab project with a local checkout the dashboard knows: the config's projects (their key kept as written), then the
+ * main checkouts of the given session cwds ("~/…" keys). One entry per GitLab path; the settings screen pins them.
+ */
+export function knownProjects(cfg: Pick<Config, 'projects'>, cwds: readonly string[], read: (cwd: string) => GitFs | null = readGitFs): Array<{ key: string; projectPath: string }> {
+  const out: Array<{ key: string; projectPath: string; root: string }> = [];
+  const has = (pp: string, root: string) => out.some((p) => p.projectPath.toLowerCase() === pp.toLowerCase() || p.root === root);
+  const add = (key: string, root: string, g: GitFs | null, forced: boolean) => {
+    const pp = projectPathOf(g?.originUrl ?? null);
+    if (!pp || has(pp, root) || !(forced || /gitlab/i.test(g?.originUrl ?? ''))) return;
+    out.push({ key, projectPath: pp, root });
+  };
+  for (const [key, pc] of Object.entries(cfg.projects ?? {})) {
+    const root = expandHome(key).replace(/\/+$/, '');
+    try { const g = read(root); add(key, g?.mainRoot ?? root, g, !!pc?.gitlab || pc?.forge === 'gitlab'); } catch { /* unreadable checkout */ }
+  }
+  for (const cwd of cwds) {
+    try {
+      const g = read(cwd);
+      if (!g?.mainRoot) continue;
+      const h = homedir();
+      add(g.mainRoot.startsWith(h + '/') ? '~' + g.mainRoot.slice(h.length) : g.mainRoot, g.mainRoot, g, false);
+    } catch { /* not a checkout */ }
+  }
+  return out.map(({ key, projectPath }) => ({ key, projectPath }));
+}
+
 export function projectFor(list: GitlabProject[], projectPath: string): GitlabProject | null {
   const pp = projectPath.toLowerCase();
   return list.find((p) => p.projectPath.toLowerCase() === pp) ?? null;

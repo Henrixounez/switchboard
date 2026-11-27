@@ -18,6 +18,7 @@ import { titleSequence } from '../title.ts';
 import { writeKick } from '../gitlab/cache.ts';
 import { findBin } from '../project/forge.ts';
 import { ensureWatcher } from '../notify/spawn-watcher.ts';
+import { appendLinks, hookLinks } from '../gitlab/links.ts';
 
 export interface HookDeps {
   now?: () => number;
@@ -144,6 +145,15 @@ export function handleHook(eventName: string, stdin: string, opts: { title: bool
 
     // before the cheap early return below: a second push while already shipping changes no phase but still needs the poll
     if (next.phaseData?.pushedAt === now && prev?.phaseData?.pushedAt !== now) (deps.onShip ?? (env.SWITCHBOARD_NO_SPAWN === '1' ? () => {} : defaultOnShip))(now);
+
+    // the link ledger: an MR this Bash call created or pushed (its output, read only for git push / glab mr create). Code Mode's
+    // inner calls and sub-agents' calls arrive here too, as Bash under the parent's session_id.
+    if (eventName === 'PostToolUse') {
+      const links = hookLinks(id, payload, now);
+      if (links.length) {
+        try { appendLinks(links); } catch (e) { logError('links', e); }
+      }
+    }
 
     // PostToolUse runs on every tool call and is synchronous once we own the tab title, so it must be cheap:
     // no event log, no notification run. Only the heartbeat that stuck detection reads (written above) is kept.

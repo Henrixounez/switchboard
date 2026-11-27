@@ -458,12 +458,12 @@ test('menu: the highlight is a command, not an index: entries coming and going u
     for (let i = 0; i < n; i++) u = reduceDash(u, { t: 'down' }, ctxOf([red], u), NOW).ui;
     return u;
   };
-  // ci:comments is the seventh entry while the brief entry exists, the sixth once the job stops being red (set phase… is the second, rename… the third)
-  const onComments = open(6);
+  // ci:comments is the eighth entry while the brief entry exists, the seventh once the job stops being red (set phase… is the second, rename… the third, link an MR… the sixth)
+  const onComments = open(7);
   assert.equal(onComments.menu?.cmd, 'ci:comments');
   assert.deepEqual(reduceDash(onComments, { t: 'enter' }, ctxOf([noJob], onComments), NOW).action, { t: 'ci', id: 'id-1', kind: 'comments' }, 'the index slid, the highlighted command did not');
   // the highlighted entry itself vanishes: enter runs nothing, re-highlights the first, the next enter runs that
-  const onBrief = open(5);
+  const onBrief = open(6);
   assert.equal(onBrief.menu?.cmd, 'ci:brief');
   const gone = reduceDash(onBrief, { t: 'enter' }, ctxOf([noJob], onBrief), NOW);
   assert.equal(gone.action, null, 'nothing runs on the keypress that found the entry gone');
@@ -528,7 +528,7 @@ test('columns: ✋ and ● rows share one glyph column, titles and ages line up,
     row(sess(3, 'charlie', 'done')),
   ];
   const k = rowCols(rows);
-  assert.deepEqual(k, { numW: 1, glyphW: 2, phaseW: 2, ageW: 2, mr: false }, 'a ✋ row makes the glyph cell 2 wide; no MR, 1-digit numbers, 2-char ages');
+  assert.deepEqual(k, { numW: 1, glyphW: 2, phaseW: 2, ageW: 2, mr: false, mrW: 1 }, 'a ✋ row makes the glyph cell 2 wide; no MR, 1-digit numbers, 2-char ages');
   const lines = rows.map((r) => rowLine(r, false, 60, plain, { cols: k, beside: true }));
   assert.equal(new Set(lines.map((l, i) => colOf(l, ['alpha', 'bravo', 'charlie'][i]))).size, 1, 'the titles start in one column: ' + lines.join('|'));
   assert.equal(new Set(lines.map((l) => colOf(l, '4m'))).size, 1, 'the ages start in one column');
@@ -550,7 +550,7 @@ test('columns: the MR column exists only when a shown row has an MR, 2-digit num
   const b = row(sess(10, 'bravo', 'working', { ageMs: 22 * 3600_000 + 11 * 60_000 }), { ci: ci(7, 'bad', { red: true }) });
   assert.equal(rowCols([a]).mr, false);
   const k = rowCols([a, b]);
-  assert.deepEqual(k, { numW: 2, glyphW: 1, phaseW: 0, ageW: 3, mr: true });
+  assert.deepEqual(k, { numW: 2, glyphW: 1, phaseW: 0, ageW: 3, mr: true, mrW: 1 });
   const la = rowLine(a, false, 50, plain, { cols: k, beside: true });
   const lb = rowLine(b, false, 50, plain, { cols: k, beside: true });
   assert.match(la, /^ {3} 9 ● alpha {2,} 4m {3}$/, 'the age right-aligns in its 3-wide cell and the empty MR cell stays: ' + la);

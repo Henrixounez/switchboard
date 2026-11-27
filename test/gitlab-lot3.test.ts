@@ -291,9 +291,9 @@ test('proof token: warned from 30 days before the configured expiry, EXPIRED aft
   assert.equal(proofTokenDays(undefined, 30, T), null);
 });
 
-test('master health: pipelines that end on manual jobs are green-with-manual, not red', () => {
+test('master health: pipelines blocked on manual jobs are healthy ⏸ (tone ok), not ✓ nor red', () => {
   const h = masterHealth(parseMasterPipelines(json('pipelines-master5.real.json')));
-  assert.deepEqual([h.glyphs, h.tone, h.manual], ['✓ ✓ ✓ ✓ ✓', 'ok', true]);
+  assert.deepEqual([h.glyphs, h.tone, h.manual], ['⏸ ⏸ ⏸ ⏸ ⏸', 'ok', true]);
   const red = parseMasterPipelines(json('pipelines-master5.real.json'));
   red[0].status = 'failed';
   assert.equal(masterHealth(red).tone, 'bad');
@@ -472,7 +472,7 @@ test('section: master health, manual jobs (a reminder), token warning and an ove
   });
   const p = project({ proof: { job: 'gate:mr-proof', artifact: 'mr-proof.txt', tokenName: 'CI_PROOF_TOKEN', tokenExpires: '2027-11-10', warnDays: 30 } });
   const lines = gitlabSection({ projects: {}, gitlab: DEFAULT_GITLAB }, Date.parse('2027-10-20T10:00:00Z'), { projects: [p], fleet: null }).map((l) => l.text);
-  assert.ok(lines.includes('lokki-caisse master ✓ ✓ ✓ ✓ ✓  (✓ = green; ends on manual steps)'));
+  assert.ok(lines.includes('lokki-caisse master ⏸ ⏸ ⏸ ⏸ ⏸  (⏸ = green, waiting on a manual step)'));
   assert.ok(lines.some((l) => /manual waiting on master #1336: build:ios:preview \(optional\), approve:staging — play it yourself/.test(l)));
   assert.ok(lines.some((l) => /CI_PROOF_TOKEN expires 2027-11-10 \(in 21 days\)/.test(l)));
 });

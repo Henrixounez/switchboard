@@ -1,0 +1,28 @@
+[
+ {
+  "id": 1708895221,
+  "iid": 14518,
+  "ref": "v1.236.0",
+  "sha": "6bd97878800e05cc4b0cc16bd41a77028ceacdcb",
+  "created_at": "2026-11-27T08:37:42.869Z",
+  "updated_at": "2026-11-27T08:38:40.015Z",
+  "status": "success",
+  "environment": {
+   "id": 31368206,
+   "name": "prod",
+   "slug": "prod"
+  },
+  "deployable": {
+   "id": 18422304700,
+   "status": "success",
+   "stage": "deploy",
+   "name": "deploy:api:prod:legacy",
+   "ref": "v1.236.0",
+   "tag": true,
+   "allow_failure": false,
+   "started_at": "2026-11-27T08:37:44.366Z",
+   "finished_at": "2026-11-27T08:38:38.634Z",
+   "duration": 54.268418
+  }
+ }
+]

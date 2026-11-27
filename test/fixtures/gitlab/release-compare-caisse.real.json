@@ -1,0 +1,127 @@
+{
+ "commit": {
+  "id": "f0caaff3171e637577b666a151ac446a833da8ab",
+  "short_id": "f0caaff3",
+  "created_at": "2026-11-27T15:00:00.000+00:00",
+  "parent_ids": [
+   "ae26bca3f70256c4b640eb05f835bcc3a63bc86e"
+  ],
+  "title": "feat(ci): run the whole-tree specs CI runs when a pre-push touches what they scan",
+  "message": "feat(ci): run the whole-tree specs CI runs when a pre-push touches what they scan\n",
+  "author_name": "Henri Xounez",
+  "author_email": "redacted@example.invalid",
+  "authored_date": "2026-11-27T15:00:00.000+00:00",
+  "committer_name": "Henri Xounez",
+  "committer_email": "redacted@example.invalid",
+  "committed_date": "2026-11-27T15:00:00.000+00:00",
+  "web_url": "https://gitlab.com/lokki-app/lokki-caisse/-/commit/f0caaff3171e637577b666a151ac446a833da8ab"
+ },
+ "commits": [
+  {
+   "id": "7763ba57d840ea538c71b3b27d8c014492ce86c7",
+   "short_id": "7763ba57",
+   "created_at": "2026-11-27T10:08:40.000+01:00",
+   "parent_ids": [
+    "d06534a8ee8907ecb6aa210acffb8337349b35e7"
+   ],
+   "title": "fix(desktop): move the refund payment correction to the règlement heading and stop the Z panel stacking two rules",
+   "message": "fix(desktop): move the refund payment correction to the règlement heading and stop the Z panel stacking two rules\n",
+   "author_name": "Henrixounez",
+   "author_email": "redacted@example.invalid",
+   "authored_date": "2026-11-27T10:08:40.000+01:00",
+   "committer_name": "Henrixounez",
+   "committer_email": "redacted@example.invalid",
+   "committed_date": "2026-11-27T10:08:40.000+01:00",
+   "web_url": "https://gitlab.com/lokki-app/lokki-caisse/-/commit/7763ba57d840ea538c71b3b27d8c014492ce86c7"
+  },
+  {
+   "id": "bbd169b6ff5be0d3353e03ee082be423d3719c48",
+   "short_id": "bbd169b6",
+   "created_at": "2026-11-27T11:17:59.000+01:00",
+   "parent_ids": [
+    "7763ba57d840ea538c71b3b27d8c014492ce86c7"
+   ],
+   "title": "chore(admin-web): stop tracking next-env.d.ts and regenerate it before the typecheck",
+   "message": "chore(admin-web): stop tracking next-env.d.ts and regenerate it before the typecheck\n",
+   "author_name": "Henrixounez",
+   "author_email": "redacted@example.invalid",
+   "authored_date": "2026-11-27T11:17:59.000+01:00",
+   "committer_name": "Henrixounez",
+   "committer_email": "redacted@example.invalid",
+   "committed_date": "2026-11-27T11:17:59.000+01:00",
+   "web_url": "https://gitlab.com/lokki-app/lokki-caisse/-/commit/bbd169b6ff5be0d3353e03ee082be423d3719c48"
+  },
+  {
+   "id": "f06b9dd4f430b54d5f6ae320ea2095a06f8ad04c",
+   "short_id": "f06b9dd4",
+   "created_at": "2026-11-27T11:36:28.000+00:00",
+   "parent_ids": [
+    "bbd169b6ff5be0d3353e03ee082be423d3719c48"
+   ],
+   "title": "test(infra): rebalance the till e2e shards from measured timings, run the API integration suite on three pods and drop fsync on the e2e databases",
+   "message": "test(infra): rebalance the till e2e shards from measured timings, run the API integration suite on three pods and drop fsync on the e2e databases\n",
+   "author_name": "Henri Xounez",
+   "author_email": "redacted@example.invalid",
+   "authored_date": "2026-11-27T11:36:28.000+00:00",
+   "committer_name": "Henri Xounez",
+   "committer_email": "redacted@example.invalid",
+   "committed_date": "2026-11-27T11:36:28.000+00:00",
+   "web_url": "https://gitlab.com/lokki-app/lokki-caisse/-/commit/f06b9dd4f430b54d5f6ae320ea2095a06f8ad04c"
+  },
+  {
+   "id": "dc3eff4e01ad653cae27d190ddd98b7a7c180168",
+   "short_id": "dc3eff4e",
+   "created_at": "2026-11-27T12:45:36.000+01:00",
+   "parent_ids": [
+    "f06b9dd4f430b54d5f6ae320ea2095a06f8ad04c"
+   ],
+   "title": "feat(e2e): pick the till specs of the touched area with pnpm e2e:affected",
+   "message": "feat(e2e): pick the till specs of the touched area with pnpm e2e:affected\n",
+   "author_name": "Henrixounez",
+   "author_email": "redacted@example.invalid",
+   "authored_date": "2026-11-27T12:43:56.000+01:00",
+   "committer_name": "Henrixounez",
+   "committer_email": "redacted@example.invalid",
+   "committed_date": "2026-11-27T12:45:36.000+01:00",
+   "web_url": "https://gitlab.com/lokki-app/lokki-caisse/-/commit/dc3eff4e01ad653cae27d190ddd98b7a7c180168"
+  },
+  {
+   "id": "ae26bca3f70256c4b640eb05f835bcc3a63bc86e",
+   "short_id": "ae26bca3",
+   "created_at": "2026-11-27T14:20:53.000+00:00",
+   "parent_ids": [
+    "dc3eff4e01ad653cae27d190ddd98b7a7c180168"
+   ],
+   "title": "test(desktop): share the module registry across 352 more unit specs and restore the globals they touch",
+   "message": "test(desktop): share the module registry across 352 more unit specs and restore the globals they touch\n",
+   "author_name": "Henri Xounez",
+   "author_email": "redacted@example.invalid",
+   "authored_date": "2026-11-27T14:20:53.000+00:00",
+   "committer_name": "Henri Xounez",
+   "committer_email": "redacted@example.invalid",
+   "committed_date": "2026-11-27T14:20:53.000+00:00",
+   "web_url": "https://gitlab.com/lokki-app/lokki-caisse/-/commit/ae26bca3f70256c4b640eb05f835bcc3a63bc86e"
+  },
+  {
+   "id": "f0caaff3171e637577b666a151ac446a833da8ab",
+   "short_id": "f0caaff3",
+   "created_at": "2026-11-27T15:00:00.000+00:00",
+   "parent_ids": [
+    "ae26bca3f70256c4b640eb05f835bcc3a63bc86e"
+   ],
+   "title": "feat(ci): run the whole-tree specs CI runs when a pre-push touches what they scan",
+   "message": "feat(ci): run the whole-tree specs CI runs when a pre-push touches what they scan\n",
+   "author_name": "Henri Xounez",
+   "author_email": "redacted@example.invalid",
+   "authored_date": "2026-11-27T15:00:00.000+00:00",
+   "committer_name": "Henri Xounez",
+   "committer_email": "redacted@example.invalid",
+   "committed_date": "2026-11-27T15:00:00.000+00:00",
+   "web_url": "https://gitlab.com/lokki-app/lokki-caisse/-/commit/f0caaff3171e637577b666a151ac446a833da8ab"
+  }
+ ],
+ "diffs": [],
+ "compare_timeout": false,
+ "compare_same_ref": false,
+ "web_url": "https://gitlab.com/lokki-app/lokki-caisse/-/compare/d06534a8ee8907ecb6aa210acffb8337349b35e7...f0caaff3171e637577b666a151ac446a833da8ab"
+}

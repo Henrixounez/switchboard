@@ -1,0 +1,15 @@
+[
+ {
+  "id": 575941474,
+  "iid": 9747,
+  "project_id": 75951082,
+  "title": "[BEL 2.0] Donner un lien à chaque famille de produits (rayon)",
+  "state": "merged",
+  "target_branch": "master",
+  "source_branch": "chore/bel-20-donner-un-lien-a-chaque-famille-de-produits-422686f6",
+  "merge_commit_sha": "d714de485671ecbd43fefcb37e74fa09baf106dc",
+  "squash_commit_sha": "410e0905744cf7eef0a57481170f3951d8913370",
+  "web_url": "https://gitlab.com/lokki-app/LokkiApp/-/merge_requests/9747",
+  "merged_at": "2026-11-27T14:23:56.233Z"
+ }
+]

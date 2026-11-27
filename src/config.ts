@@ -176,6 +176,11 @@ export interface ProjectGitlabConfig {
   proof?: { job: string; artifact: string; tokenName?: string; tokenExpires?: string; warnDays?: number };
   /** Lot 3: environments to show the last deployment of; omitted = the first four found. */
   deployEnvironments?: string[];
+  /**
+   * Keep the project in the GitLab tab with 0 open MRs; the watcher reads its default branch first among configured projects
+   * (same read budget). Toggled with P on the project's lines in the GitLab tab, or in the settings screen (,), Projects.
+   */
+  pinned?: boolean;
 }
 
 export const DEFAULT_CONFIG: Config = {

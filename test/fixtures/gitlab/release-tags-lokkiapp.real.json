@@ -1,0 +1,283 @@
+[
+ {
+  "name": "v1.236.0",
+  "message": "",
+  "target": "6bd97878800e05cc4b0cc16bd41a77028ceacdcb",
+  "commit": {
+   "id": "6bd97878800e05cc4b0cc16bd41a77028ceacdcb",
+   "short_id": "6bd97878",
+   "created_at": "2026-11-26T16:51:24.000+00:00",
+   "parent_ids": [
+    "c1ff61f5b897f16fce617cedbb18746a3577cc74",
+    "1082766f37c428fa9d90b7a6a57a5f7bbb0657a5"
+   ],
+   "title": "Merge branch 'claukki-doc/mr-9518' into 'master'",
+   "message": "Merge branch 'claukki-doc/mr-9518' into 'master'\n\ndocs: Univers / rayons de la boutique en ligne (familles de produits) (MR !9518)\n\nSee merge request lokki-app/LokkiApp!9742",
+   "author_name": "Henri Xounez",
+   "author_email": "redacted@example.invalid",
+   "authored_date": "2026-11-26T16:51:24.000+00:00",
+   "committer_name": "Henri Xounez",
+   "committer_email": "redacted@example.invalid",
+   "committed_date": "2026-11-26T16:51:24.000+00:00",
+   "web_url": "https://gitlab.com/lokki-app/LokkiApp/-/commit/6bd97878800e05cc4b0cc16bd41a77028ceacdcb"
+  },
+  "release": {
+   "tag_name": "v1.236.0",
+   "description": "# [1.236.0](https://gitlab.com/lokki-app/LokkiApp/compare/v1.235.0...v1.236.0) (2026-11-27)\n\n\n### Bug Fixes\n\n* **api:** relancer les requêtes de statistiques refusées juste après un build dbt (LOK-11365) (!9733) ([4a35901](https://gitlab.com/lokki-app/LokkiApp/commit/4a35901255fbcc1d5e464a7e60fff418"
+  },
+  "protected": false,
+  "created_at": null
+ },
+ {
+  "name": "v1.235.0",
+  "message": "",
+  "target": "86a484cb45022618f3a9bc39f229ca23257804a8",
+  "commit": {
+   "id": "86a484cb45022618f3a9bc39f229ca23257804a8",
+   "short_id": "86a484cb",
+   "created_at": "2026-11-26T10:12:32.000+00:00",
+   "parent_ids": [
+    "fae4df1c933f6cc25b725341fb6aadb471e88766",
+    "dec12e78b8bad412a795cf2060d531272f452940"
+   ],
+   "title": "Merge branch 'test/e2e-rp-xp-carte-gratuite-sans-prix' into 'master'",
+   "message": "Merge branch 'test/e2e-rp-xp-carte-gratuite-sans-prix' into 'master'\n\ntest(rental-place): la carte d'une expérience gratuite n'affiche plus de prix (suite de !9687)\n\nSee merge request lokki-app/LokkiApp!9741",
+   "author_name": "Jordi Fernandez",
+   "author_email": "redacted@example.invalid",
+   "authored_date": "2026-11-26T10:12:32.000+00:00",
+   "committer_name": "Jordi Fernandez",
+   "committer_email": "redacted@example.invalid",
+   "committed_date": "2026-11-26T10:12:32.000+00:00",
+   "web_url": "https://gitlab.com/lokki-app/LokkiApp/-/commit/86a484cb45022618f3a9bc39f229ca23257804a8"
+  },
+  "release": {
+   "tag_name": "v1.235.0",
+   "description": "# [1.235.0](https://gitlab.com/lokki-app/LokkiApp/compare/v1.234.0...v1.235.0) (2026-11-26)\n\n\n### Bug Fixes\n\n* **api:** connexion impossible d'un collaborateur invité avec un email en majuscules (LOK-11350) (!9727) ([2689483](https://gitlab.com/lokki-app/LokkiApp/commit/268948371449de678397f5ed88da9"
+  },
+  "protected": false,
+  "created_at": null
+ },
+ {
+  "name": "v1.234.0",
+  "message": "",
+  "target": "38095563f9b3f0c1983ca8d9884d054227c3fadb",
+  "commit": {
+   "id": "38095563f9b3f0c1983ca8d9884d054227c3fadb",
+   "short_id": "38095563",
+   "created_at": "2026-11-24T17:06:15.000+00:00",
+   "parent_ids": [
+    "c1ec1b7baede28be13470e08aa293f6283920319",
+    "079267d2bc480a6ee30f71a191ab10d8090c1597"
+   ],
+   "title": "Merge branch 'fix/route-access-health-ready' into 'master'",
+   "message": "Merge branch 'fix/route-access-health-ready' into 'master'\n\nfix(api): déclarer la readiness /health/ready comme route publique\n\nSee merge request lokki-app/LokkiApp!9720",
+   "author_name": "Jordi Fernandez",
+   "author_email": "redacted@example.invalid",
+   "authored_date": "2026-11-24T17:06:15.000+00:00",
+   "committer_name": "Jordi Fernandez",
+   "committer_email": "redacted@example.invalid",
+   "committed_date": "2026-11-24T17:06:15.000+00:00",
+   "web_url": "https://gitlab.com/lokki-app/LokkiApp/-/commit/38095563f9b3f0c1983ca8d9884d054227c3fadb"
+  },
+  "release": {
+   "tag_name": "v1.234.0",
+   "description": "# [1.234.0](https://gitlab.com/lokki-app/LokkiApp/compare/v1.233.0...v1.234.0) (2026-11-25)\n\n\n### Bug Fixes\n\n* **api:** déclarer la readiness /health/ready comme route publique (!9720) ([079267d](https://gitlab.com/lokki-app/LokkiApp/commit/079267d2bc480a6ee30f71a191ab10d8090c1597))\n* **api:** reten"
+  },
+  "protected": false,
+  "created_at": null
+ },
+ {
+  "name": "v1.233.0",
+  "message": "",
+  "target": "5b101c49f465dec76313ed3565346feb65a4b10b",
+  "commit": {
+   "id": "5b101c49f465dec76313ed3565346feb65a4b10b",
+   "short_id": "5b101c49",
+   "created_at": "2026-11-23T15:40:51.000+00:00",
+   "parent_ids": [
+    "6027225ccc1d578aa6678fffa9054aba5fc5c7c6",
+    "fb06f91a695c98d660b1ab7b39ab778b03642ac1"
+   ],
+   "title": "Merge branch 'claukki-doc/mr-9623' into 'master'",
+   "message": "Merge branch 'claukki-doc/mr-9623' into 'master'\n\ndocs: Statistiques du back-office loueur — données BigQuery servies par l'API (MR !9623)\n\nSee merge request lokki-app/LokkiApp!9698",
+   "author_name": "Henri Xounez",
+   "author_email": "redacted@example.invalid",
+   "authored_date": "2026-11-23T15:40:51.000+00:00",
+   "committer_name": "Henri Xounez",
+   "committer_email": "redacted@example.invalid",
+   "committed_date": "2026-11-23T15:40:51.000+00:00",
+   "web_url": "https://gitlab.com/lokki-app/LokkiApp/-/commit/5b101c49f465dec76313ed3565346feb65a4b10b"
+  },
+  "release": {
+   "tag_name": "v1.233.0",
+   "description": "# [1.233.0](https://gitlab.com/lokki-app/LokkiApp/compare/v1.232.0...v1.233.0) (2026-11-24)\n\n\n### Features\n\n* statistiques servies par l'API depuis BigQuery, retrait de Cube et Fathom (LOK-11148) (!9623) ([056e9a7](https://gitlab.com/lokki-app/LokkiApp/commit/056e9a79027c0773fe9c20f0f90bb271744f133d"
+  },
+  "protected": false,
+  "created_at": null
+ },
+ {
+  "name": "v1.232.0",
+  "message": "",
+  "target": "a14eaaf62363c713932680dcc2aef375a742096c",
+  "commit": {
+   "id": "a14eaaf62363c713932680dcc2aef375a742096c",
+   "short_id": "a14eaaf6",
+   "created_at": "2026-11-23T08:32:06.000+00:00",
+   "parent_ids": [
+    "21e8647a29a229854bd110857d5140d07ebba96e",
+    "f6e09fa5acddf23bdf9c479dd963ee695011745f"
+   ],
+   "title": "Merge branch 'fix/checkout-integration-tests-bel2-payment' into 'master'",
+   "message": "Merge branch 'fix/checkout-integration-tests-bel2-payment' into 'master'\n\nTests d'intégration checkout : moyens de paiement BEL activés sur la fixture\n\nSee merge request lokki-app/LokkiApp!9685",
+   "author_name": "Célian Niclot",
+   "author_email": "redacted@example.invalid",
+   "authored_date": "2026-11-23T08:32:06.000+00:00",
+   "committer_name": "Célian Niclot",
+   "committer_email": "redacted@example.invalid",
+   "committed_date": "2026-11-23T08:32:06.000+00:00",
+   "web_url": "https://gitlab.com/lokki-app/LokkiApp/-/commit/a14eaaf62363c713932680dcc2aef375a742096c"
+  },
+  "release": null,
+  "protected": false,
+  "created_at": null
+ },
+ {
+  "name": "1.231.0",
+  "message": "",
+  "target": "8f3729bf570c640a673cff54a5267b0963d15d4c",
+  "commit": {
+   "id": "8f3729bf570c640a673cff54a5267b0963d15d4c",
+   "short_id": "8f3729bf",
+   "created_at": "2026-11-19T18:17:48.000+00:00",
+   "parent_ids": [
+    "34614d0348d4eca8d12a071992f908ab72eaf6e2",
+    "c3469b9a5bbfb76495dba908addb457161179898"
+   ],
+   "title": "Merge branch 'chore/retirer-lien-demander-un-devis-en-page-produit-417686f6' into 'master'",
+   "message": "Merge branch 'chore/retirer-lien-demander-un-devis-en-page-produit-417686f6' into 'master'\n\nRetirer lien “Demander un devis” en page produit\n\nSee merge request lokki-app/LokkiApp!9653",
+   "author_name": "Célian Niclot",
+   "author_email": "redacted@example.invalid",
+   "authored_date": "2026-11-19T18:17:48.000+00:00",
+   "committer_name": "Célian Niclot",
+   "committer_email": "redacted@example.invalid",
+   "committed_date": "2026-11-19T18:17:48.000+00:00",
+   "web_url": "https://gitlab.com/lokki-app/LokkiApp/-/commit/8f3729bf570c640a673cff54a5267b0963d15d4c"
+  },
+  "release": null,
+  "protected": false,
+  "created_at": null
+ },
+ {
+  "name": "v1.231.0",
+  "message": "",
+  "target": "8f3729bf570c640a673cff54a5267b0963d15d4c",
+  "commit": {
+   "id": "8f3729bf570c640a673cff54a5267b0963d15d4c",
+   "short_id": "8f3729bf",
+   "created_at": "2026-11-19T18:17:48.000+00:00",
+   "parent_ids": [
+    "34614d0348d4eca8d12a071992f908ab72eaf6e2",
+    "c3469b9a5bbfb76495dba908addb457161179898"
+   ],
+   "title": "Merge branch 'chore/retirer-lien-demander-un-devis-en-page-produit-417686f6' into 'master'",
+   "message": "Merge branch 'chore/retirer-lien-demander-un-devis-en-page-produit-417686f6' into 'master'\n\nRetirer lien “Demander un devis” en page produit\n\nSee merge request lokki-app/LokkiApp!9653",
+   "author_name": "Célian Niclot",
+   "author_email": "redacted@example.invalid",
+   "authored_date": "2026-11-19T18:17:48.000+00:00",
+   "committer_name": "Célian Niclot",
+   "committer_email": "redacted@example.invalid",
+   "committed_date": "2026-11-19T18:17:48.000+00:00",
+   "web_url": "https://gitlab.com/lokki-app/LokkiApp/-/commit/8f3729bf570c640a673cff54a5267b0963d15d4c"
+  },
+  "release": null,
+  "protected": false,
+  "created_at": null
+ },
+ {
+  "name": "v1.230.0",
+  "message": "",
+  "target": "f6bf4a34acf7d089bde849806add47a655b5d84c",
+  "commit": {
+   "id": "f6bf4a34acf7d089bde849806add47a655b5d84c",
+   "short_id": "f6bf4a34",
+   "created_at": "2026-11-19T10:44:34.000+00:00",
+   "parent_ids": [
+    "a67784f4d218413b751049064522f99c97d09121",
+    "dde18c4400c5f5edd5c7452ab36fd47f56e30578"
+   ],
+   "title": "Merge branch 'fix/order-created-with-wrong-context-on-segment' into 'master'",
+   "message": "Merge branch 'fix/order-created-with-wrong-context-on-segment' into 'master'\n\nfix: 2.0 BEL order created with wrong comeFrom in segment Event\n\nSee merge request lokki-app/LokkiApp!9662",
+   "author_name": "Célian Niclot",
+   "author_email": "redacted@example.invalid",
+   "authored_date": "2026-11-19T10:44:34.000+00:00",
+   "committer_name": "Célian Niclot",
+   "committer_email": "redacted@example.invalid",
+   "committed_date": "2026-11-19T10:44:34.000+00:00",
+   "web_url": "https://gitlab.com/lokki-app/LokkiApp/-/commit/f6bf4a34acf7d089bde849806add47a655b5d84c"
+  },
+  "release": {
+   "tag_name": "v1.230.0",
+   "description": "# [1.230.0](https://gitlab.com/lokki-app/LokkiApp/compare/v1.229.0...v1.230.0) (2026-11-19)\n\n\n### Bug Fixes\n\n* 2.0 BEL order created with wrong comeFrom in segment Event (!9662) ([dde18c4](https://gitlab.com/lokki-app/LokkiApp/commit/dde18c4400c5f5edd5c7452ab36fd47f56e30578))\n* **access-control:** l"
+  },
+  "protected": false,
+  "created_at": null
+ },
+ {
+  "name": "v1.229.0",
+  "message": "",
+  "target": "8b3c5ec0567f639d3cc7434e4f8470dbdabbf04d",
+  "commit": {
+   "id": "8b3c5ec0567f639d3cc7434e4f8470dbdabbf04d",
+   "short_id": "8b3c5ec0",
+   "created_at": "2026-11-17T15:38:43.000+00:00",
+   "parent_ids": [
+    "741dc7edfd57fb839722e10e1522510ab2ec4858",
+    "a48bedc10b3cada885554f36e56224a8683fbb53"
+   ],
+   "title": "Merge branch 'claukki-doc/mr-9608' into 'master'",
+   "message": "Merge branch 'claukki-doc/mr-9608' into 'master'\n\ndocs: Bannière de bascule vers la nouvelle boutique en ligne — accueil SaaS (MR !9608)\n\nSee merge request lokki-app/LokkiApp!9635",
+   "author_name": "Jordi Fernandez",
+   "author_email": "redacted@example.invalid",
+   "authored_date": "2026-11-17T15:38:43.000+00:00",
+   "committer_name": "Jordi Fernandez",
+   "committer_email": "redacted@example.invalid",
+   "committed_date": "2026-11-17T15:38:43.000+00:00",
+   "web_url": "https://gitlab.com/lokki-app/LokkiApp/-/commit/8b3c5ec0567f639d3cc7434e4f8470dbdabbf04d"
+  },
+  "release": {
+   "tag_name": "v1.229.0",
+   "description": "# [1.229.0](https://gitlab.com/lokki-app/LokkiApp/compare/v1.228.3...v1.229.0) (2026-11-18)\n\n\n### Bug Fixes\n\n* **api:** bound Hyperline invoice reads behind the LokkiPayment invoice list (LOK-11177) ([e44f0ec](https://gitlab.com/lokki-app/LokkiApp/commit/e44f0ec79a3421a430badff311113cb617f75b1e))\n* "
+  },
+  "protected": false,
+  "created_at": null
+ },
+ {
+  "name": "v1.228.3",
+  "message": "",
+  "target": "84529cfe96d259fce5157aacda223b7b10404988",
+  "commit": {
+   "id": "84529cfe96d259fce5157aacda223b7b10404988",
+   "short_id": "84529cfe",
+   "created_at": "2026-11-16T12:41:18.000+00:00",
+   "parent_ids": [
+    "ff20f709d87a21c38e721c526c83f9b870f5a766",
+    "3bda23538dcfe8550f6113ee03aab3b53049b375"
+   ],
+   "title": "Merge branch 'fix/bug-saas-reservation-marketplace-validee-introuvab-3c0686f6' into 'master'",
+   "message": "Merge branch 'fix/bug-saas-reservation-marketplace-validee-introuvab-3c0686f6' into 'master'\n\n[BUG - SaaS] Réservation marketplace validée introuvable dans le dashboard + recherche via l'onglet client\n\nSee merge request lokki-app/LokkiApp!9580",
+   "author_name": "Jordi Fernandez",
+   "author_email": "redacted@example.invalid",
+   "authored_date": "2026-11-16T12:41:18.000+00:00",
+   "committer_name": "Jordi Fernandez",
+   "committer_email": "redacted@example.invalid",
+   "committed_date": "2026-11-16T12:41:18.000+00:00",
+   "web_url": "https://gitlab.com/lokki-app/LokkiApp/-/commit/84529cfe96d259fce5157aacda223b7b10404988"
+  },
+  "release": {
+   "tag_name": "v1.228.3",
+   "description": "## [1.228.3](https://gitlab.com/lokki-app/LokkiApp/compare/v1.228.2...v1.228.3) (2026-11-17)\n\n\n### Bug Fixes\n\n* [BUG - SaaS] Spinner infini sur la page d'entrée du SaaS quand la vérification de session échoue (LOK-11135) (!9624) ([b503405](https://gitlab.com/lokki-app/LokkiApp/commit/b5034058b434d9b"
+  },
+  "protected": false,
+  "created_at": null
+ }
+]

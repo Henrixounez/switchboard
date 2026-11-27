@@ -1,0 +1,17 @@
+{
+ "id": "d06534a8ee8907ecb6aa210acffb8337349b35e7",
+ "short_id": "d06534a8",
+ "created_at": "2026-11-27T03:03:45.000+00:00",
+ "parent_ids": [
+  "38c28b9f48a9b64066b5d8a2d4e4f7c79b8cafd7"
+ ],
+ "title": "test(infra): share the module registry across unit specs, run the API integration suite on lanes and prune browser cases proven lower",
+ "message": "test(infra): share the module registry across unit specs, run the API integration suite on lanes and prune browser cases proven lower\n",
+ "author_name": "Henri Xounez",
+ "author_email": "redacted@example.invalid",
+ "authored_date": "2026-11-27T03:03:45.000+00:00",
+ "committer_name": "Henri Xounez",
+ "committer_email": "redacted@example.invalid",
+ "committed_date": "2026-11-27T03:03:45.000+00:00",
+ "web_url": "https://gitlab.com/lokki-app/lokki-caisse/-/commit/d06534a8ee8907ecb6aa210acffb8337349b35e7"
+}

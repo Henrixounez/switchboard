@@ -1,0 +1,40 @@
+replicaCount: 2
+# Les nœuds `intent: apps` sont recyclés en continu par Karpenter (≈40 nœuds disruptés/jour
+# en nov. 2026) : sans ces garde-fous, les 2 replicas finissaient sur le même nœud et
+# tombaient ensemble à chaque remplacement → fenêtres à 0 ou 1 replica, démarrages à froid,
+# requêtes ALB envoyées vers des IP mortes.
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 50%
+topologySpread:
+  enabled: true
+image:
+  repository: 000000000000.dkr.ecr.eu-west-3.amazonaws.com/caisse-api
+  tag: "v1.107.0" # bumpé par la CI lokki-caisse (job deploy:production, manuel)
+ingress:
+  host: prod.caisse-api.eu-west-3.getlokki.com
+  annotations:
+    alb.ingress.kubernetes.io/scheme: internet-facing
+    alb.ingress.kubernetes.io/target-type: ip
+    alb.ingress.kubernetes.io/healthcheck-path: /health
+    alb.ingress.kubernetes.io/success-codes: "200"
+    alb.ingress.kubernetes.io/listen-ports: '[{"HTTPS":443}]'
+    alb.ingress.kubernetes.io/group.name: prod-public
+    alb.ingress.kubernetes.io/certificate-arn: arn:aws:acm:eu-west-3:000000000000:certificate/redacted
+resources:
+  requests:
+    cpu: 500m
+    memory: 1Gi
+  limits:
+    memory: 2Gi
+env:
+  - name: PORT
+    value: "3333"
+  - name: REDIS_HOST
+    value: redis-redis-ha-haproxy.redis.svc.cluster.local
+  - name: REDIS_PORT
+    value: "6379"
+  - name: BULLMQ_PREFIX
+    value: caisse-production
+  - name: CORS_ORIGINS
+    value: https://prod.caisse-admin.eu-west-3.getlokki.com

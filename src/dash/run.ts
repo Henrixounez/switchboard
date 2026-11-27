@@ -36,14 +36,17 @@ import { glLink, type GlTarget } from './gltarget.ts';
 import { glPeek, type GlPeek } from './glpeek.ts';
 import { ENTER_ALL, LEAVE_ALL, diffFrame } from './screen.ts';
 import { dashSettings } from './settings.ts';
-import { findSetting, fmtSetting, REMOVE, SETTINGS, settingValues, writeConfigValue } from './config-edit.ts';
+import { configPathLabel, findSetting, fmtSetting, REMOVE, SETTINGS, settingDefs, settingValues, writeConfigValue, type KnownProject, type SettingDef } from './config-edit.ts';
+import { appendLinks, foldLinks, joinBranch, linkKey, manualLink, readLinks, rowLinks, type LinkIndex, type LinkRecord, type RowLink } from '../gitlab/links.ts';
+import { sessionGit } from '../gitlab/rows.ts';
+import { readMerged } from '../gitlab/lot3-cache.ts';
 import type { DashRow } from './view.ts';
 import { ciEntries, logTail, threadsOf, type CiEntry } from '../gitlab/rows.ts';
 import { ciAction } from '../gitlab/actions.ts';
 import { gitlabSection, type SectionLine } from '../gitlab/lot3.ts';
 import { readBeyond, readSnoozes, readTodos, setSnooze, type Snooze } from '../gitlab/lot3-cache.ts';
 import { isSnoozed, masterHealth, reviewRequests, stateSig, trainEtaSeconds, visibleTodos } from '../gitlab/rules.ts';
-import { gitlabProjects } from '../gitlab/projects.ts';
+import { gitlabProjects, knownProjects } from '../gitlab/projects.ts';
 import { openOrCopy, writeAction, WRITES_OFF } from '../gitlab/write.ts';
 import type { Thread } from '../gitlab/cache.ts';
 import type { Job, Mr } from '../gitlab/types.ts';
@@ -83,6 +86,13 @@ export class Collector {
   mrCi = new Map<string, CiEntry>();
   /** Live switchboard channels (sb channel), re-read every refresh and after each verdict. */
   channels: ChannelInfo[] = [];
+  /** The link ledger folded: who owns which MR. */
+  links: LinkIndex = foldLinks([]);
+  /** Each session's owned MRs as rows, most urgent first. */
+  rowLinks = new Map<string, RowLink[]>();
+  /** GitLab projects with a local checkout (the settings screen's pins), and the settings list they extend. */
+  known: KnownProject[] = [];
+  defs: SettingDef[] = SETTINGS;
 
   constructor(onInfo: () => void = () => {}) {
     this.info = new InfoCache(30_000, onInfo);
@@ -106,18 +116,62 @@ export class Collector {
     this.quiet = readRuntime().quiet;
     this.warning = blockedWarning();
     this.ci = ciEntries(this.sessions, this.cfg, now);
+    this.joinLinks(now);
+    try { this.known = knownProjects(this.cfg, this.sessions.map((s) => s.cwd)); } catch { this.known = []; }
+    this.defs = settingDefs(this.known);
     this.gitlab = gitlabLines(this.cfg, now);
     this.health = glHealth(this.cfg, now);
     this.eta = trainEtas(this.ci, now);
-    this.glTab = glTabData(this.cfg, this.sessions, this.ci, this.gitlab, this.health, now);
+    this.glTab = glTabData(this.cfg, this.sessions, this.ci, this.gitlab, this.health, now, this.links);
     this.mrCi = new Map((this.glTab?.mrs ?? []).flatMap((m) => (m.ci ? [[m.mr.key, m.ci] as const] : [])));
     this.channels = readChannels();
     this.seq++;
     this.enrich(now);
   }
 
+  /**
+   * The ledger joined with the branch match: an MR the user unlinked from a session, or another session owns, leaves that
+   * session's CI entry; a branch match nobody owns yet is recorded (it then outlives the merge); a session with no branch MR
+   * takes its most urgent open owned MR as its CI line. Never throws.
+   */
+  joinLinks(now: number): void {
+    try {
+      const recs = readLinks();
+      let idx = foldLinks(recs);
+      const j = joinBranch(idx, [...this.ci].map(([session, e]) => ({ session, project: e.mr.projectPath, iid: e.mr.iid })), now, new Set(this.sessions.map((s) => s.id)));
+      for (const sid of j.drop) this.ci.delete(sid);
+      if (j.add.length) {
+        try { appendLinks(j.add); } catch { /* read-only state dir: the live match still shows */ }
+        idx = foldLinks([...recs, ...j.add]);
+      }
+      this.links = idx;
+      const fleet = readFleetCache()?.fleet?.mrs ?? [];
+      const merged = readMerged();
+      this.rowLinks = new Map();
+      for (const s of this.sessions) {
+        const own = [...(idx.bySession.get(s.id) ?? [])];
+        // the live branch match of a session whose MR an ended session owns still answers m
+        const e = this.ci.get(s.id);
+        if (e && !own.some((l) => l.key === linkKey(e.mr.projectPath, e.mr.iid))) own.push({ session: s.id, project: e.mr.projectPath, iid: e.mr.iid, key: linkKey(e.mr.projectPath, e.mr.iid), source: 'branch', at: now });
+        if (own.length) this.rowLinks.set(s.id, rowLinks(own, fleet, merged));
+      }
+      let ctx: ReturnType<typeof loadCiContext> | null = null;
+      for (const s of this.sessions) {
+        if (this.ci.has(s.id)) continue;
+        const top = this.rowLinks.get(s.id)?.find((l) => l.open);
+        const mr = top ? fleet.find((m) => linkKey(m.projectPath, m.iid) === top.key) : undefined;
+        if (!mr) continue;
+        ctx ??= loadCiContext(this.cfg, now);
+        const e = ciEntryFor({ id: s.id, cwd: s.cwd }, ctx, { git: { projectPath: mr.projectPath, branch: mr.sourceBranch, headSha: mr.diffHeadSha, mainRoot: null } });
+        if (e) this.ci.set(s.id, e);
+      }
+    } catch {
+      /* no ledger: the branch match alone */
+    }
+  }
+
   enrich(now = Date.now()): void {
-    this.rows = enrichSessions(this.sessions, { idx: this.withCost ? this.idx : null, paths: this.paths, info: (id) => this.info.get(id), cfg: this.cfg, now, ci: (id) => this.ci.get(id) ?? null, eta: (id) => this.eta.get(id) ?? null, channel: (s) => channelFor(s, this.channels) });
+    this.rows = enrichSessions(this.sessions, { idx: this.withCost ? this.idx : null, paths: this.paths, info: (id) => this.info.get(id), cfg: this.cfg, now, ci: (id) => this.ci.get(id) ?? null, eta: (id) => this.eta.get(id) ?? null, channel: (s) => channelFor(s, this.channels), links: (id) => this.rowLinks.get(id) ?? [] });
   }
 
   /** The live channel of a session, read now (not from the last refresh). */
@@ -164,16 +218,20 @@ export function glHealth(cfg: Config, now: number): GlHealth | null {
  * The GitLab tab's data from the caches: every fleet MR (the owning session's CI entry when a session is on its branch, else
  * one built from the MR alone), the red job's saved log tail, pipeline / job / train history. Null when the module is off.
  */
-export function glTabData(cfg: Config, sessions: Session[], ci: Map<string, CiEntry>, lines: SectionLine[], health: GlHealth | null, now: number): GlTabData | null {
+export function glTabData(cfg: Config, sessions: Session[], ci: Map<string, CiEntry>, lines: SectionLine[], health: GlHealth | null, now: number, links?: LinkIndex): GlTabData | null {
   try {
     if (!gitlabEnabled(cfg.gitlab)) return null;
     const ctx = loadCiContext(cfg, now);
     const own = new Map<string, string>();
     for (const [id, e] of ci) own.set(e.mr.key, id);
     const mrs: GlMr[] = (ctx.fleet?.mrs ?? []).map((mr) => {
-      const sid = own.get(mr.key) ?? null;
+      // the ledger's owner first (when that session is listed), else the session on its branch
+      const lk = links?.owner.get(linkKey(mr.projectPath, mr.iid));
+      const owned = lk && sessions.some((x) => x.id === lk.session) ? lk : null;
+      const sid = owned?.session ?? own.get(mr.key) ?? null;
       const s = sid ? sessions.find((x) => x.id === sid) ?? null : null;
       let entry = sid ? ci.get(sid) ?? null : null;
+      if (entry && entry.mr.key !== mr.key) entry = null;
       if (!entry) {
         try {
           entry = ciEntryFor({ id: 'gitlab:' + mr.key, cwd: '' }, ctx, { git: { projectPath: mr.projectPath, branch: mr.sourceBranch, headSha: mr.diffHeadSha, mainRoot: null }, pushedAt: null });
@@ -193,7 +251,7 @@ export function glTabData(cfg: Config, sessions: Session[], ci: Map<string, CiEn
       }
       // needs/<pipeline id>.json: the stage columns dim what the selected job does not touch (none cached: nothing dims)
       const needs = pid !== null ? readNeeds(pid) : null;
-      return { mr, ci: entry, agent: s ? { id: s.id, number: s.number, title: s.title } : null, trace, jobs: pid !== null ? readJobs(pid)?.jobs ?? null : null, childJobs, needs, childNeeds };
+      return { mr, ci: entry, agent: s ? { id: s.id, number: s.number, title: s.title } : null, why: owned && owned.source !== 'branch' ? { source: owned.source, at: owned.at } : null, trace, jobs: pid !== null ? readJobs(pid)?.jobs ?? null : null, childJobs, needs, childNeeds };
     });
     const beyond = ctx.lot3?.beyond ?? readBeyond();
     const history = emptyHistory();
@@ -207,10 +265,20 @@ export function glTabData(cfg: Config, sessions: Session[], ci: Map<string, CiEn
     const fc = readFleetCache();
     const todos = visibleTodos(readTodos()?.todos ?? [], cfg.gitlab?.todos ?? 'own', fc?.fleet?.username ?? '');
     const reviews = health?.reviews ?? reviewRequests(todos).length;
-    return { mrs, lines, counts: { reviews, todos: Math.max(0, todos.length - reviewRequests(todos).length) }, history, masterReports };
+    const pinned = gitlabProjects(cfg).filter((p) => p.cfg.pinned === true).map((p) => p.projectPath);
+    return { mrs, lines, counts: { reviews, todos: Math.max(0, todos.length - reviewRequests(todos).length) }, history, masterReports, pinned };
   } catch {
     return null;
   }
+}
+
+/** The ? menu's link / unlink prompt: the ledger record to append, or why none. */
+function linkFromMenu(a: { id: string; text: string; off: boolean }, col: Collector, now: number): { record: LinkRecord | null; flash: string } {
+  const s = col.sessions.find((x) => x.id === a.id);
+  if (!s) return { record: null, flash: 'that session is gone' };
+  let sessionProject: string | null = null;
+  try { sessionProject = sessionGit(s.cwd)?.projectPath ?? null; } catch { /* no checkout */ }
+  return manualLink({ session: a.id, text: a.text, off: a.off, sessionProject, owned: col.rowLinks.get(a.id) ?? [], fleet: readFleetCache()?.fleet?.mrs ?? [], merged: readMerged() }, now);
 }
 
 /** When each session's MR should merge, for those riding a merge train with enough history. */
@@ -268,7 +336,7 @@ export async function renderOnce(adapter: TerminalAdapter, opts: { cols: number;
   await new Promise((r) => setTimeout(r, 30));
   col.enrich();
   const now = Date.now();
-  let ui: UiState = { ...initialUi(opts.group ?? dashSettings(col.cfg).grouping), tab: opts.tab ?? 'agents', ...(opts.settings ? { settings: { at: SETTINGS[0].id }, settingValues: settingValues(col.cfg) } : {}) };
+  let ui: UiState = { ...initialUi(opts.group ?? dashSettings(col.cfg).grouping), tab: opts.tab ?? 'agents', settingDefs: col.defs, ...(opts.settings ? { settings: { at: col.defs[0].id }, settingValues: settingValues(col.cfg, col.defs) } : {}) };
   const first = buildFrame(col.rows, col.gitlab, ui, now, null, col.glTab);
   ui = ensureSelection({ ...ui, known: observeGl(observeRows(ui.known, first.av.visible), first.ctx.gl) }, first.av.order, 0, first.ctx.gl, 0, first.av.nav);
   const g = opts.gl;
@@ -456,7 +524,7 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
       try { setFocus({ jobId: red.jobId, projectPath: focusCi!.mr.projectPath }); } catch { /* the brief says "not fetched yet" */ }
     }
     // the settings screen shows what the config holds now (it was just written, or edited by hand)
-    const shown: UiState = ui.settings ? { ...ui, settingValues: settingValues(col.cfg) } : ui;
+    const shown: UiState = ui.settings ? { ...ui, settingDefs: col.defs, settingValues: settingValues(col.cfg, col.defs) } : ui;
     const frame = layoutFrame(
       { items: av.items, quota: col.quota, warning: col.warning, quiet: col.quiet, now, peek: peekFor(row), hiddenArchived: hiddenArchived(col.rows, ui), ciLog: ui.focus === 'detail' ? logTail(row?.ci ?? null) : [], gitlab: col.gitlab, glPeek: glPeekFor(glIdx >= 0 ? ctx.gl[glIdx] : null), queue: ctx.queue, pending: av.pending, health: col.health, ctx, glTab: fr.glItems && col.glTab ? { items: fr.glItems, data: col.glTab } : null, glLog: ui.glLog ? logReader.data(ui.glLog.jobId) : null, glLogRunning: ui.glLog ? logJobRunning(col.glTab, ui.glLog) : false, glLogWaiting: ui.glLog ? logJobWaiting(col.glTab, ui.glLog) : false },
       shown,
@@ -596,9 +664,10 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
       const r = await renameSession(a.id, a.name, { adapter, sessions: async () => col.sessions }).catch((err: Error) => ({ code: 1, message: 'could not rename: ' + err.message }));
       ui = { ...ui, flash: r.message };
     } else if (a.t === 'setting') {
-      const d = findSetting(a.id);
+      const d = findSetting(a.id, col.defs);
       if (!d) return;
-      const res = writeConfigValue(d.path, a.reset ? REMOVE : a.value);
+      // a project pin turned off removes the key (and a gitlab block it leaves empty): the project goes back to unconfigured
+      const res = writeConfigValue(d.path, a.reset || (d.id.startsWith('pin:') && a.value === false) ? REMOVE : a.value);
       if (!res.ok) ui = { ...ui, flash: res.error };
       else {
         col.cfg = loadConfig();
@@ -606,9 +675,26 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
         // what the dashboard itself runs on takes the new value now, not at the next start
         if (d.id === 'dashboard.refreshMs') { if (timer) clearInterval(timer); timer = setInterval(() => { void tick(); }, set.refreshMs); }
         if (d.id === 'dashboard.grouping') ui = { ...ui, group: set.grouping };
-        const shownNow = fmtSetting(settingValues(col.cfg)[d.id]);
-        ui = { ...ui, flash: a.reset ? (res.changed ? d.id + ' reset to the default (' + shownNow + ')' : d.id + ' is already the default (' + shownNow + ')') : d.id + ' = ' + shownNow + (d.id === 'autoName' && a.value === 'haiku' ? ' (one Haiku call per new session)' : '') };
+        col.known = knownProjects(col.cfg, col.sessions.map((s) => s.cwd));
+        col.defs = settingDefs(col.known);
+        const name = d.label ?? d.id;
+        const shownNow = fmtSetting(settingValues(col.cfg, col.defs)[d.id]);
+        if (d.id.startsWith('pin:')) {
+          col.glTab = glTabData(col.cfg, col.sessions, col.ci, col.gitlab, col.health, Date.now(), col.links);
+          ui = { ...ui, flash: name + (shownNow === 'true' ? ' pinned (listed with 0 open MRs)' : ' unpinned') + ' · ' + configPathLabel() };
+        } else ui = { ...ui, flash: a.reset ? (res.changed ? name + ' reset to the default (' + shownNow + ')' : name + ' is already the default (' + shownNow + ')') : name + ' = ' + shownNow + (d.id === 'autoName' && a.value === 'haiku' ? ' (one Haiku call per new session)' : '') };
       }
+    } else if (a.t === 'mr-link') {
+      const r = linkFromMenu(a, col, Date.now());
+      if (r.record) {
+        try {
+          appendLinks([r.record]);
+          col.joinLinks(Date.now());
+          col.enrich();
+          col.glTab = glTabData(col.cfg, col.sessions, col.ci, col.gitlab, col.health, Date.now(), col.links);
+        } catch (e) { ui = { ...ui, flash: 'could not write the link: ' + (e as Error).message.slice(0, 80) }; return; }
+      }
+      ui = { ...ui, flash: r.flash };
     } else if (a.t === 'quiet') {
       const rt = readRuntime();
       rt.quiet = !rt.quiet;
@@ -625,7 +711,7 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
     // a held ESC that nothing follows is the Esc key: let it through after a moment
     if (carry) escTimer = setTimeout(() => { escTimer = null; if (!finished) void onKeys('', true); }, ESC_FLUSH_MS);
     for (const k of parseKeys(split.whole)) {
-      const base: UiState = { ...ui, writeActions: col.cfg.gitlab?.writeActions === true, phases: phaseChoices(phaseConfigFor(col.cfg, null).emoji), settingValues: settingValues(col.cfg) };
+      const base: UiState = { ...ui, writeActions: col.cfg.gitlab?.writeActions === true, phases: phaseChoices(phaseConfigFor(col.cfg, null).emoji), settingDefs: col.defs, settingValues: settingValues(col.cfg, col.defs) };
       const r = k.t === 'mouse' ? (drawnGeo ? reduceMouse(base, k, ctxNow(), drawnGeo, Date.now()) : { ui, action: null }) : reduceDash(base, k, ctxNow(), Date.now());
       ui = r.ui;
       await perform(r.action);

@@ -1,0 +1,32 @@
+replicaCount: 1
+image:
+  repository: 000000000000.dkr.ecr.eu-west-3.amazonaws.com/caisse-api
+  tag: "d06534a8"
+  pullPolicy: Always
+ingress:
+  host: staging.caisse-api.eu-west-3.getlokki.com
+  annotations:
+    alb.ingress.kubernetes.io/scheme: internet-facing
+    alb.ingress.kubernetes.io/target-type: ip
+    alb.ingress.kubernetes.io/healthcheck-path: /health
+    alb.ingress.kubernetes.io/success-codes: "200"
+    alb.ingress.kubernetes.io/listen-ports: '[{"HTTPS":443}]'
+    alb.ingress.kubernetes.io/group.name: staging-public
+    alb.ingress.kubernetes.io/certificate-arn: arn:aws:acm:eu-west-3:000000000000:certificate/redacted
+resources:
+  requests:
+    cpu: 250m
+    memory: 512Mi
+  limits:
+    memory: 1Gi
+env:
+  - name: PORT
+    value: "3333"
+  - name: REDIS_HOST
+    value: redis-redis-ha-haproxy.redis.svc.cluster.local
+  - name: REDIS_PORT
+    value: "6379"
+  - name: BULLMQ_PREFIX
+    value: caisse-staging
+  - name: CORS_ORIGINS
+    value: https://staging.caisse-admin.eu-west-3.getlokki.com

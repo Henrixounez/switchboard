@@ -1,0 +1,28 @@
+[
+ {
+  "id": 1709749997,
+  "iid": 14600,
+  "ref": "master",
+  "sha": "d714de485671ecbd43fefcb37e74fa09baf106dc",
+  "created_at": "2026-11-27T14:59:01.648Z",
+  "updated_at": "2026-11-27T15:00:51.699Z",
+  "status": "success",
+  "environment": {
+   "id": 31326373,
+   "name": "staging",
+   "slug": "staging"
+  },
+  "deployable": {
+   "id": 18433430678,
+   "status": "success",
+   "stage": "deploy",
+   "name": "deploy:saas-cms:staging:legacy",
+   "ref": "master",
+   "tag": false,
+   "allow_failure": false,
+   "started_at": "2026-11-27T14:59:03.345Z",
+   "finished_at": "2026-11-27T15:00:50.053Z",
+   "duration": 106.70792
+  }
+ }
+]

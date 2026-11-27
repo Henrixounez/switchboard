@@ -9,6 +9,7 @@ import type { Session } from '../state/model.ts';
 import { dashSettings, type DashSettings } from './settings.ts';
 import { buildRow, type DashRow } from './view.ts';
 import type { CiEntry } from '../gitlab/rows.ts';
+import type { RowLink } from '../gitlab/links.ts';
 import type { ChannelInfo } from '../channel/state.ts';
 
 export interface QuotaView { five: Projection | null; seven: Projection | null }
@@ -66,6 +67,8 @@ export interface EnrichDeps {
   eta?: (id: string) => number | null;
   /** The session's live switchboard channel. */
   channel?: (s: Session) => ChannelInfo | null;
+  /** The MRs the session owns, most urgent first. */
+  links?: (id: string) => RowLink[];
 }
 
 /** Impure: read the statusline snapshot, the transcript cost and the prefs of every session into dashboard rows. */
@@ -83,6 +86,6 @@ export function enrichSessions(sessions: Session[], d: EnrichDeps): DashRow[] {
       }
       if (path) cost = sessionCost(d.idx, s.id, path, d.now);
     }
-    return buildRow(s, { sl: snap?.data ?? null, slMtimeMs: snap?.mtimeMs, cost, info: d.info(s.id), pinned: prefs.pinned.includes(s.id), archived: prefs.archived.includes(s.id), settings, now: d.now, ci: d.ci?.(s.id) ?? null, etaAt: d.eta?.(s.id) ?? null, channel: d.channel?.(s) ?? null });
+    return buildRow(s, { sl: snap?.data ?? null, slMtimeMs: snap?.mtimeMs, cost, info: d.info(s.id), pinned: prefs.pinned.includes(s.id), archived: prefs.archived.includes(s.id), settings, now: d.now, ci: d.ci?.(s.id) ?? null, etaAt: d.eta?.(s.id) ?? null, channel: d.channel?.(s) ?? null, links: d.links?.(s.id) ?? [] });
   });
 }

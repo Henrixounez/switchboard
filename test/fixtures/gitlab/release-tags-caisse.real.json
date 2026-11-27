@@ -1,0 +1,282 @@
+[
+ {
+  "name": "v1.107.0",
+  "message": "",
+  "target": "d06534a8ee8907ecb6aa210acffb8337349b35e7",
+  "commit": {
+   "id": "d06534a8ee8907ecb6aa210acffb8337349b35e7",
+   "short_id": "d06534a8",
+   "created_at": "2026-11-27T03:03:45.000+00:00",
+   "parent_ids": [
+    "38c28b9f48a9b64066b5d8a2d4e4f7c79b8cafd7"
+   ],
+   "title": "test(infra): share the module registry across unit specs, run the API integration suite on lanes and prune browser cases proven lower",
+   "message": "test(infra): share the module registry across unit specs, run the API integration suite on lanes and prune browser cases proven lower\n",
+   "author_name": "Henri Xounez",
+   "author_email": "redacted@example.invalid",
+   "authored_date": "2026-11-27T03:03:45.000+00:00",
+   "committer_name": "Henri Xounez",
+   "committer_email": "redacted@example.invalid",
+   "committed_date": "2026-11-27T03:03:45.000+00:00",
+   "web_url": "https://gitlab.com/lokki-app/lokki-caisse/-/commit/d06534a8ee8907ecb6aa210acffb8337349b35e7"
+  },
+  "release": {
+   "tag_name": "v1.107.0",
+   "description": "# [1.107.0](https://gitlab.com/lokki-app/lokki-caisse/compare/v1.106.0...v1.107.0) (2026-11-27)\n\n\n### Bug Fixes\n\n* **invitations:** let an expired invitation be re-issued by address and from the admin console ([4fbc7f4](https://gitlab.com/lokki-app/lokki-caisse/commit/4fbc7f445aaf2b72308f9de23f20ff8"
+  },
+  "protected": true,
+  "created_at": null
+ },
+ {
+  "name": "v1.106.0",
+  "message": "",
+  "target": "bb3689da5f91f5982b4095be65b587f77caf153a",
+  "commit": {
+   "id": "bb3689da5f91f5982b4095be65b587f77caf153a",
+   "short_id": "bb3689da",
+   "created_at": "2026-11-26T17:40:11.000+00:00",
+   "parent_ids": [
+    "a7744c47e3adb25d6dd26e168a2269f4f32c5aa7"
+   ],
+   "title": "feat(caisse): filter the till grid by condition, brand, stock, size, price, promotion and engraving",
+   "message": "feat(caisse): filter the till grid by condition, brand, stock, size, price, promotion and engraving\n",
+   "author_name": "Henri Xounez",
+   "author_email": "redacted@example.invalid",
+   "authored_date": "2026-11-26T17:40:11.000+00:00",
+   "committer_name": "Henri Xounez",
+   "committer_email": "redacted@example.invalid",
+   "committed_date": "2026-11-26T17:40:11.000+00:00",
+   "web_url": "https://gitlab.com/lokki-app/lokki-caisse/-/commit/bb3689da5f91f5982b4095be65b587f77caf153a"
+  },
+  "release": {
+   "tag_name": "v1.106.0",
+   "description": "# [1.106.0](https://gitlab.com/lokki-app/lokki-caisse/compare/v1.105.0...v1.106.0) (2026-11-26)\n\n\n### Bug Fixes\n\n* **admin:** the payments cost row shows the known Stripe cost as a floor instead of a dash ([8796f7b](https://gitlab.com/lokki-app/lokki-caisse/commit/8796f7b22ff8a69a20fc9ac92de32aa0e86"
+  },
+  "protected": true,
+  "created_at": null
+ },
+ {
+  "name": "v1.105.0",
+  "message": "",
+  "target": "7c2cff360b1787845208bd7c12714948d0d63bbf",
+  "commit": {
+   "id": "7c2cff360b1787845208bd7c12714948d0d63bbf",
+   "short_id": "7c2cff36",
+   "created_at": "2026-11-24T21:57:33.000+00:00",
+   "parent_ids": [
+    "fb323cc8c88534d16ddc330778428953f2d86241"
+   ],
+   "title": "feat(atelier): the public devis page shows each line's detail and « Tout accepter » answers every devis together",
+   "message": "feat(atelier): the public devis page shows each line's detail and « Tout accepter » answers every devis together\n",
+   "author_name": "Henri Xounez",
+   "author_email": "redacted@example.invalid",
+   "authored_date": "2026-11-24T21:57:33.000+00:00",
+   "committer_name": "Henri Xounez",
+   "committer_email": "redacted@example.invalid",
+   "committed_date": "2026-11-24T21:57:33.000+00:00",
+   "web_url": "https://gitlab.com/lokki-app/lokki-caisse/-/commit/7c2cff360b1787845208bd7c12714948d0d63bbf"
+  },
+  "release": {
+   "tag_name": "v1.105.0",
+   "description": "# [1.105.0](https://gitlab.com/lokki-app/lokki-caisse/compare/v1.104.0...v1.105.0) (2026-11-25)\n\n\n### Features\n\n* **atelier:** online store with storefront settings, appointment requests, tracking links and online devis answers ([6766a76](https://gitlab.com/lokki-app/lokki-caisse/commit/6766a7618098"
+  },
+  "protected": true,
+  "created_at": null
+ },
+ {
+  "name": "v1.104.0",
+  "message": "",
+  "target": "abff3c75636638baedc38460efed7c165426d18b",
+  "commit": {
+   "id": "abff3c75636638baedc38460efed7c165426d18b",
+   "short_id": "abff3c75",
+   "created_at": "2026-11-24T08:10:04.000+00:00",
+   "parent_ids": [
+    "1457d6d199890716590e5817c4aa4cffc67e570a"
+   ],
+   "title": "feat(stock): import and export exemplaires from a file, with a server check of the numbers",
+   "message": "feat(stock): import and export exemplaires from a file, with a server check of the numbers\n",
+   "author_name": "Henri Xounez",
+   "author_email": "redacted@example.invalid",
+   "authored_date": "2026-11-24T08:10:04.000+00:00",
+   "committer_name": "Henri Xounez",
+   "committer_email": "redacted@example.invalid",
+   "committed_date": "2026-11-24T08:10:04.000+00:00",
+   "web_url": "https://gitlab.com/lokki-app/lokki-caisse/-/commit/abff3c75636638baedc38460efed7c165426d18b"
+  },
+  "release": {
+   "tag_name": "v1.104.0",
+   "description": "# [1.104.0](https://gitlab.com/lokki-app/lokki-caisse/compare/v1.103.0...v1.104.0) (2026-11-24)\n\n\n### Bug Fixes\n\n* **admin-web:** a link opened in a new tab keeps the signed-in session instead of landing on the login page ([70cdcd7](https://gitlab.com/lokki-app/lokki-caisse/commit/70cdcd7e5ddd605150"
+  },
+  "protected": true,
+  "created_at": null
+ },
+ {
+  "name": "v1.103.0",
+  "message": "",
+  "target": "68edfa56ae6f331fe2477e43fa7e7e825b3f0bdf",
+  "commit": {
+   "id": "68edfa56ae6f331fe2477e43fa7e7e825b3f0bdf",
+   "short_id": "68edfa56",
+   "created_at": "2026-11-18T17:14:13.000+00:00",
+   "parent_ids": [
+    "f8faa6faa5b6e8393df5318332fda70b92ef7aea"
+   ],
+   "title": "feat(marking): a marked bike that changes hands needs its new owner, and the markings to declare are tracked",
+   "message": "feat(marking): a marked bike that changes hands needs its new owner, and the markings to declare are tracked\n",
+   "author_name": "Henri Xounez",
+   "author_email": "redacted@example.invalid",
+   "authored_date": "2026-11-18T17:14:13.000+00:00",
+   "committer_name": "Henri Xounez",
+   "committer_email": "redacted@example.invalid",
+   "committed_date": "2026-11-18T17:14:13.000+00:00",
+   "web_url": "https://gitlab.com/lokki-app/lokki-caisse/-/commit/68edfa56ae6f331fe2477e43fa7e7e825b3f0bdf"
+  },
+  "release": {
+   "tag_name": "v1.103.0",
+   "description": "# [1.103.0](https://gitlab.com/lokki-app/lokki-caisse/compare/v1.102.0...v1.103.0) (2026-11-18)\n\n\n### Bug Fixes\n\n* **accounting:** the export selects each Z by the day it is dated and is checked against the sum of the Z ([40550e9](https://gitlab.com/lokki-app/lokki-caisse/commit/40550e9b1f72758a7851"
+  },
+  "protected": true,
+  "created_at": null
+ },
+ {
+  "name": "v1.102.0",
+  "message": "",
+  "target": "281d7795dc644e5329c7e4f2b3c274e0ba929615",
+  "commit": {
+   "id": "281d7795dc644e5329c7e4f2b3c274e0ba929615",
+   "short_id": "281d7795",
+   "created_at": "2026-11-17T12:29:44.000+01:00",
+   "parent_ids": [
+    "24291e5fb84f1a9572c1e6e09f9f2165018dc445"
+   ],
+   "title": "fix(ci): the windows build installs the node version of .nvmrc so rolldown's native binding is not skipped",
+   "message": "fix(ci): the windows build installs the node version of .nvmrc so rolldown's native binding is not skipped\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\n",
+   "author_name": "Henrixounez",
+   "author_email": "redacted@example.invalid",
+   "authored_date": "2026-11-17T12:29:44.000+01:00",
+   "committer_name": "Henrixounez",
+   "committer_email": "redacted@example.invalid",
+   "committed_date": "2026-11-17T12:29:44.000+01:00",
+   "web_url": "https://gitlab.com/lokki-app/lokki-caisse/-/commit/281d7795dc644e5329c7e4f2b3c274e0ba929615"
+  },
+  "release": {
+   "tag_name": "v1.102.0",
+   "description": "# [1.102.0](https://gitlab.com/lokki-app/lokki-caisse/compare/v1.101.0...v1.102.0) (2026-11-17)\n\n\n### Bug Fixes\n\n* **caisse:** the export proof is due by the law's date, an arriving bike's slip is signed and three counter messages read true ([5c77824](https://gitlab.com/lokki-app/lokki-caisse/commit"
+  },
+  "protected": true,
+  "created_at": null
+ },
+ {
+  "name": "v1.101.0",
+  "message": "",
+  "target": "69f62bf44edddb5fc34f913909cc50f495a225fe",
+  "commit": {
+   "id": "69f62bf44edddb5fc34f913909cc50f495a225fe",
+   "short_id": "69f62bf4",
+   "created_at": "2026-11-09T21:31:29.000+00:00",
+   "parent_ids": [
+    "d962aa24bd3c4a4a3bba273a8c46bb96fecd376d"
+   ],
+   "title": "feat(caisse): articles carry a mention and documents that print, open and e-mail after the sale, with a signed machine hand-over",
+   "message": "feat(caisse): articles carry a mention and documents that print, open and e-mail after the sale, with a signed machine hand-over\n",
+   "author_name": "Henri Xounez",
+   "author_email": "redacted@example.invalid",
+   "authored_date": "2026-11-09T21:31:29.000+00:00",
+   "committer_name": "Henri Xounez",
+   "committer_email": "redacted@example.invalid",
+   "committed_date": "2026-11-09T21:31:29.000+00:00",
+   "web_url": "https://gitlab.com/lokki-app/lokki-caisse/-/commit/69f62bf44edddb5fc34f913909cc50f495a225fe"
+  },
+  "release": {
+   "tag_name": "v1.101.0",
+   "description": "# [1.101.0](https://gitlab.com/lokki-app/lokki-caisse/compare/v1.100.0...v1.101.0) (2026-11-09)\n\n\n### Features\n\n* **admin:** a payments page follows card volume, commission and margin across every shop ([d962aa2](https://gitlab.com/lokki-app/lokki-caisse/commit/d962aa24bd3c4a4a3bba273a8c46bb96fecd37"
+  },
+  "protected": true,
+  "created_at": null
+ },
+ {
+  "name": "v1.100.0",
+  "message": "",
+  "target": "3a3af45bbe9b9d2684ac85874db337a6d56b9e29",
+  "commit": {
+   "id": "3a3af45bbe9b9d2684ac85874db337a6d56b9e29",
+   "short_id": "3a3af45b",
+   "created_at": "2026-11-06T14:24:14.000+00:00",
+   "parent_ids": [
+    "730a56341374fbf9a6b59786b9fab10b89209560"
+   ],
+   "title": "feat(caisse): the command palette lists the items opened last, filled in from the search",
+   "message": "feat(caisse): the command palette lists the items opened last, filled in from the search\n",
+   "author_name": "Henri Xounez",
+   "author_email": "redacted@example.invalid",
+   "authored_date": "2026-11-06T14:24:14.000+00:00",
+   "committer_name": "Henri Xounez",
+   "committer_email": "redacted@example.invalid",
+   "committed_date": "2026-11-06T14:24:14.000+00:00",
+   "web_url": "https://gitlab.com/lokki-app/lokki-caisse/-/commit/3a3af45bbe9b9d2684ac85874db337a6d56b9e29"
+  },
+  "release": {
+   "tag_name": "v1.100.0",
+   "description": "# [1.100.0](https://gitlab.com/lokki-app/lokki-caisse/compare/v1.99.0...v1.100.0) (2026-11-06)\n\n\n### Features\n\n* **caisse:** the command palette lists the items opened last, filled in from the search ([3a3af45](https://gitlab.com/lokki-app/lokki-caisse/commit/3a3af45bbe9b9d2684ac85874db337a6d56b9e29"
+  },
+  "protected": true,
+  "created_at": null
+ },
+ {
+  "name": "v1.99.0",
+  "message": "",
+  "target": "9886a4bda390cc2c5ef15e6ea334a9349114ca11",
+  "commit": {
+   "id": "9886a4bda390cc2c5ef15e6ea334a9349114ca11",
+   "short_id": "9886a4bd",
+   "created_at": "2026-11-06T03:18:17.000+00:00",
+   "parent_ids": [
+    "3d1590c4e01baf7ed79a71d6339ee8dca1fc8abb"
+   ],
+   "title": "feat(caution): take, release and keep rental cautions at the till (card hold, saved card, cheque, cash)",
+   "message": "feat(caution): take, release and keep rental cautions at the till (card hold, saved card, cheque, cash)\n",
+   "author_name": "Henri Xounez",
+   "author_email": "redacted@example.invalid",
+   "authored_date": "2026-11-06T03:18:17.000+00:00",
+   "committer_name": "Henri Xounez",
+   "committer_email": "redacted@example.invalid",
+   "committed_date": "2026-11-06T03:18:17.000+00:00",
+   "web_url": "https://gitlab.com/lokki-app/lokki-caisse/-/commit/9886a4bda390cc2c5ef15e6ea334a9349114ca11"
+  },
+  "release": {
+   "tag_name": "v1.99.0",
+   "description": "# [1.99.0](https://gitlab.com/lokki-app/lokki-caisse/compare/v1.98.0...v1.99.0) (2026-11-06)\n\n\n### Features\n\n* **caisse:** a sale or quote to a foreign business customer can be exempt from vat, with export proof tracking and reporting ([3d1590c](https://gitlab.com/lokki-app/lokki-caisse/commit/3d159"
+  },
+  "protected": true,
+  "created_at": null
+ },
+ {
+  "name": "v1.98.0",
+  "message": "",
+  "target": "deba3976ead8a8885a558363767af77ed7bb5b45",
+  "commit": {
+   "id": "deba3976ead8a8885a558363767af77ed7bb5b45",
+   "short_id": "deba3976",
+   "created_at": "2026-11-04T17:33:00.000+00:00",
+   "parent_ids": [
+    "2d4691d78cff35767522280c74f4acb3fc2aa012"
+   ],
+   "title": "feat(scripts): gates re-run only what failed or changed, helper tools replace throw-away scripts, and agent instructions load by path",
+   "message": "feat(scripts): gates re-run only what failed or changed, helper tools replace throw-away scripts, and agent instructions load by path\n",
+   "author_name": "Henri Xounez",
+   "author_email": "redacted@example.invalid",
+   "authored_date": "2026-11-04T17:33:00.000+00:00",
+   "committer_name": "Henri Xounez",
+   "committer_email": "redacted@example.invalid",
+   "committed_date": "2026-11-04T17:33:00.000+00:00",
+   "web_url": "https://gitlab.com/lokki-app/lokki-caisse/-/commit/deba3976ead8a8885a558363767af77ed7bb5b45"
+  },
+  "release": {
+   "tag_name": "v1.98.0",
+   "description": "# [1.98.0](https://gitlab.com/lokki-app/lokki-caisse/compare/v1.97.0...v1.98.0) (2026-11-04)\n\n\n### Bug Fixes\n\n* **console:** the production image no longer type-checks the unit spec that reads the e2e folder ([2d4691d](https://gitlab.com/lokki-app/lokki-caisse/commit/2d4691d78cff35767522280c74f4acb3"
+  },
+  "protected": true,
+  "created_at": null
+ }
+]

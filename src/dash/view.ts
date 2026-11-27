@@ -6,6 +6,7 @@ import type { Session, SessionState } from '../state/model.ts';
 import type { DashSettings } from './settings.ts';
 import type { CiEntry } from '../gitlab/rows.ts';
 import type { ChannelInfo } from '../channel/state.ts';
+import type { RowLink } from '../gitlab/links.ts';
 
 export type Tone = 'ok' | 'bad' | 'wait' | 'none';
 
@@ -34,6 +35,8 @@ export interface DashRow {
   etaAt?: number | null;
   /** The session's live switchboard channel (sb channel), when it was started with it. */
   channel?: ChannelInfo | null;
+  /** Every MR the session owns (link ledger, then the live branch match), most urgent first. */
+  links?: RowLink[];
 }
 
 export interface RowInputs {
@@ -48,6 +51,7 @@ export interface RowInputs {
   ci?: CiEntry | null;
   etaAt?: number | null;
   channel?: ChannelInfo | null;
+  links?: RowLink[];
 }
 
 /** Pure: how long the prompt cache stays warm, by the same rules as coldMinutes; null once it is cold (or when nothing says). */
@@ -114,6 +118,7 @@ export function buildRow(s: Session, i: RowInputs): DashRow {
     ci: i.ci ?? null,
     etaAt: i.etaAt ?? null,
     channel: i.channel ?? null,
+    links: i.links ?? [],
   };
 }
 

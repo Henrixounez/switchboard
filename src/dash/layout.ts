@@ -4,7 +4,9 @@ import { detailOf, detailWithCi, displayTitle, formatAge, listGlyph } from '../r
 import { stripLeadingEmoji } from '../phase.ts';
 import type { UiState, DashCtx } from './keys.ts';
 import { filterMenu, filterPhases, itemKeys, menuEntries, toCtx } from './keys.ts';
-import { configPathLabel, fmtSetting, SETTINGS } from './config-edit.ts';
+import { configPathLabel, fmtSetting, type SettingDef } from './config-edit.ts';
+import { defsOf } from './keys.ts';
+import { linkKey, whyText, type RowLink } from '../gitlab/links.ts';
 import type { Geometry } from './mouse.ts';
 import { renderMarkdown } from './markdown.ts';
 import type { PeekItem } from './peek.ts';
@@ -203,7 +205,7 @@ export function headerLine(h: HeaderInput, cols: number, c: Paint): string {
 export interface RowOpts { /** a detail pane sits beside the list: the title takes all the free width and the inline detail is dropped */ beside?: boolean; unseen?: boolean; attention?: boolean; stale?: boolean; now?: number; /** the frame's column widths (see rowCols); alone, the row sizes them to itself */ cols?: RowCols }
 
 /** The widths of a list row's columns, computed once per frame over the rows shown so the columns line up and no blank cell is reserved. */
-export interface RowCols { numW: number; glyphW: number; /** 0: phases are off, no cell and no separator */ phaseW: number; ageW: number; /** some row shown has a merge request */ mr: boolean }
+export interface RowCols { numW: number; glyphW: number; /** 0: phases are off, no cell and no separator */ phaseW: number; ageW: number; /** some row shown has a merge request */ mr: boolean; /** the MR cell's width: its glyph, then "!iid+N" for a session that owns MRs (1 when no row has a link) */ mrW?: number }
 
 /** A glyph in a cell of `w` columns: measured, and one wider than its cell becomes "?". */
 function cell(g: string, w: number): string {
@@ -213,20 +215,21 @@ function cell(g: string, w: number): string {
 /** The column widths for `rows`: digits of the longest number, widest state glyph (1, 2 with a ✋ row) and phase emoji (both capped at 2), widest age cell, MR column only if some row has an MR. */
 export function rowCols(rows: DashRow[], now?: number): RowCols {
   const plainPaint: Paint = (_c, s) => s;
-  const cols: RowCols = { numW: 1, glyphW: 1, phaseW: 0, ageW: 0, mr: false };
+  const cols: RowCols = { numW: 1, glyphW: 1, phaseW: 0, ageW: 0, mr: false, mrW: 1 };
   for (const r of rows) {
     cols.numW = Math.max(cols.numW, String(r.s.number).length);
     cols.glyphW = Math.max(cols.glyphW, Math.min(2, strWidth(listGlyph(r.s))));
     cols.phaseW = Math.max(cols.phaseW, Math.min(2, strWidth(r.s.phase?.emoji ?? '')));
     cols.ageW = Math.max(cols.ageW, visibleWidth(ageCell(r, plainPaint, { now })));
-    if (r.ci ? r.ci.view.tone : r.pr ? r.pr.tone : null) cols.mr = true;
+    if ((r.ci ? r.ci.view.tone : r.pr ? r.pr.tone : null) || r.links?.length) cols.mr = true;
+    cols.mrW = Math.max(cols.mrW ?? 1, visibleWidth(mrCell(r, plainPaint, false)));
   }
   return cols;
 }
 
 /** The columns of a row that are not its title: dot, cursor, number, glyph, phase cell, age, MR column, one separator each and a right margin. */
 export function rowFixed(k: RowCols): number {
-  return 7 + k.numW + k.glyphW + k.ageW + (k.phaseW ? 1 + k.phaseW : 0) + (k.mr ? 2 : 0);
+  return 7 + k.numW + k.glyphW + k.ageW + (k.phaseW ? 1 + k.phaseW : 0) + (k.mr ? 1 + (k.mrW ?? 1) : 0);
 }
 
 /** The MR column: ✗ red · ● running or waiting · ✓ green · ⇡ on a merge train. */
@@ -235,6 +238,19 @@ function mrGlyph(r: DashRow, c: Paint, stale: boolean): string {
   if (!tone) return ' ';
   const g = r.ci?.mr.train ? '⇡' : tone === 'bad' ? '✗' : tone === 'ok' ? '✓' : '●';
   return c(stale ? '90' : TONE_CODE[tone], g);
+}
+
+/**
+ * The MR column: the most urgent owned MR's glyph (the branch MR's CI tone when that is the one), then "!iid" and "+N" for the
+ * others it owns ("✗!231+1"). A row with no link keeps the bare glyph.
+ */
+function mrCell(r: DashRow, c: Paint, stale: boolean): string {
+  const links = r.links ?? [];
+  const top: RowLink | undefined = links[0];
+  if (!top) return mrGlyph(r, c, stale);
+  const sameAsCi = !!r.ci && top.key === linkKey(r.ci.mr.projectPath, r.ci.mr.iid);
+  const g = sameAsCi ? mrGlyph(r, c, stale) : c(stale ? '90' : TONE_CODE[top.tone], top.glyph);
+  return g + c(stale ? '90' : '', '!' + top.iid) + (links.length > 1 ? c('90', '+' + (links.length - 1)) : '');
 }
 
 /** The age cell, as wide as its text (the list pads it to the widest): train ETA "⇡11:42" > "4m❄" when the cache is cold or about to be > plain age. */
@@ -279,7 +295,7 @@ export function rowLine(r: DashRow, selected: boolean, width: number, c: Paint, 
   const glyph = c(GLYPH_CODE[s.state] ?? '', cell(listGlyph(s), k.glyphW));
   // the lifecycle phase emoji, measured into its cell (no cell at all when phases are off)
   const phase = k.phaseW ? cell(s.phase?.emoji ?? '', k.phaseW) + ' ' : '';
-  const right = ' ' + padW(ageCell(r, c, o), k.ageW, true) + (k.mr ? ' ' + mrGlyph(r, c, !!o.stale) : '') + ' ';
+  const right = ' ' + padW(ageCell(r, c, o), k.ageW, true) + (k.mr ? ' ' + padW(mrCell(r, c, !!o.stale), k.mrW ?? 1) : '') + ' ';
   const fixed = 3 + k.numW + 1 + k.glyphW + 1 + (k.phaseW ? k.phaseW + 1 : 0) + visibleWidth(right);
   const room = Math.max(4, width - fixed);
   let mid: string;
@@ -408,6 +424,27 @@ export function metersLine(r: DashRow, c: Paint): string {
 }
 
 /**
+ * The MRs a session owns, one line each (glyph, !iid, title, state, why), most urgent first. A single MR that is the one the
+ * CI line above already shows only gets its why.
+ */
+export function linkLines(r: DashRow, tw: number, c: Paint, focused: boolean, stale: boolean): string[] {
+  const links = r.links ?? [];
+  if (!links.length) return [];
+  const why = (l: RowLink) => whyText(l.source, l.at);
+  if (links.length === 1 && r.ci && links[0].key === linkKey(r.ci.mr.projectPath, r.ci.mr.iid)) return [c('90', clipW('!' + links[0].iid + ' ' + why(links[0]) + ' · m jumps to it', tw))];
+  const out = [c('1;90', links.length + ' MR' + (links.length === 1 ? '' : 's') + ' · m jumps')];
+  const shown = links.slice(0, focused ? 8 : 4);
+  for (const l of shown) {
+    const tail = ' · ' + l.state + ' · ' + why(l);
+    const head = '!' + l.iid + ' ';
+    const titleW = Math.max(4, tw - 2 - strWidth(head) - strWidth(tail));
+    out.push(c(stale ? '90' : TONE_CODE[l.tone], l.glyph) + ' ' + c('1', head) + clipW(sanitize(l.title ?? l.projectPath).replace(/\s+/g, ' '), titleW) + c('90', tail));
+  }
+  if (links.length > shown.length) out.push(c('90', '+' + (links.length - shown.length) + ' more (→ shows up to 8)'));
+  return out.map((l) => truncateVisible(l, tw));
+}
+
+/**
  * The detail of a session, in a fixed order: state line (the phase emoji shows here only) · Wants (needs-you) · Last from
  * agent (takes the remaining height) · MR strip (2 lines; every CI line and the red log tail when the detail is focused) ·
  * meters · handoff next step (idle / done).
@@ -451,6 +488,7 @@ export function detailPane(r: DashRow | null, peek: PeekItem[], w: number, h: nu
       for (const l of o.ciLog.slice(-6)) tail.push(L(c('90', '│ ' + clipW(sanitize(l), tw - 2))));
     }
   }
+  tail.push(...linkLines(r, tw, c, !!o.focused, !!o.stale).map(L));
   for (const l of infoLines(r).slice(0, o.focused ? 4 : 2)) tail.push(L(c('90', clipW(l, tw))));
   if ((s.state === 'idle' || s.state === 'done') && r.info?.handoff) {
     const hd = r.info.handoff;
@@ -535,7 +573,7 @@ function glTabLines(items: GlItem[], ui: UiState, width: number, c: Paint, o: { 
     if (isSel) sel = lines.length;
     keys.push(key);
     const mark = isSel ? c('1;36', '▸') : ' ';
-    if (it.kind === 'header') lines.push(padW(' ' + c('1;90', clipW(it.label, width - 2)), width));
+    if (it.kind === 'header') lines.push(padW(truncateVisible(' ' + c('1;90', clipW(it.label, width - 2)) + (it.pinned ? c('90', '  pinned') : ''), width), width));
     else if (it.kind === 'mr') lines.push(mrRowLine(it.m, isSel, width, c, { unseen: isUnseenGl(o.known, { key: it.key, sig: mrSig(it.m.mr) }), stale: o.stale, now: o.now }));
     else if (it.kind === 'group') lines.push(padW(truncateVisible('  ' + mark + ' ' + c('1;90', it.label + ' (' + it.count + ')') + c('90', it.open ? '  ← fold' : '  → open'), width), width));
     else {
@@ -612,7 +650,7 @@ function glGroupDetail(it: GlItem & { kind: 'group' }, d: GlTabData, w: number, 
 
 const GLOBAL_KEYS = [
   '↑↓/jk move · →/l detail · ←/h back · enter go there · space next attention',
-  'tab switch tab · / filter · ? this menu · esc back · q quit · 1-9 focus a session',
+  'tab switch tab · / filter · ? this menu · esc back · q quit · 1-9 focus a session · m session ↔ MR (again: back)',
 ];
 
 /** A pane line that is a clickable entry: its row inside the pane and the value it stands for (a Cmd, or a phase argument). */
@@ -678,12 +716,14 @@ function pickerPane(ui: UiState, ctx: DashCtx, w: number, h: number, c: Paint): 
  * highlighted one explained under the list. Full width; each setting line is a clickable entry (its id).
  */
 function settingsPane(ui: UiState, w: number, h: number, c: Paint): Pane {
-  const at = Math.max(0, SETTINGS.findIndex((d) => d.id === ui.settings?.at));
-  const sel = SETTINGS[at];
+  const defs = defsOf(ui);
+  const at = Math.max(0, defs.findIndex((d) => d.id === ui.settings?.at));
+  const sel = defs[at];
   const tw = Math.max(10, w - 2);
   const values = ui.settingValues ?? {};
-  const nameW = Math.max(...SETTINGS.map((d) => d.id.length));
-  const valueW = Math.max(6, ...SETTINGS.map((d) => fmtSetting(values[d.id] ?? d.def).length));
+  const nameOf = (d: SettingDef) => d.label ?? d.id;
+  const nameW = Math.max(...defs.map((d) => strWidth(nameOf(d))));
+  const valueW = Math.max(6, ...defs.map((d) => fmtSetting(values[d.id] ?? d.def).length));
   const head = [
     ' ' + c('1', 'settings') + c('90', '  ' + clipW(configPathLabel(), Math.max(10, tw - 12))),
     ' ' + c('90', clipW('↑↓ move · enter / space change · r reset to the default · esc back · * differs from the default', tw)),
@@ -691,19 +731,26 @@ function settingsPane(ui: UiState, w: number, h: number, c: Paint): Pane {
   const cur = values[sel.id] ?? sel.def;
   const foot = [
     '',
-    ' ' + c('1', clipW(sel.id, tw)) + c('90', '  ' + clipW(sel.desc, Math.max(4, tw - sel.id.length - 2))),
+    ' ' + c('1', clipW(nameOf(sel), tw)) + c('90', '  ' + clipW(sel.desc, Math.max(4, tw - strWidth(nameOf(sel)) - 2))),
     ' ' + c('90', clipW('default ' + fmtSetting(sel.def) + (sel.options ? ' · values ' + sel.options.map(fmtSetting).join(' | ') : sel.min !== undefined ? ' · ' + sel.min + ' to ' + sel.max : '') + (cur !== sel.def ? ' · now ' + fmtSetting(cur) : ''), tw)),
     ...(sel.note ? [' ' + c('90', clipW(sel.note, tw))] : []),
   ];
+  // a section ("Projects") gets a heading row above its first setting
+  const rowsAll: Array<{ i: number } | { head: string }> = [];
+  defs.forEach((d, i) => { if (d.section) rowsAll.push({ head: d.section }); rowsAll.push({ i }); });
+  const selRow = Math.max(0, rowsAll.findIndex((r) => 'i' in r && r.i === at));
   const room = Math.max(1, h - head.length - foot.length);
-  const { start, end } = entryWindow(SETTINGS.length, at, room);
+  const { start, end } = entryWindow(rowsAll.length, selRow, room);
   const lines = [...head];
   const entries: Entry[] = [];
-  for (let i = start; i < end; i++) {
-    const d = SETTINGS[i];
+  for (let k = start; k < end; k++) {
+    const row = rowsAll[k];
+    if ('head' in row) { lines.push(' ' + c('1;90', clipW(row.head, tw))); continue; }
+    const i = row.i;
+    const d = defs[i];
     const v = values[d.id] ?? d.def;
     const changed = v !== d.def;
-    const name = padW(d.id, nameW);
+    const name = padW(nameOf(d), nameW);
     const value = padW(fmtSetting(v), valueW);
     const descW = Math.max(0, tw - 2 - nameW - 1 - valueW - 2);
     entries.push({ y: lines.length, value: d.id });
@@ -711,6 +758,27 @@ function settingsPane(ui: UiState, w: number, h: number, c: Paint): Pane {
   }
   while (lines.length < h - foot.length) lines.push('');
   return { lines: [...lines, ...foot].slice(0, h), entries: entries.filter((e) => e.y < h) };
+}
+
+/** The MR picker (m on a session that owns several open MRs): one line per MR, most urgent first; a digit or enter goes. */
+function mrPickPane(ui: UiState, ctx: DashCtx, w: number, h: number, c: Paint): Pane {
+  const p = ui.mrPick!;
+  const row = ctx.order.find((r) => r.s.id === p.id) ?? ctx.visible.find((r) => r.s.id === p.id);
+  const tw = Math.max(10, w - 2);
+  const out: string[] = [
+    ' ' + c('1', 'jump to MR') + (row ? c('90', '  ' + clipW(row.s.number + ' ' + listTitle(row), Math.max(4, tw - 13))) : ''),
+    ' ' + c('90', clipW('↑↓ move · 1-9 or enter go · esc / m close', tw)),
+  ];
+  const entries: Entry[] = [];
+  const keys = p.keys.filter((k) => ctx.gl.some((t) => t.key === k));
+  keys.forEach((k, i) => {
+    const t = ctx.gl.find((x) => x.key === k)!;
+    const l = row?.links?.find((x) => x.key === t.ref.id.toLowerCase());
+    const text = (i < 9 ? String(i + 1) + ' ' : '  ') + (l ? l.glyph + ' ' : '') + clipW(t.text, Math.max(4, tw - 8 - (l ? strWidth(l.state) + 3 : 0))) + (l ? c('90', ' · ' + l.state) : '');
+    entries.push({ y: out.length, value: k });
+    out.push(' ' + (k === p.at ? c('1;36', '▸ ') : '  ') + (k === p.at ? c('1', text) : text));
+  });
+  return { lines: out.slice(0, h).map((l) => truncateVisible(l, w)), entries: entries.filter((e) => e.y < h) };
 }
 
 /** A flash is built from CI text (job names, commands): no escape, control or newline may reach the footer. */
@@ -811,11 +879,13 @@ export function layoutFrame(inp: LayoutInput, ui: UiState, size: Size, color = t
     const data: LogData = inp.glLog ?? { lines: [], totalBytes: 0, truncated: false, fetchedAt: null, error: null, loading: true };
     return [...up.slice(0, upH), ...logPaneLines(ui.glLog, data, w, logH, inp.now, c, { running: !!inp.glLogRunning, waiting: !!inp.glLogWaiting })];
   };
-  const overlay: Geometry['overlay'] = ui.menu ? 'menu' : ui.picker ? 'picker' : ui.settings ? 'settings' : null;
+  const overlay: Geometry['overlay'] = ui.menu ? 'menu' : ui.picker ? 'picker' : ui.mrPick ? 'mrpick' : ui.settings ? 'settings' : null;
   const detail = (w: number): Pane => ui.menu
     ? menuPane(ui, ctx, w, h, c)
     : ui.picker
     ? pickerPane(ui, ctx, w, h, c)
+    : ui.mrPick
+    ? mrPickPane(ui, ctx, w, h, c)
     : { lines: ui.tab === 'agents' ? detailPane(sel, inp.peek, w, h, c, { focused: ui.focus === 'detail', ciLog: inp.ciLog, stale }) : glDetailPane(w), entries: [] };
 
   const geo: Geometry = { cols, rows, tabRow: top.length - 1, tabs: tabPos, bodyY: top.length, bodyH: h, listW: null, detailX: null, listKeys: [], entries: [], overlay };

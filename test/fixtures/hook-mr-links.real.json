@@ -1,0 +1,145 @@
+{
+  "_about": "PostToolUse payloads of Bash calls that ship a merge request. tool_response of each is the transcript's toolUseResult of that very call (keys stdout, stderr, interrupted, isImage, noOutputExpected, and Claude Code's gitOperation when it annotated the call), copied from ~/.claude/projects lokki-caisse session transcripts on 2026-11-27 (sessions ab8ecf16 !182, 673039cc new branch, a lokki-caisse session for !12 / !218); long pre-push banners and the MR description are cut, paths kept. git push's remote lines arrive in stdout (stderr is empty: the Bash tool merges them). The envelope (session_id, transcript_path, cwd, permission_mode, hook_event_name, tool_use_id) is the hooks reference's PostToolUse example. subagentPush adds agent_id / agent_type to the parent's session_id: sub-agent transcript lines carry the parent sessionId with isSidechain true and an agentId, and a Code Mode sub-agent's inner $`...git push...` call updated the PARENT's hook record (phaseSource tool:bash:ship, pushedAt) on 2026-11-27.",
+  "pushExisting": {
+    "session_id": "ab8ecf16-93ff-49fa-924a-eb00c4204a61",
+    "transcript_path": "/Users/claude/.claude/projects/-Users-claude-lokki-lokki-caisse--claude-worktrees-observations-maj-aide/ab8ecf16-93ff-49fa-924a-eb00c4204a61.jsonl",
+    "cwd": "/Users/claude/lokki/lokki-caisse/.claude/worktrees/kb-snapshot-novembre",
+    "permission_mode": "default",
+    "hook_event_name": "PostToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+      "command": "/usr/bin/git -C /Users/claude/lokki/lokki-caisse/.claude/worktrees/kb-snapshot-novembre push",
+      "description": "Push the fix to the MR branch"
+    },
+    "tool_response": {
+      "stdout": "────────────────────────────────────────\n ✔ all checks passed in 11.3s — pushing 1 commit to origin/feat/kb-snapshot-novembre\n CI still runs lint, typecheck, the three unit suites and the three e2e suites\n\nremote: \nremote: View merge request for feat/kb-snapshot-novembre:        \nremote:   https://gitlab.com/lokki-app/lokki-caisse/-/merge_requests/182        \nremote: \nTo gitlab.com:lokki-app/lokki-caisse.git\n   1c64793c2..af8345586  feat/kb-snapshot-novembre -> feat/kb-snapshot-novembre",
+      "stderr": "",
+      "interrupted": false,
+      "isImage": false,
+      "noOutputExpected": false,
+      "gitOperation": {
+        "push": {
+          "branch": "feat/kb-snapshot-novembre"
+        }
+      }
+    },
+    "tool_use_id": "toolu_01ABC123"
+  },
+  "pushNewBranch": {
+    "session_id": "673039cc-40d2-4deb-9b7b-8360834dfb4d",
+    "transcript_path": "/t/673039cc.jsonl",
+    "cwd": "/Users/claude/lokki/lokki-caisse/.claude/worktrees/commissions-absences-equipe",
+    "permission_mode": "default",
+    "hook_event_name": "PostToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+      "command": "bash -c '/usr/bin/git -C /Users/claude/lokki/lokki-caisse/.claude/worktrees/pointage-commissions-equipe push -u origin feat/pointage-commissions-equipe 2>&1 | tail -12; echo PUSH_EXIT=$?; /usr/bin/git -C /Users/claude/lokki/lokki-caisse/.claude/worktrees/pointage-commissions-equipe rev-parse HEAD'"
+    },
+    "tool_response": {
+      "stdout": "✔ pre-push: already checked at ad5e6c62c, and nothing has changed since — skipping.\n   re-run them anyway: pnpm preflight\n\nremote: \nremote: To create a merge request for feat/pointage-commissions-equipe, visit:        \nremote:   https://gitlab.com/lokki-app/lokki-caisse/-/merge_requests/new?merge_request%5Bsource_branch%5D=feat%2Fpointage-commissions-equipe        \nremote: \nTo gitlab.com:lokki-app/lokki-caisse.git\n * [new branch]          feat/pointage-commissions-equipe -> feat/pointage-commissions-equipe\nbranch 'feat/pointage-commissions-equipe' set up to track 'origin/feat/pointage-commissions-equipe'.\nPUSH_EXIT=0\nad5e6c62c57e539cc753d150a4ab7d55c35baed0",
+      "stderr": "",
+      "interrupted": false,
+      "isImage": false,
+      "noOutputExpected": false,
+      "gitOperation": {
+        "push": {
+          "branch": "feat/pointage-commissions-equipe"
+        }
+      }
+    },
+    "tool_use_id": "toolu_01ABC124"
+  },
+  "createViaSkill": {
+    "session_id": "ab8ecf16-93ff-49fa-924a-eb00c4204a61",
+    "transcript_path": "/t/ab8ecf16.jsonl",
+    "cwd": "/Users/claude/lokki/lokki-caisse/.claude/worktrees/kb-snapshot-novembre",
+    "permission_mode": "default",
+    "hook_event_name": "PostToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+      "command": "node /Users/claude/lokki/lokki-caisse/.claude/worktrees/kb-snapshot-novembre/.claude/skills/ship-mr/create-mr.mjs --title \"feat(help): the in-app help covers 124 articles\" --description-file /private/tmp/scratchpad/mr-description.md",
+      "description": "Open the GitLab merge request"
+    },
+    "tool_response": {
+      "stdout": "Creating merge request for feat/kb-snapshot-novembre into master in lokki-app/lokki-caisse\n\nCREATED iid=182 https://gitlab.com/lokki-app/lokki-caisse/-/merge_requests/182",
+      "stderr": "",
+      "interrupted": false,
+      "isImage": false,
+      "noOutputExpected": false
+    },
+    "tool_use_id": "toolu_01ABC125"
+  },
+  "glabCreate": {
+    "session_id": "s-glab",
+    "transcript_path": "/t/s-glab.jsonl",
+    "cwd": "/Users/claude/lokki/lokki-caisse",
+    "permission_mode": "default",
+    "hook_event_name": "PostToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+      "command": "git push -u origin fix/master-ci > /tmp/claude-501/p.txt 2>&1; echo PUSH=$?; tail -3 /tmp/claude-501/p.txt; glab mr create --source-branch fix/master-ci --target-branch master --title \"fix(ci): master\" --yes"
+    },
+    "tool_response": {
+      "stdout": "PUSH=0\nok fix/master-ci\nhttps://gitlab.com/lokki-app/lokki-caisse/-/merge_requests/12",
+      "stderr": "",
+      "interrupted": false,
+      "isImage": false,
+      "noOutputExpected": false,
+      "gitOperation": {
+        "pr": {
+          "number": 12,
+          "url": "https://gitlab.com/lokki-app/lokki-caisse/-/merge_requests/12",
+          "action": "created"
+        }
+      }
+    },
+    "tool_use_id": "toolu_01ABC126"
+  },
+  "glabUpdate": {
+    "session_id": "s-glab",
+    "transcript_path": "/t/s-glab.jsonl",
+    "cwd": "/Users/claude/lokki/lokki-caisse/.claude/worktrees/atelier-prestation-icons",
+    "permission_mode": "default",
+    "hook_event_name": "PostToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+      "command": "cd '/Users/claude/lokki/lokki-caisse/.claude/worktrees/atelier-prestation-icons' && glab mr update 218 --description '## Contexte'"
+    },
+    "tool_response": {
+      "stdout": "- Updating merge request !218\n✓ updated body\nhttps://gitlab.com/lokki-app/lokki-caisse/-/merge_requests/218",
+      "stderr": "",
+      "interrupted": false,
+      "isImage": false,
+      "noOutputExpected": false,
+      "gitOperation": {
+        "pr": {
+          "number": 218,
+          "url": "https://gitlab.com/lokki-app/lokki-caisse/-/merge_requests/218",
+          "action": "edited"
+        }
+      }
+    },
+    "tool_use_id": "toolu_01ABC127"
+  },
+  "subagentPush": {
+    "session_id": "5c749365-2d4f-42ee-bac6-bf5feee6dd05",
+    "agent_id": "a4c80979e12b46268",
+    "agent_type": "general-purpose",
+    "transcript_path": "/t/5c749365.jsonl",
+    "cwd": "/Users/claude/lokki/lokki-caisse/.claude/worktrees/kb-snapshot-novembre",
+    "permission_mode": "default",
+    "hook_event_name": "PostToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+      "command": "cd /Users/claude/lokki/lokki-caisse/.claude/worktrees/kb-snapshot-novembre && git push"
+    },
+    "tool_response": {
+      "stdout": "remote: \nremote: View merge request for feat/kb-snapshot-novembre:        \nremote:   https://gitlab.com/lokki-app/lokki-caisse/-/merge_requests/182        \nremote: \nTo gitlab.com:lokki-app/lokki-caisse.git\n   1c64793c2..af8345586  feat/kb-snapshot-novembre -> feat/kb-snapshot-novembre",
+      "stderr": "",
+      "interrupted": false,
+      "isImage": false,
+      "noOutputExpected": false
+    },
+    "tool_use_id": "toolu_01ABC128"
+  }
+}

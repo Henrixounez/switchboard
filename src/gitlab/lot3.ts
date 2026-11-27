@@ -10,7 +10,7 @@ import {
 } from './lot3-cache.ts';
 import { gitlabProjects, projectFor, readKnownFlakes, type GitlabProject } from './projects.ts';
 import {
-  failedJobNames, greenAfterRetry, isSnoozed, lastDeploys, latestFinishedMaster, masterHealth, masterMovedBanner, mergeCommandArgv, mergeConfirmed, newTodos, nightPushText, overdueFlakes,
+  failedJobNames, greenAfterRetry, isSnoozed, lastDeploys, PAUSE, latestFinishedMaster, masterHealth, masterMovedBanner, mergeCommandArgv, mergeConfirmed, newTodos, nightPushText, overdueFlakes,
   proofLines, proofTokenDays, reviewRequests, shardSpread, staleMrs, trainEtaSeconds, trainText, visibleTodos,
 } from './rules.ts';
 import { commandLine, failedJobs, fmtDuration, type CiLine, type CiTone } from './session.ts';
@@ -200,7 +200,8 @@ export async function afterFleetLot3(o: { glab: GlabDeps; now: number; prev: Fle
         else patchBeyond(t.projectPath, { jobHistory: { fetchedAt: now, runs: b.jobHistory?.runs ?? [] } });
       }
     }
-    for (const p of projects) {
+    // pinned projects first: they stay in the GitLab tab with no open MR, so their default branch is all they show
+    for (const p of [...projects].sort((a, b) => Number(!!b.cfg.pinned) - Number(!!a.cfg.pinned))) {
       const b: BeyondEntry = beyond[p.projectPath] ?? {};
       const ref = p.cfg.defaultBranch || 'master';
       if (budget.reads < 4 && (!b.master || now - b.master.fetchedAt > MASTER_MAX_AGE || b.master.ref !== ref)) {
@@ -376,7 +377,7 @@ export function loadLot3Context(): Lot3Context {
 /* ---------- the GitLab section (dashboard and menu bar) ---------- */
 
 /** The item behind a section line, for the dashboard's cursor: `kind:id` is unique per line. Information-only lines have none. */
-export interface SectionRef { kind: 'master' | 'manual' | 'mr' | 'todo' | 'todos'; id: string }
+export interface SectionRef { kind: 'master' | 'manual' | 'mr' | 'todo' | 'todos' | 'project'; id: string }
 /** project: the project a line belongs to (default branch, manual jobs, deploys, warnings), for the GitLab tab's per-project groups. */
 export interface SectionLine { text: string; tone?: CiTone; dim?: boolean; url?: string; ref?: SectionRef; project?: string }
 
@@ -397,7 +398,7 @@ export function gitlabSection(cfg: Pick<Config, 'projects' | 'gitlab'>, now: num
       const name = shortPath(p.projectPath);
       if (b.master?.pipelines.length) {
         const h = masterHealth(b.master.pipelines);
-        out.push({ text: name + ' ' + b.master.ref + ' ' + h.glyphs + (h.manual ? '  (✓ = green; ends on manual steps)' : ''), tone: h.tone, url: b.master.pipelines[0].webUrl || undefined, ref: { kind: 'master', id: p.projectPath } });
+        out.push({ text: name + ' ' + b.master.ref + ' ' + h.glyphs + (h.manual ? '  (' + PAUSE + ' = green, waiting on a manual step)' : ''), tone: h.tone, url: b.master.pipelines[0].webUrl || undefined, ref: { kind: 'master', id: p.projectPath } });
       }
       if (b.manual?.jobs.length) {
         const list = b.manual.jobs.map((j) => j.name + (j.allowFailure ? ' (optional)' : '')).join(', ');

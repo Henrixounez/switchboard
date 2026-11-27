@@ -1,0 +1,15 @@
+[
+ {
+  "id": 576568666,
+  "iid": 228,
+  "project_id": 84517923,
+  "title": "feat(ci): run the whole-tree specs CI runs when a pre-push touches what they scan",
+  "state": "merged",
+  "target_branch": "master",
+  "source_branch": "feat/prepush-ci-only-checks",
+  "merge_commit_sha": null,
+  "squash_commit_sha": "f0caaff3171e637577b666a151ac446a833da8ab",
+  "web_url": "https://gitlab.com/lokki-app/lokki-caisse/-/merge_requests/228",
+  "merged_at": "2026-11-27T15:02:24.258Z"
+ }
+]

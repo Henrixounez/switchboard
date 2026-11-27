@@ -25,7 +25,7 @@ export interface Geometry {
   listKeys: Array<string | null>;
   /** The menu, picker or settings entries drawn in the detail area, by body row; value is a Cmd (menu), a phase argument (picker) or a setting id (settings). */
   entries: Array<{ y: number; value: string }>;
-  overlay: 'menu' | 'picker' | 'settings' | null;
+  overlay: 'menu' | 'picker' | 'settings' | 'mrpick' | null;
   /** GitLab tab: the job-tree line key of each drawn detail row, by body row (null on a heading, the triage block, a blank). */
   detailKeys?: Array<string | null>;
   /** GitLab stage columns: each drawn job cell, by body row and its column span [x0, x1) on screen. */
@@ -58,13 +58,14 @@ export function reduceMouse(ui0: UiState, k: MouseKey, ctx: DashCtx, geo: Geomet
     return ui0.settings.at === hit.value ? key('enter') : { ui: { ...ui, settings: { at: hit.value } }, action: null };
   }
   if (geo.overlay) {
-    if (!inDetail || (geo.overlay === 'menu' ? !ui0.menu : !ui0.picker)) return none;
+    if (!inDetail || (geo.overlay === 'menu' ? !ui0.menu : geo.overlay === 'mrpick' ? !ui0.mrPick : !ui0.picker)) return none;
     if (k.kind === 'wheel-up') return key('up');
     if (k.kind === 'wheel-down') return key('down');
     const hit = geo.entries.find((e) => e.y === by);
     if (!hit) return none;
     // select the entry, then run it exactly as enter would
     if (geo.overlay === 'menu') return reduceDash({ ...ui0, menu: { ...ui0.menu!, cmd: hit.value as never } }, { t: 'enter' }, ctx, now);
+    if (geo.overlay === 'mrpick') return reduceDash({ ...ui0, mrPick: { ...ui0.mrPick!, at: hit.value } }, { t: 'enter' }, ctx, now);
     return reduceDash({ ...ui0, picker: { ...ui0.picker!, at: hit.value } }, { t: 'enter' }, ctx, now);
   }
 

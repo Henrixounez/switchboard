@@ -32,6 +32,7 @@ export function glLabel(t: GlTarget): string {
     case 'mr': return '!' + (t.ref.id.split('!').pop() ?? '?');
     case 'todo': return 'todo' + (/!\d+/.exec(t.text)?.[0] ? ' ' + /!\d+/.exec(t.text)![0] : '');
     case 'todos': return 'todos';
+    case 'project': return short(t.ref.id);
     default: return short(t.ref.id) + ' master';
   }
 }

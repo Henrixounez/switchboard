@@ -1,0 +1,512 @@
+[
+ {
+  "id": "f0caaff3171e637577b666a151ac446a833da8ab",
+  "short_id": "f0caaff3",
+  "created_at": "2026-11-27T15:00:00.000+00:00",
+  "parent_ids": [
+   "ae26bca3f70256c4b640eb05f835bcc3a63bc86e"
+  ],
+  "title": "feat(ci): run the whole-tree specs CI runs when a pre-push touches what they scan",
+  "message": "feat(ci): run the whole-tree specs CI runs when a pre-push touches what they scan\n",
+  "author_name": "Henri Xounez",
+  "author_email": "redacted@example.invalid",
+  "authored_date": "2026-11-27T15:00:00.000+00:00",
+  "committer_name": "Henri Xounez",
+  "committer_email": "redacted@example.invalid",
+  "committed_date": "2026-11-27T15:00:00.000+00:00",
+  "web_url": "https://gitlab.com/lokki-app/lokki-caisse/-/commit/f0caaff3171e637577b666a151ac446a833da8ab"
+ },
+ {
+  "id": "ae26bca3f70256c4b640eb05f835bcc3a63bc86e",
+  "short_id": "ae26bca3",
+  "created_at": "2026-11-27T14:20:53.000+00:00",
+  "parent_ids": [
+   "dc3eff4e01ad653cae27d190ddd98b7a7c180168"
+  ],
+  "title": "test(desktop): share the module registry across 352 more unit specs and restore the globals they touch",
+  "message": "test(desktop): share the module registry across 352 more unit specs and restore the globals they touch\n",
+  "author_name": "Henri Xounez",
+  "author_email": "redacted@example.invalid",
+  "authored_date": "2026-11-27T14:20:53.000+00:00",
+  "committer_name": "Henri Xounez",
+  "committer_email": "redacted@example.invalid",
+  "committed_date": "2026-11-27T14:20:53.000+00:00",
+  "web_url": "https://gitlab.com/lokki-app/lokki-caisse/-/commit/ae26bca3f70256c4b640eb05f835bcc3a63bc86e"
+ },
+ {
+  "id": "dc3eff4e01ad653cae27d190ddd98b7a7c180168",
+  "short_id": "dc3eff4e",
+  "created_at": "2026-11-27T12:45:36.000+01:00",
+  "parent_ids": [
+   "f06b9dd4f430b54d5f6ae320ea2095a06f8ad04c"
+  ],
+  "title": "feat(e2e): pick the till specs of the touched area with pnpm e2e:affected",
+  "message": "feat(e2e): pick the till specs of the touched area with pnpm e2e:affected\n",
+  "author_name": "Henrixounez",
+  "author_email": "redacted@example.invalid",
+  "authored_date": "2026-11-27T12:43:56.000+01:00",
+  "committer_name": "Henrixounez",
+  "committer_email": "redacted@example.invalid",
+  "committed_date": "2026-11-27T12:45:36.000+01:00",
+  "web_url": "https://gitlab.com/lokki-app/lokki-caisse/-/commit/dc3eff4e01ad653cae27d190ddd98b7a7c180168"
+ },
+ {
+  "id": "f06b9dd4f430b54d5f6ae320ea2095a06f8ad04c",
+  "short_id": "f06b9dd4",
+  "created_at": "2026-11-27T11:36:28.000+00:00",
+  "parent_ids": [
+   "bbd169b6ff5be0d3353e03ee082be423d3719c48"
+  ],
+  "title": "test(infra): rebalance the till e2e shards from measured timings, run the API integration suite on three pods and drop fsync on the e2e databases",
+  "message": "test(infra): rebalance the till e2e shards from measured timings, run the API integration suite on three pods and drop fsync on the e2e databases\n",
+  "author_name": "Henri Xounez",
+  "author_email": "redacted@example.invalid",
+  "authored_date": "2026-11-27T11:36:28.000+00:00",
+  "committer_name": "Henri Xounez",
+  "committer_email": "redacted@example.invalid",
+  "committed_date": "2026-11-27T11:36:28.000+00:00",
+  "web_url": "https://gitlab.com/lokki-app/lokki-caisse/-/commit/f06b9dd4f430b54d5f6ae320ea2095a06f8ad04c"
+ },
+ {
+  "id": "bbd169b6ff5be0d3353e03ee082be423d3719c48",
+  "short_id": "bbd169b6",
+  "created_at": "2026-11-27T11:17:59.000+01:00",
+  "parent_ids": [
+   "7763ba57d840ea538c71b3b27d8c014492ce86c7"
+  ],
+  "title": "chore(admin-web): stop tracking next-env.d.ts and regenerate it before the typecheck",
+  "message": "chore(admin-web): stop tracking next-env.d.ts and regenerate it before the typecheck\n",
+  "author_name": "Henrixounez",
+  "author_email": "redacted@example.invalid",
+  "authored_date": "2026-11-27T11:17:59.000+01:00",
+  "committer_name": "Henrixounez",
+  "committer_email": "redacted@example.invalid",
+  "committed_date": "2026-11-27T11:17:59.000+01:00",
+  "web_url": "https://gitlab.com/lokki-app/lokki-caisse/-/commit/bbd169b6ff5be0d3353e03ee082be423d3719c48"
+ },
+ {
+  "id": "7763ba57d840ea538c71b3b27d8c014492ce86c7",
+  "short_id": "7763ba57",
+  "created_at": "2026-11-27T10:08:40.000+01:00",
+  "parent_ids": [
+   "d06534a8ee8907ecb6aa210acffb8337349b35e7"
+  ],
+  "title": "fix(desktop): move the refund payment correction to the règlement heading and stop the Z panel stacking two rules",
+  "message": "fix(desktop): move the refund payment correction to the règlement heading and stop the Z panel stacking two rules\n",
+  "author_name": "Henrixounez",
+  "author_email": "redacted@example.invalid",
+  "authored_date": "2026-11-27T10:08:40.000+01:00",
+  "committer_name": "Henrixounez",
+  "committer_email": "redacted@example.invalid",
+  "committed_date": "2026-11-27T10:08:40.000+01:00",
+  "web_url": "https://gitlab.com/lokki-app/lokki-caisse/-/commit/7763ba57d840ea538c71b3b27d8c014492ce86c7"
+ },
+ {
+  "id": "d06534a8ee8907ecb6aa210acffb8337349b35e7",
+  "short_id": "d06534a8",
+  "created_at": "2026-11-27T03:03:45.000+00:00",
+  "parent_ids": [
+   "38c28b9f48a9b64066b5d8a2d4e4f7c79b8cafd7"
+  ],
+  "title": "test(infra): share the module registry across unit specs, run the API integration suite on lanes and prune browser cases proven lower",
+  "message": "test(infra): share the module registry across unit specs, run the API integration suite on lanes and prune browser cases proven lower\n",
+  "author_name": "Henri Xounez",
+  "author_email": "redacted@example.invalid",
+  "authored_date": "2026-11-27T03:03:45.000+00:00",
+  "committer_name": "Henri Xounez",
+  "committer_email": "redacted@example.invalid",
+  "committed_date": "2026-11-27T03:03:45.000+00:00",
+  "web_url": "https://gitlab.com/lokki-app/lokki-caisse/-/commit/d06534a8ee8907ecb6aa210acffb8337349b35e7"
+ },
+ {
+  "id": "38c28b9f48a9b64066b5d8a2d4e4f7c79b8cafd7",
+  "short_id": "38c28b9f",
+  "created_at": "2026-11-27T03:02:16.000+00:00",
+  "parent_ids": [
+   "4fbc7f445aaf2b72308f9de23f20ff81ae233967"
+  ],
+  "title": "feat(journal): correct a refund payment method and regularise payments, refunds and cash movements after the Z seal",
+  "message": "feat(journal): correct a refund payment method and regularise payments, refunds and cash movements after the Z seal\n",
+  "author_name": "Henri Xounez",
+  "author_email": "redacted@example.invalid",
+  "authored_date": "2026-11-27T03:02:16.000+00:00",
+  "committer_name": "Henri Xounez",
+  "committer_email": "redacted@example.invalid",
+  "committed_date": "2026-11-27T03:02:16.000+00:00",
+  "web_url": "https://gitlab.com/lokki-app/lokki-caisse/-/commit/38c28b9f48a9b64066b5d8a2d4e4f7c79b8cafd7"
+ },
+ {
+  "id": "4fbc7f445aaf2b72308f9de23f20ff81ae233967",
+  "short_id": "4fbc7f44",
+  "created_at": "2026-11-26T18:57:15.000+01:00",
+  "parent_ids": [
+   "bb3689da5f91f5982b4095be65b587f77caf153a"
+  ],
+  "title": "fix(invitations): let an expired invitation be re-issued by address and from the admin console",
+  "message": "fix(invitations): let an expired invitation be re-issued by address and from the admin console\n",
+  "author_name": "Henrixounez",
+  "author_email": "redacted@example.invalid",
+  "authored_date": "2026-11-26T18:57:06.000+01:00",
+  "committer_name": "Henrixounez",
+  "committer_email": "redacted@example.invalid",
+  "committed_date": "2026-11-26T18:57:15.000+01:00",
+  "web_url": "https://gitlab.com/lokki-app/lokki-caisse/-/commit/4fbc7f445aaf2b72308f9de23f20ff81ae233967"
+ },
+ {
+  "id": "bb3689da5f91f5982b4095be65b587f77caf153a",
+  "short_id": "bb3689da",
+  "created_at": "2026-11-26T17:40:11.000+00:00",
+  "parent_ids": [
+   "a7744c47e3adb25d6dd26e168a2269f4f32c5aa7"
+  ],
+  "title": "feat(caisse): filter the till grid by condition, brand, stock, size, price, promotion and engraving",
+  "message": "feat(caisse): filter the till grid by condition, brand, stock, size, price, promotion and engraving\n",
+  "author_name": "Henri Xounez",
+  "author_email": "redacted@example.invalid",
+  "authored_date": "2026-11-26T17:40:11.000+00:00",
+  "committer_name": "Henri Xounez",
+  "committer_email": "redacted@example.invalid",
+  "committed_date": "2026-11-26T17:40:11.000+00:00",
+  "web_url": "https://gitlab.com/lokki-app/lokki-caisse/-/commit/bb3689da5f91f5982b4095be65b587f77caf153a"
+ },
+ {
+  "id": "a7744c47e3adb25d6dd26e168a2269f4f32c5aa7",
+  "short_id": "a7744c47",
+  "created_at": "2026-11-26T16:32:27.000+00:00",
+  "parent_ids": [
+   "a8d88b0e74b93ea55dcbd91be0cdd84508234c2a"
+  ],
+  "title": "feat(staff): clock in and out by code with an hours sheet, day corrections and forgotten-punch declarations",
+  "message": "feat(staff): clock in and out by code with an hours sheet, day corrections and forgotten-punch declarations\n",
+  "author_name": "Henri Xounez",
+  "author_email": "redacted@example.invalid",
+  "authored_date": "2026-11-26T16:32:27.000+00:00",
+  "committer_name": "Henri Xounez",
+  "committer_email": "redacted@example.invalid",
+  "committed_date": "2026-11-26T16:32:27.000+00:00",
+  "web_url": "https://gitlab.com/lokki-app/lokki-caisse/-/commit/a7744c47e3adb25d6dd26e168a2269f4f32c5aa7"
+ },
+ {
+  "id": "a8d88b0e74b93ea55dcbd91be0cdd84508234c2a",
+  "short_id": "a8d88b0e",
+  "created_at": "2026-11-26T16:24:08.000+01:00",
+  "parent_ids": [
+   "f221d86b03c0ee4ecfbef08f402630eeed1643c7"
+  ],
+  "title": "feat(catalogue): show each exemplaire's condition as a pill and let the item sheet record stock moves",
+  "message": "feat(catalogue): show each exemplaire's condition as a pill and let the item sheet record stock moves\n",
+  "author_name": "Henrixounez",
+  "author_email": "redacted@example.invalid",
+  "authored_date": "2026-11-26T16:24:08.000+01:00",
+  "committer_name": "Henrixounez",
+  "committer_email": "redacted@example.invalid",
+  "committed_date": "2026-11-26T16:24:08.000+01:00",
+  "web_url": "https://gitlab.com/lokki-app/lokki-caisse/-/commit/a8d88b0e74b93ea55dcbd91be0cdd84508234c2a"
+ },
+ {
+  "id": "f221d86b03c0ee4ecfbef08f402630eeed1643c7",
+  "short_id": "f221d86b",
+  "created_at": "2026-11-26T12:15:12.000+00:00",
+  "parent_ids": [
+   "1d57c725f0f9127ae37c22b750ab94d582db5546"
+  ],
+  "title": "feat(atelier): let the shop pick the icon of each prestation shown on its online store page",
+  "message": "feat(atelier): let the shop pick the icon of each prestation shown on its online store page\n",
+  "author_name": "Henrixounez",
+  "author_email": "redacted@example.invalid",
+  "authored_date": "2026-11-26T12:53:07.000+01:00",
+  "committer_name": "Henri Xounez",
+  "committer_email": "redacted@example.invalid",
+  "committed_date": "2026-11-26T12:15:12.000+00:00",
+  "web_url": "https://gitlab.com/lokki-app/lokki-caisse/-/commit/f221d86b03c0ee4ecfbef08f402630eeed1643c7"
+ },
+ {
+  "id": "1d57c725f0f9127ae37c22b750ab94d582db5546",
+  "short_id": "1d57c725",
+  "created_at": "2026-11-26T12:05:06.000+00:00",
+  "parent_ids": [
+   "6b359b35d9aa9e01a117e096dd9ca8d315b5cb9b"
+  ],
+  "title": "feat(dev): tag dev:all output per app with a ready banner and a mprocs tui, and quiet local api logs",
+  "message": "feat(dev): tag dev:all output per app with a ready banner and a mprocs tui, and quiet local api logs\n",
+  "author_name": "Henri Xounez",
+  "author_email": "redacted@example.invalid",
+  "authored_date": "2026-11-26T12:05:06.000+00:00",
+  "committer_name": "Henri Xounez",
+  "committer_email": "redacted@example.invalid",
+  "committed_date": "2026-11-26T12:05:06.000+00:00",
+  "web_url": "https://gitlab.com/lokki-app/lokki-caisse/-/commit/1d57c725f0f9127ae37c22b750ab94d582db5546"
+ },
+ {
+  "id": "6b359b35d9aa9e01a117e096dd9ca8d315b5cb9b",
+  "short_id": "6b359b35",
+  "created_at": "2026-11-26T09:09:29.000+00:00",
+  "parent_ids": [
+   "cd092de382976eb831e11232f2b195dd18a89528"
+  ],
+  "title": "feat(atelier): keep the shop context from the appointment request to the bon and its devis, and serve it on the tracking reads",
+  "message": "feat(atelier): keep the shop context from the appointment request to the bon and its devis, and serve it on the tracking reads\n",
+  "author_name": "Henrixounez",
+  "author_email": "redacted@example.invalid",
+  "authored_date": "2026-11-25T19:30:55.000+01:00",
+  "committer_name": "Henri Xounez",
+  "committer_email": "redacted@example.invalid",
+  "committed_date": "2026-11-26T09:09:29.000+00:00",
+  "web_url": "https://gitlab.com/lokki-app/lokki-caisse/-/commit/6b359b35d9aa9e01a117e096dd9ca8d315b5cb9b"
+ },
+ {
+  "id": "cd092de382976eb831e11232f2b195dd18a89528",
+  "short_id": "cd092de3",
+  "created_at": "2026-11-25T19:56:30.000+00:00",
+  "parent_ids": [
+   "9cce16531eb57da842dc3ca9a2a8d5b3bb82bcbe"
+  ],
+  "title": "fix(realtime): a dropped subscriber connection logs a warning and keeps real outages at error",
+  "message": "fix(realtime): a dropped subscriber connection logs a warning and keeps real outages at error\n",
+  "author_name": "Henrixounez",
+  "author_email": "redacted@example.invalid",
+  "authored_date": "2026-11-25T19:22:53.000+01:00",
+  "committer_name": "Henri Xounez",
+  "committer_email": "redacted@example.invalid",
+  "committed_date": "2026-11-25T19:56:30.000+00:00",
+  "web_url": "https://gitlab.com/lokki-app/lokki-caisse/-/commit/cd092de382976eb831e11232f2b195dd18a89528"
+ },
+ {
+  "id": "9cce16531eb57da842dc3ca9a2a8d5b3bb82bcbe",
+  "short_id": "9cce1653",
+  "created_at": "2026-11-25T19:48:26.000+00:00",
+  "parent_ids": [
+   "a484a31edd536b84327cbf200bb4baf585d70ac0"
+  ],
+  "title": "ci(master): a proven push creates no e2e pods and an unproven one fails loudly",
+  "message": "ci(master): a proven push creates no e2e pods and an unproven one fails loudly\n",
+  "author_name": "Henri Xounez",
+  "author_email": "redacted@example.invalid",
+  "authored_date": "2026-11-25T19:48:26.000+00:00",
+  "committer_name": "Henri Xounez",
+  "committer_email": "redacted@example.invalid",
+  "committed_date": "2026-11-25T19:48:26.000+00:00",
+  "web_url": "https://gitlab.com/lokki-app/lokki-caisse/-/commit/9cce16531eb57da842dc3ca9a2a8d5b3bb82bcbe"
+ },
+ {
+  "id": "a484a31edd536b84327cbf200bb4baf585d70ac0",
+  "short_id": "a484a31e",
+  "created_at": "2026-11-25T18:42:31.000+01:00",
+  "parent_ids": [
+   "fe1fbd1f6cdaa6ad8e71221d22d9eb6deed819dd"
+  ],
+  "title": "docs(process): note what costs context in a long REPL session and the hook and guard traps of a worktree",
+  "message": "docs(process): note what costs context in a long REPL session and the hook and guard traps of a worktree\n",
+  "author_name": "Henrixounez",
+  "author_email": "redacted@example.invalid",
+  "authored_date": "2026-11-25T18:42:31.000+01:00",
+  "committer_name": "Henrixounez",
+  "committer_email": "redacted@example.invalid",
+  "committed_date": "2026-11-25T18:42:31.000+01:00",
+  "web_url": "https://gitlab.com/lokki-app/lokki-caisse/-/commit/a484a31edd536b84327cbf200bb4baf585d70ac0"
+ },
+ {
+  "id": "fe1fbd1f6cdaa6ad8e71221d22d9eb6deed819dd",
+  "short_id": "fe1fbd1f",
+  "created_at": "2026-11-25T17:39:25.000+00:00",
+  "parent_ids": [
+   "8796f7b22ff8a69a20fc9ac92de32aa0e86c36f8"
+  ],
+  "title": "feat(atelier): polish the online store settings, allow preview origins on the public storefront and resume the Lokki pairing page",
+  "message": "feat(atelier): polish the online store settings, allow preview origins on the public storefront and resume the Lokki pairing page\n",
+  "author_name": "Henri Xounez",
+  "author_email": "redacted@example.invalid",
+  "authored_date": "2026-11-25T17:39:25.000+00:00",
+  "committer_name": "Henri Xounez",
+  "committer_email": "redacted@example.invalid",
+  "committed_date": "2026-11-25T17:39:25.000+00:00",
+  "web_url": "https://gitlab.com/lokki-app/lokki-caisse/-/commit/fe1fbd1f6cdaa6ad8e71221d22d9eb6deed819dd"
+ },
+ {
+  "id": "8796f7b22ff8a69a20fc9ac92de32aa0e86c36f8",
+  "short_id": "8796f7b2",
+  "created_at": "2026-11-25T10:45:32.000+00:00",
+  "parent_ids": [
+   "02436e7c0a1d16ac724d1647c50b19c8a785fade"
+  ],
+  "title": "fix(admin): the payments cost row shows the known Stripe cost as a floor instead of a dash",
+  "message": "fix(admin): the payments cost row shows the known Stripe cost as a floor instead of a dash\n",
+  "author_name": "Henrixounez",
+  "author_email": "redacted@example.invalid",
+  "authored_date": "2026-11-25T10:59:01.000+01:00",
+  "committer_name": "Henri Xounez",
+  "committer_email": "redacted@example.invalid",
+  "committed_date": "2026-11-25T10:45:32.000+00:00",
+  "web_url": "https://gitlab.com/lokki-app/lokki-caisse/-/commit/8796f7b22ff8a69a20fc9ac92de32aa0e86c36f8"
+ },
+ {
+  "id": "02436e7c0a1d16ac724d1647c50b19c8a785fade",
+  "short_id": "02436e7c",
+  "created_at": "2026-11-25T10:15:32.000+00:00",
+  "parent_ids": [
+   "8adc7608d7f94b968efad68a70a1ebbb3beff1f4"
+  ],
+  "title": "fix(logging): a refused till build logs at info and stops polling the api",
+  "message": "fix(logging): a refused till build logs at info and stops polling the api\n",
+  "author_name": "Henrixounez",
+  "author_email": "redacted@example.invalid",
+  "authored_date": "2026-11-25T10:23:12.000+01:00",
+  "committer_name": "Henri Xounez",
+  "committer_email": "redacted@example.invalid",
+  "committed_date": "2026-11-25T10:15:32.000+00:00",
+  "web_url": "https://gitlab.com/lokki-app/lokki-caisse/-/commit/02436e7c0a1d16ac724d1647c50b19c8a785fade"
+ },
+ {
+  "id": "8adc7608d7f94b968efad68a70a1ebbb3beff1f4",
+  "short_id": "8adc7608",
+  "created_at": "2026-11-25T08:56:56.000+00:00",
+  "parent_ids": [
+   "7c2cff360b1787845208bd7c12714948d0d63bbf"
+  ],
+  "title": "fix(android): play no longer flags the landscape lock, and app data stays out of backups on Android 16 tablets",
+  "message": "fix(android): play no longer flags the landscape lock, and app data stays out of backups on Android 16 tablets\n",
+  "author_name": "Henrixounez",
+  "author_email": "redacted@example.invalid",
+  "authored_date": "2026-11-24T15:50:20.000+01:00",
+  "committer_name": "Henri Xounez",
+  "committer_email": "redacted@example.invalid",
+  "committed_date": "2026-11-25T08:56:56.000+00:00",
+  "web_url": "https://gitlab.com/lokki-app/lokki-caisse/-/commit/8adc7608d7f94b968efad68a70a1ebbb3beff1f4"
+ },
+ {
+  "id": "7c2cff360b1787845208bd7c12714948d0d63bbf",
+  "short_id": "7c2cff36",
+  "created_at": "2026-11-24T21:57:33.000+00:00",
+  "parent_ids": [
+   "fb323cc8c88534d16ddc330778428953f2d86241"
+  ],
+  "title": "feat(atelier): the public devis page shows each line's detail and « Tout accepter » answers every devis together",
+  "message": "feat(atelier): the public devis page shows each line's detail and « Tout accepter » answers every devis together\n",
+  "author_name": "Henri Xounez",
+  "author_email": "redacted@example.invalid",
+  "authored_date": "2026-11-24T21:57:33.000+00:00",
+  "committer_name": "Henri Xounez",
+  "committer_email": "redacted@example.invalid",
+  "committed_date": "2026-11-24T21:57:33.000+00:00",
+  "web_url": "https://gitlab.com/lokki-app/lokki-caisse/-/commit/7c2cff360b1787845208bd7c12714948d0d63bbf"
+ },
+ {
+  "id": "fb323cc8c88534d16ddc330778428953f2d86241",
+  "short_id": "fb323cc8",
+  "created_at": "2026-11-24T17:17:27.000+01:00",
+  "parent_ids": [
+   "6766a761809860b15a6fa1e8008373bb6d5b5f7e"
+  ],
+  "title": "test(api): two e2e specs no longer race the app's own notify and draft-trim listeners for the devis lock",
+  "message": "test(api): two e2e specs no longer race the app's own notify and draft-trim listeners for the devis lock\n",
+  "author_name": "Henrixounez",
+  "author_email": "redacted@example.invalid",
+  "authored_date": "2026-11-24T17:17:27.000+01:00",
+  "committer_name": "Henrixounez",
+  "committer_email": "redacted@example.invalid",
+  "committed_date": "2026-11-24T17:17:27.000+01:00",
+  "web_url": "https://gitlab.com/lokki-app/lokki-caisse/-/commit/fb323cc8c88534d16ddc330778428953f2d86241"
+ },
+ {
+  "id": "6766a761809860b15a6fa1e8008373bb6d5b5f7e",
+  "short_id": "6766a761",
+  "created_at": "2026-11-24T15:49:59.000+00:00",
+  "parent_ids": [
+   "9a1d6c8e0e3d40e2c6b877f4cb02111373cd83d8"
+  ],
+  "title": "feat(atelier)!: online store with storefront settings, appointment requests, tracking links and online devis answers",
+  "message": "feat(atelier)!: online store with storefront settings, appointment requests, tracking links and online devis answers\n",
+  "author_name": "Henri Xounez",
+  "author_email": "redacted@example.invalid",
+  "authored_date": "2026-11-24T15:49:59.000+00:00",
+  "committer_name": "Henri Xounez",
+  "committer_email": "redacted@example.invalid",
+  "committed_date": "2026-11-24T15:49:59.000+00:00",
+  "web_url": "https://gitlab.com/lokki-app/lokki-caisse/-/commit/6766a761809860b15a6fa1e8008373bb6d5b5f7e"
+ },
+ {
+  "id": "9a1d6c8e0e3d40e2c6b877f4cb02111373cd83d8",
+  "short_id": "9a1d6c8e",
+  "created_at": "2026-11-24T10:05:31.000+01:00",
+  "parent_ids": [
+   "abff3c75636638baedc38460efed7c165426d18b"
+  ],
+  "title": "feat(release): the weekly film opens with an intro and a summary and each chapter says what it is and why",
+  "message": "feat(release): the weekly film opens with an intro and a summary and each chapter says what it is and why\n",
+  "author_name": "Henrixounez",
+  "author_email": "redacted@example.invalid",
+  "authored_date": "2026-11-24T10:05:31.000+01:00",
+  "committer_name": "Henrixounez",
+  "committer_email": "redacted@example.invalid",
+  "committed_date": "2026-11-24T10:05:31.000+01:00",
+  "web_url": "https://gitlab.com/lokki-app/lokki-caisse/-/commit/9a1d6c8e0e3d40e2c6b877f4cb02111373cd83d8"
+ },
+ {
+  "id": "abff3c75636638baedc38460efed7c165426d18b",
+  "short_id": "abff3c75",
+  "created_at": "2026-11-24T08:10:04.000+00:00",
+  "parent_ids": [
+   "1457d6d199890716590e5817c4aa4cffc67e570a"
+  ],
+  "title": "feat(stock): import and export exemplaires from a file, with a server check of the numbers",
+  "message": "feat(stock): import and export exemplaires from a file, with a server check of the numbers\n",
+  "author_name": "Henri Xounez",
+  "author_email": "redacted@example.invalid",
+  "authored_date": "2026-11-24T08:10:04.000+00:00",
+  "committer_name": "Henri Xounez",
+  "committer_email": "redacted@example.invalid",
+  "committed_date": "2026-11-24T08:10:04.000+00:00",
+  "web_url": "https://gitlab.com/lokki-app/lokki-caisse/-/commit/abff3c75636638baedc38460efed7c165426d18b"
+ },
+ {
+  "id": "1457d6d199890716590e5817c4aa4cffc67e570a",
+  "short_id": "1457d6d1",
+  "created_at": "2026-11-23T22:25:11.000+01:00",
+  "parent_ids": [
+   "c42ad2e06320f87a58e458940081c51f0a4ffe9f"
+  ],
+  "title": "feat(ios): the ipad app meets app review with usage declarations, in-app account deletion and a share button",
+  "message": "feat(ios): the ipad app meets app review with usage declarations, in-app account deletion and a share button\n",
+  "author_name": "Henrixounez",
+  "author_email": "redacted@example.invalid",
+  "authored_date": "2026-11-23T16:47:04.000+01:00",
+  "committer_name": "Henrixounez",
+  "committer_email": "redacted@example.invalid",
+  "committed_date": "2026-11-23T22:25:11.000+01:00",
+  "web_url": "https://gitlab.com/lokki-app/lokki-caisse/-/commit/1457d6d199890716590e5817c4aa4cffc67e570a"
+ },
+ {
+  "id": "c42ad2e06320f87a58e458940081c51f0a4ffe9f",
+  "short_id": "c42ad2e0",
+  "created_at": "2026-11-23T21:05:47.000+00:00",
+  "parent_ids": [
+   "35c650c5f6a7c4b24a384f804fce838de47bb5ad"
+  ],
+  "title": "refactor(api)!: periods are shop days only and the older-till instants, the ignored label and the zod 4.4 fold are gone",
+  "message": "refactor(api)!: periods are shop days only and the older-till instants, the ignored label and the zod 4.4 fold are gone\n",
+  "author_name": "Henri Xounez",
+  "author_email": "redacted@example.invalid",
+  "authored_date": "2026-11-23T21:05:47.000+00:00",
+  "committer_name": "Henri Xounez",
+  "committer_email": "redacted@example.invalid",
+  "committed_date": "2026-11-23T21:05:47.000+00:00",
+  "web_url": "https://gitlab.com/lokki-app/lokki-caisse/-/commit/c42ad2e06320f87a58e458940081c51f0a4ffe9f"
+ },
+ {
+  "id": "35c650c5f6a7c4b24a384f804fce838de47bb5ad",
+  "short_id": "35c650c5",
+  "created_at": "2026-11-23T18:34:41.000+00:00",
+  "parent_ids": [
+   "70cdcd7e5ddd60515085fd463de6d596634c6805"
+  ],
+  "title": "feat(special-order)!: a customer order with a deposit is linked to its supplier order line, followed to pickup and the customer told on arrival",
+  "message": "feat(special-order)!: a customer order with a deposit is linked to its supplier order line, followed to pickup and the customer told on arrival\n",
+  "author_name": "Henri Xounez",
+  "author_email": "redacted@example.invalid",
+  "authored_date": "2026-11-23T18:34:41.000+00:00",
+  "committer_name": "Henri Xounez",
+  "committer_email": "redacted@example.invalid",
+  "committed_date": "2026-11-23T18:34:41.000+00:00",
+  "web_url": "https://gitlab.com/lokki-app/lokki-caisse/-/commit/35c650c5f6a7c4b24a384f804fce838de47bb5ad"
+ }
+]

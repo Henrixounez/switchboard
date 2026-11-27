@@ -1,0 +1,473 @@
+{
+ "pipeline": {
+  "id": 3122499905,
+  "iid": 1360,
+  "status": "success",
+  "sha": "d06534a8ee8907ecb6aa210acffb8337349b35e7",
+  "ref": "v1.107.0"
+ },
+ "jobs": [
+  {
+   "id": 18423202671,
+   "status": "success",
+   "stage": "notify",
+   "name": "notify:smoke",
+   "ref": "v1.107.0",
+   "tag": true,
+   "allow_failure": true,
+   "created_at": "2026-11-27T09:10:44.364Z",
+   "started_at": "2026-11-27T10:12:33.662Z",
+   "finished_at": "2026-11-27T10:13:24.405Z",
+   "duration": 50.743308,
+   "queued_duration": 3.656193,
+   "web_url": "https://gitlab.com/lokki-app/lokki-caisse/-/jobs/18423202671",
+   "pipeline": {
+    "id": 3122499905,
+    "sha": "d06534a8ee8907ecb6aa210acffb8337349b35e7",
+    "ref": "v1.107.0",
+    "status": "success"
+   }
+  },
+  {
+   "id": 18423202670,
+   "status": "skipped",
+   "stage": "notify",
+   "name": "notify:mep:failure",
+   "ref": "v1.107.0",
+   "tag": true,
+   "allow_failure": true,
+   "created_at": "2026-11-27T09:10:44.364Z",
+   "started_at": null,
+   "finished_at": null,
+   "duration": null,
+   "queued_duration": null,
+   "web_url": "https://gitlab.com/lokki-app/lokki-caisse/-/jobs/18423202670",
+   "pipeline": {
+    "id": 3122499905,
+    "sha": "d06534a8ee8907ecb6aa210acffb8337349b35e7",
+    "ref": "v1.107.0",
+    "status": "success"
+   }
+  },
+  {
+   "id": 18423202669,
+   "status": "success",
+   "stage": "notify",
+   "name": "notify:mep:end",
+   "ref": "v1.107.0",
+   "tag": true,
+   "allow_failure": true,
+   "created_at": "2026-11-27T09:10:44.364Z",
+   "started_at": "2026-11-27T10:12:32.861Z",
+   "finished_at": "2026-11-27T10:12:58.152Z",
+   "duration": 25.290635,
+   "queued_duration": 2.791861,
+   "web_url": "https://gitlab.com/lokki-app/lokki-caisse/-/jobs/18423202669",
+   "pipeline": {
+    "id": 3122499905,
+    "sha": "d06534a8ee8907ecb6aa210acffb8337349b35e7",
+    "ref": "v1.107.0",
+    "status": "success"
+   }
+  },
+  {
+   "id": 18423202668,
+   "status": "success",
+   "stage": "smoke",
+   "name": "smoke:production",
+   "ref": "v1.107.0",
+   "tag": true,
+   "allow_failure": true,
+   "created_at": "2026-11-27T09:10:44.364Z",
+   "started_at": "2026-11-27T10:11:33.665Z",
+   "finished_at": "2026-11-27T10:12:28.167Z",
+   "duration": 54.502029,
+   "queued_duration": 3.085902,
+   "web_url": "https://gitlab.com/lokki-app/lokki-caisse/-/jobs/18423202668",
+   "pipeline": {
+    "id": 3122499905,
+    "sha": "d06534a8ee8907ecb6aa210acffb8337349b35e7",
+    "ref": "v1.107.0",
+    "status": "success"
+   }
+  },
+  {
+   "id": 18423202667,
+   "status": "success",
+   "stage": "publish",
+   "name": "publish:ios:production",
+   "ref": "v1.107.0",
+   "tag": true,
+   "allow_failure": true,
+   "created_at": "2026-11-27T09:10:44.364Z",
+   "started_at": "2026-11-27T13:14:30.358Z",
+   "finished_at": "2026-11-27T13:18:24.188Z",
+   "duration": 233.830248,
+   "queued_duration": 0.629183,
+   "web_url": "https://gitlab.com/lokki-app/lokki-caisse/-/jobs/18423202667",
+   "pipeline": {
+    "id": 3122499905,
+    "sha": "d06534a8ee8907ecb6aa210acffb8337349b35e7",
+    "ref": "v1.107.0",
+    "status": "success"
+   }
+  },
+  {
+   "id": 18423202666,
+   "status": "success",
+   "stage": "publish",
+   "name": "publish:android:production",
+   "ref": "v1.107.0",
+   "tag": true,
+   "allow_failure": true,
+   "created_at": "2026-11-27T09:10:44.364Z",
+   "started_at": "2026-11-27T13:14:29.912Z",
+   "finished_at": "2026-11-27T13:15:23.819Z",
+   "duration": 53.907212,
+   "queued_duration": 0.606569,
+   "web_url": "https://gitlab.com/lokki-app/lokki-caisse/-/jobs/18423202666",
+   "pipeline": {
+    "id": 3122499905,
+    "sha": "d06534a8ee8907ecb6aa210acffb8337349b35e7",
+    "ref": "v1.107.0",
+    "status": "success"
+   }
+  },
+  {
+   "id": 18423202665,
+   "status": "success",
+   "stage": "publish",
+   "name": "publish:release-assets",
+   "ref": "v1.107.0",
+   "tag": true,
+   "allow_failure": false,
+   "created_at": "2026-11-27T09:10:44.364Z",
+   "started_at": "2026-11-27T10:11:32.881Z",
+   "finished_at": "2026-11-27T10:12:00.054Z",
+   "duration": 27.172297,
+   "queued_duration": 2.400708,
+   "web_url": "https://gitlab.com/lokki-app/lokki-caisse/-/jobs/18423202665",
+   "pipeline": {
+    "id": 3122499905,
+    "sha": "d06534a8ee8907ecb6aa210acffb8337349b35e7",
+    "ref": "v1.107.0",
+    "status": "success"
+   }
+  },
+  {
+   "id": 18423202664,
+   "status": "success",
+   "stage": "publish",
+   "name": "publish:updates:production",
+   "ref": "v1.107.0",
+   "tag": true,
+   "allow_failure": false,
+   "created_at": "2026-11-27T09:10:44.364Z",
+   "started_at": "2026-11-27T10:09:57.644Z",
+   "finished_at": "2026-11-27T10:11:28.962Z",
+   "duration": 91.317695,
+   "queued_duration": 3.040811,
+   "web_url": "https://gitlab.com/lokki-app/lokki-caisse/-/jobs/18423202664",
+   "pipeline": {
+    "id": 3122499905,
+    "sha": "d06534a8ee8907ecb6aa210acffb8337349b35e7",
+    "ref": "v1.107.0",
+    "status": "success"
+   }
+  },
+  {
+   "id": 18423202663,
+   "status": "success",
+   "stage": "publish",
+   "name": "release-note:production",
+   "ref": "v1.107.0",
+   "tag": true,
+   "allow_failure": true,
+   "created_at": "2026-11-27T09:10:44.364Z",
+   "started_at": "2026-11-27T10:06:19.204Z",
+   "finished_at": "2026-11-27T10:09:53.045Z",
+   "duration": 213.841201,
+   "queued_duration": 4.547039,
+   "web_url": "https://gitlab.com/lokki-app/lokki-caisse/-/jobs/18423202663",
+   "pipeline": {
+    "id": 3122499905,
+    "sha": "d06534a8ee8907ecb6aa210acffb8337349b35e7",
+    "ref": "v1.107.0",
+    "status": "success"
+   }
+  },
+  {
+   "id": 18423202662,
+   "status": "success",
+   "stage": "publish",
+   "name": "notify:mep:note",
+   "ref": "v1.107.0",
+   "tag": true,
+   "allow_failure": true,
+   "created_at": "2026-11-27T09:10:44.364Z",
+   "started_at": "2026-11-27T10:09:56.856Z",
+   "finished_at": "2026-11-27T10:10:22.510Z",
+   "duration": 25.653942,
+   "queued_duration": 2.312007,
+   "web_url": "https://gitlab.com/lokki-app/lokki-caisse/-/jobs/18423202662",
+   "pipeline": {
+    "id": 3122499905,
+    "sha": "d06534a8ee8907ecb6aa210acffb8337349b35e7",
+    "ref": "v1.107.0",
+    "status": "success"
+   }
+  },
+  {
+   "id": 18423202661,
+   "status": "success",
+   "stage": "publish",
+   "name": "notify:mep:changelog",
+   "ref": "v1.107.0",
+   "tag": true,
+   "allow_failure": true,
+   "created_at": "2026-11-27T09:10:44.364Z",
+   "started_at": "2026-11-27T10:06:18.520Z",
+   "finished_at": "2026-11-27T10:06:54.702Z",
+   "duration": 36.181334,
+   "queued_duration": 3.931091,
+   "web_url": "https://gitlab.com/lokki-app/lokki-caisse/-/jobs/18423202661",
+   "pipeline": {
+    "id": 3122499905,
+    "sha": "d06534a8ee8907ecb6aa210acffb8337349b35e7",
+    "ref": "v1.107.0",
+    "status": "success"
+   }
+  },
+  {
+   "id": 18423202660,
+   "status": "success",
+   "stage": "deploy",
+   "name": "verify:production",
+   "ref": "v1.107.0",
+   "tag": true,
+   "allow_failure": false,
+   "created_at": "2026-11-27T09:10:44.364Z",
+   "started_at": "2026-11-27T10:06:17.796Z",
+   "finished_at": "2026-11-27T10:07:42.937Z",
+   "duration": 85.140506,
+   "queued_duration": 3.303286,
+   "web_url": "https://gitlab.com/lokki-app/lokki-caisse/-/jobs/18423202660",
+   "pipeline": {
+    "id": 3122499905,
+    "sha": "d06534a8ee8907ecb6aa210acffb8337349b35e7",
+    "ref": "v1.107.0",
+    "status": "success"
+   }
+  },
+  {
+   "id": 18423202659,
+   "status": "success",
+   "stage": "deploy",
+   "name": "deploy:production",
+   "ref": "v1.107.0",
+   "tag": true,
+   "allow_failure": false,
+   "created_at": "2026-11-27T09:10:44.364Z",
+   "started_at": "2026-11-27T10:05:41.804Z",
+   "finished_at": "2026-11-27T10:06:12.978Z",
+   "duration": 31.173921,
+   "queued_duration": 2.388336,
+   "web_url": "https://gitlab.com/lokki-app/lokki-caisse/-/jobs/18423202659",
+   "pipeline": {
+    "id": 3122499905,
+    "sha": "d06534a8ee8907ecb6aa210acffb8337349b35e7",
+    "ref": "v1.107.0",
+    "status": "success"
+   }
+  },
+  {
+   "id": 18423202658,
+   "status": "success",
+   "stage": "package",
+   "name": "build:production: [caisse-admin, apps/admin-web/Dockerfile]",
+   "ref": "v1.107.0",
+   "tag": true,
+   "allow_failure": false,
+   "created_at": "2026-11-27T09:10:44.364Z",
+   "started_at": "2026-11-27T09:20:44.603Z",
+   "finished_at": "2026-11-27T09:22:40.552Z",
+   "duration": 115.949625,
+   "queued_duration": 15.93936,
+   "web_url": "https://gitlab.com/lokki-app/lokki-caisse/-/jobs/18423202658",
+   "pipeline": {
+    "id": 3122499905,
+    "sha": "d06534a8ee8907ecb6aa210acffb8337349b35e7",
+    "ref": "v1.107.0",
+    "status": "success"
+   }
+  },
+  {
+   "id": 18423202657,
+   "status": "success",
+   "stage": "package",
+   "name": "build:production: [caisse-api, apps/caisse-api/Dockerfile]",
+   "ref": "v1.107.0",
+   "tag": true,
+   "allow_failure": false,
+   "created_at": "2026-11-27T09:10:44.364Z",
+   "started_at": "2026-11-27T09:20:40.678Z",
+   "finished_at": "2026-11-27T09:22:02.510Z",
+   "duration": 81.831979,
+   "queued_duration": 12.076789,
+   "web_url": "https://gitlab.com/lokki-app/lokki-caisse/-/jobs/18423202657",
+   "pipeline": {
+    "id": 3122499905,
+    "sha": "d06534a8ee8907ecb6aa210acffb8337349b35e7",
+    "ref": "v1.107.0",
+    "status": "success"
+   }
+  },
+  {
+   "id": 18423202656,
+   "status": "success",
+   "stage": "package",
+   "name": "build:ios:production",
+   "ref": "v1.107.0",
+   "tag": true,
+   "allow_failure": false,
+   "created_at": "2026-11-27T09:10:44.364Z",
+   "started_at": "2026-11-27T09:21:04.493Z",
+   "finished_at": "2026-11-27T09:28:27.590Z",
+   "duration": 443.097131,
+   "queued_duration": 0.683139,
+   "web_url": "https://gitlab.com/lokki-app/lokki-caisse/-/jobs/18423202656",
+   "pipeline": {
+    "id": 3122499905,
+    "sha": "d06534a8ee8907ecb6aa210acffb8337349b35e7",
+    "ref": "v1.107.0",
+    "status": "success"
+   }
+  },
+  {
+   "id": 18423202655,
+   "status": "success",
+   "stage": "package",
+   "name": "build:android:production",
+   "ref": "v1.107.0",
+   "tag": true,
+   "allow_failure": false,
+   "created_at": "2026-11-27T09:10:44.364Z",
+   "started_at": "2026-11-27T09:21:05.368Z",
+   "finished_at": "2026-11-27T09:28:46.059Z",
+   "duration": 460.691619,
+   "queued_duration": 1.60855,
+   "web_url": "https://gitlab.com/lokki-app/lokki-caisse/-/jobs/18423202655",
+   "pipeline": {
+    "id": 3122499905,
+    "sha": "d06534a8ee8907ecb6aa210acffb8337349b35e7",
+    "ref": "v1.107.0",
+    "status": "success"
+   }
+  },
+  {
+   "id": 18423202654,
+   "status": "success",
+   "stage": "package",
+   "name": "build:macos:production",
+   "ref": "v1.107.0",
+   "tag": true,
+   "allow_failure": false,
+   "created_at": "2026-11-27T09:10:44.364Z",
+   "started_at": "2026-11-27T09:21:04.186Z",
+   "finished_at": "2026-11-27T09:31:58.962Z",
+   "duration": 654.775576,
+   "queued_duration": 0.479717,
+   "web_url": "https://gitlab.com/lokki-app/lokki-caisse/-/jobs/18423202654",
+   "pipeline": {
+    "id": 3122499905,
+    "sha": "d06534a8ee8907ecb6aa210acffb8337349b35e7",
+    "ref": "v1.107.0",
+    "status": "success"
+   }
+  },
+  {
+   "id": 18423202653,
+   "status": "success",
+   "stage": "package",
+   "name": "build:windows:production",
+   "ref": "v1.107.0",
+   "tag": true,
+   "allow_failure": false,
+   "created_at": "2026-11-27T09:10:44.364Z",
+   "started_at": "2026-11-27T09:21:04.235Z",
+   "finished_at": "2026-11-27T10:05:37.006Z",
+   "duration": 2672.770895,
+   "queued_duration": 0.593837,
+   "web_url": "https://gitlab.com/lokki-app/lokki-caisse/-/jobs/18423202653",
+   "pipeline": {
+    "id": 3122499905,
+    "sha": "d06534a8ee8907ecb6aa210acffb8337349b35e7",
+    "ref": "v1.107.0",
+    "status": "success"
+   }
+  },
+  {
+   "id": 18423202652,
+   "status": "success",
+   "stage": "approve",
+   "name": "version:production",
+   "ref": "v1.107.0",
+   "tag": true,
+   "allow_failure": false,
+   "created_at": "2026-11-27T09:10:44.364Z",
+   "started_at": "2026-11-27T09:20:36.707Z",
+   "finished_at": "2026-11-27T09:21:01.992Z",
+   "duration": 25.284889,
+   "queued_duration": 8.239441,
+   "web_url": "https://gitlab.com/lokki-app/lokki-caisse/-/jobs/18423202652",
+   "pipeline": {
+    "id": 3122499905,
+    "sha": "d06534a8ee8907ecb6aa210acffb8337349b35e7",
+    "ref": "v1.107.0",
+    "status": "success"
+   }
+  },
+  {
+   "id": 18423202651,
+   "status": "success",
+   "stage": "approve",
+   "name": "approve:production",
+   "ref": "v1.107.0",
+   "tag": true,
+   "allow_failure": false,
+   "created_at": "2026-11-27T09:10:44.364Z",
+   "started_at": "2026-11-27T09:19:58.370Z",
+   "finished_at": "2026-11-27T09:20:26.634Z",
+   "duration": 28.26435,
+   "queued_duration": 526.064597,
+   "web_url": "https://gitlab.com/lokki-app/lokki-caisse/-/jobs/18423202651",
+   "pipeline": {
+    "id": 3122499905,
+    "sha": "d06534a8ee8907ecb6aa210acffb8337349b35e7",
+    "ref": "v1.107.0",
+    "status": "success"
+   }
+  },
+  {
+   "id": 18423202650,
+   "status": "success",
+   "stage": "approve",
+   "name": "notify:mep:start",
+   "ref": "v1.107.0",
+   "tag": true,
+   "allow_failure": true,
+   "created_at": "2026-11-27T09:10:44.364Z",
+   "started_at": "2026-11-27T09:20:30.708Z",
+   "finished_at": "2026-11-27T09:21:00.718Z",
+   "duration": 30.010091,
+   "queued_duration": 2.340808,
+   "web_url": "https://gitlab.com/lokki-app/lokki-caisse/-/jobs/18423202650",
+   "pipeline": {
+    "id": 3122499905,
+    "sha": "d06534a8ee8907ecb6aa210acffb8337349b35e7",
+    "ref": "v1.107.0",
+    "status": "success"
+   }
+  }
+ ]
+}

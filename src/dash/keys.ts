@@ -5,7 +5,7 @@ import { WRITES_OFF } from '../gitlab/write.ts';
 import type { CiKey } from '../gitlab/actions.ts';
 import { glLabel, type GlTarget } from './gltarget.ts';
 import { renamePrefill } from '../rename.ts';
-import { findSetting, fmtSetting, nextValue, parseSetting, SETTINGS, type SettingDef } from './config-edit.ts';
+import { findSetting, fmtSetting, nextValue, parseSetting, pinId, SETTINGS, type SettingDef } from './config-edit.ts';
 import { landOn, landOnGl, nextInQueue, type AttentionEntry, type Tab } from './cockpit.ts';
 import type { TreeCtx } from './gltab.ts';
 import { gridMove } from './glgraph.ts';
@@ -134,10 +134,14 @@ export interface UiState {
   settingValues?: Record<string, unknown>;
   /** A yes / no question on the footer line: y runs its action, any other key drops it. */
   confirm?: { text: string; action: NonNullable<Action> } | null;
+  /** The settings screen's list (curated keys, then one pin per known project), set by the runner; SETTINGS when unset. */
+  settingDefs?: SettingDef[];
+  /** m on a session that owns several open MRs: pick one (GitLab line keys "mr:…", most urgent first). */
+  mrPick?: { id: string; keys: string[]; at: string } | null;
 }
 
 /** `id` of a 'setting' prompt is the setting's id. */
-export interface Prompt { kind: Exclude<WriteKind, 'draft'> | 'rename' | 'setting' | 'reply'; id: string; label: string; buf: string }
+export interface Prompt { kind: Exclude<WriteKind, 'draft'> | 'rename' | 'setting' | 'reply' | 'link' | 'unlink'; id: string; label: string; buf: string }
 
 export interface PhaseChoice {
   /** What `sb phase` is given: a phase name or "auto". */
@@ -180,6 +184,8 @@ export type Action =
   | { t: 'channel-say'; id: string; text: string }
   /** Write one curated setting to config.json (`reset`: remove the key, back to the default). */
   | { t: 'setting'; id: string; value: unknown; reset?: boolean }
+  /** Link (or, off, unlink) an MR to a session by "!iid" / "group/project!iid": a manual ledger record, which wins over everything. */
+  | { t: 'mr-link'; id: string; text: string; off: boolean }
   | null;
 
 export const DIGIT_WAIT_MS = 700;
@@ -209,11 +215,12 @@ export type Cmd =
   | 'ci:brief' | 'ci:comments' | 'ci:classifier' | 'ci:retry' | 'ci:merge'
   | 'snooze:time' | 'snooze:change' | 'open' | 'copy-url'
   | 'write:draft' | 'write:reviewer' | 'write:label-add' | 'write:label-remove' | 'write:resolve'
-  | 'log' | 'log:auto';
+  | 'log' | 'log:auto'
+  | 'jump' | 'pin-project' | 'link-mr' | 'unlink-mr';
 
 /** Direct item keys. The rest of the actions live in the ? menu only. */
 const DIRECT: Record<string, Cmd> = {
-  s: 'ci:brief', m: 'ci:comments', c: 'ci:classifier', M: 'ci:merge',
+  s: 'ci:brief', C: 'ci:comments', c: 'ci:classifier', M: 'ci:merge', m: 'jump', P: 'pin-project',
   z: 'snooze:time', Z: 'snooze:change', o: 'open', y: 'copy-url',
   p: 'pin', g: 'group', R: 'write:reviewer', t: 'write:resolve', e: 'phase', n: 'rename', v: 'log', V: 'log:auto',
 };
@@ -224,7 +231,7 @@ const MOVED: Record<string, string> = { a: 'archive', A: 'show archived', d: 'dr
 const MR_CMDS = new Set<Cmd>(['ci:brief', 'ci:comments', 'ci:classifier', 'ci:retry', 'ci:merge', 'snooze:time', 'snooze:change', 'write:draft', 'write:reviewer', 'write:label-add', 'write:label-remove', 'write:resolve']);
 
 /** Commands that act on a session or its merge request: a GitLab line refuses them. */
-const SESSION_ONLY = new Set<Cmd>(['phase', 'rename', 'pin', 'archive', 'ci:brief', 'ci:comments', 'ci:classifier', 'ci:retry', 'ci:merge', 'snooze:time', 'snooze:change', 'write:draft', 'write:reviewer', 'write:label-add', 'write:label-remove', 'write:resolve']);
+const SESSION_ONLY = new Set<Cmd>(['phase', 'rename', 'pin', 'archive', 'link-mr', 'unlink-mr', 'ci:brief', 'ci:comments', 'ci:classifier', 'ci:retry', 'ci:merge', 'snooze:time', 'snooze:change', 'write:draft', 'write:reviewer', 'write:label-add', 'write:label-remove', 'write:resolve']);
 
 const PROMPTS: Record<string, { kind: Prompt['kind']; label: string }> = {
   'write:reviewer': { kind: 'reviewer', label: 'reviewer @' },
@@ -266,17 +273,19 @@ export function itemKeys(ui: UiState, ctx: DashCtx): Array<{ key: string; label:
     const t = ctx.gl.find((x) => x.key === ui.glSel);
     if (ui.glLog?.focus) return [{ key: 'f', label: ui.glLog.follow ? 'unfollow' : 'follow' }, { key: '/', label: 'search' }, { key: '←', label: 'close' }];
     if (t?.mr && ui.focus === 'detail') return [...(t.mr.red ? [{ key: 's', label: t.mr.agentId ? 'brief → agent' : 'copy brief' }] : []), { key: 'v', label: ui.glLog ? 'log keys' : 'log' }, { key: 'o', label: ctx.tree?.jobs?.[treeCursor(ui, ctx) ?? ''] ? 'open job' : 'open' }].slice(0, 3);
-    if (t?.mr) return [...(t.mr.red ? [{ key: 's', label: t.mr.agentId ? 'brief → agent' : 'copy brief' }] : []), { key: 'y', label: 'copy url' }, { key: 'o', label: 'open' }].slice(0, 3);
+    if (t?.mr) return [...(t.mr.red ? [{ key: 's', label: t.mr.agentId ? 'brief → agent' : 'copy brief' }] : []), ...(t.mr.agentId ? [{ key: 'm', label: agentLabel(ctx, t.mr.agentId) }] : []), { key: 'y', label: 'copy url' }, { key: 'o', label: 'open' }].slice(0, 3);
     if (t?.group) return [{ key: '→', label: 'open' }];
     return t?.url ? [{ key: 'o', label: 'open' }, { key: 'y', label: 'copy url' }] : [];
   }
   const r = ctx.order.find((x) => x.s.id === ui.selectedId);
   // the focused Wants block of a session with a channel: its confirm keys, and nothing else
   if (ui.focus === 'detail' && canReply(r)) return channelRequest(r) ? [{ key: 'a', label: 'allow' }, { key: 'd', label: 'deny' }, { key: 'r', label: 'reply' }] : [{ key: 'r', label: 'reply' }];
-  if (!r?.ci) return [];
+  const links = r?.links ?? [];
+  if (!r?.ci && !links.length) return [];
   const out: Array<{ key: string; label: string }> = [];
-  if (r.ci.view.red) out.push({ key: 's', label: 'brief' });
-  out.push({ key: 'y', label: 'copy url' }, { key: 'o', label: 'open' });
+  if (r!.ci?.view.red) out.push({ key: 's', label: 'brief' });
+  if (links.length) out.push({ key: 'm', label: links.length > 1 ? links.length + ' MRs' : 'MR !' + links[0].iid });
+  if (r!.ci) out.push({ key: 'y', label: 'copy url' }, { key: 'o', label: 'open' });
   return out.slice(0, 3);
 }
 
@@ -297,7 +306,8 @@ export function menuEntries(ui: UiState, ctx: DashCtx): MenuEntry[] {
       if (onJob) e('open the job under the cursor in the browser', 'focus', 'enter');
       else e(agent ? "go to its agent's Terminal tab" : 'open ' + bang + ' in the browser (no agent on its branch)', 'focus', 'enter');
       if (t.mr.red) e('copy the failure brief of ' + bang + (agent ? ' + go to its agent' : ''), 'ci:brief', 's');
-      e('copy the unresolved review comments' + (agent ? ' + go to its agent' : ''), 'ci:comments', 'm');
+      if (agent) e('jump to the session that owns ' + bang + ' (m again comes back)', 'jump', 'm');
+      e('copy the unresolved review comments' + (agent ? ' + go to its agent' : ''), 'ci:comments', 'C');
       e('copy the ci-failures command', 'ci:classifier', 'c');
       if (t.mr.retry) e('copy the retry command (the verdict allows one)', 'ci:retry');
       e('copy the merge command', 'ci:merge', 'M');
@@ -313,7 +323,9 @@ export function menuEntries(ui: UiState, ctx: DashCtx): MenuEntry[] {
       e('add a label' + off, 'write:label-add');
       e('remove a label' + off, 'write:label-remove');
       e('resolve a thread' + off, 'write:resolve', 't');
+      e('pin / unpin its project (stays listed with 0 open MRs)', 'pin-project', 'P');
     } else if (t?.url) { e('open in the browser', 'open', 'o'); e('copy its url', 'copy-url', 'y'); }
+    if (t && !t.mr && projectOfTarget(t)) e('pin / unpin ' + (projectOfTarget(t)!.split('/').pop() ?? '') + ' (stays listed with 0 open MRs)', 'pin-project', 'P');
   } else {
     const r = ctx.order.find((x) => x.s.id === ui.selectedId);
     if (r) {
@@ -322,10 +334,14 @@ export function menuEntries(ui: UiState, ctx: DashCtx): MenuEntry[] {
       e('rename… (Claude Code picks it up on your next prompt)', 'rename', 'n');
       e(r.pinned ? 'unpin' : 'pin (stays on top)', 'pin', 'p');
       e(r.archived ? 'unarchive' : 'archive (a session that needs you still shows)', 'archive');
+      const links = r.links ?? [];
+      if (links.length) e('jump to its MR in the GitLab tab' + (links.length > 1 ? ' (pick one of ' + links.length + ')' : ' (!' + links[0].iid + ')') + ', m again comes back', 'jump', 'm');
+      e('link an MR to this session… (!iid; wins over every other link)', 'link-mr');
+      if (links.length) e('unlink an MR from this session… (' + links.map((l) => '!' + l.iid).join(' ') + ')', 'unlink-mr');
       if (r.ci) {
         const bang = r.ci.view.label;
         if (r.ci.view.red) e('copy the failure brief of ' + bang + ' + go to its tab', 'ci:brief', 's');
-        e('copy the unresolved review comments + go to its tab', 'ci:comments', 'm');
+        e('copy the unresolved review comments + go to its tab', 'ci:comments', 'C');
         e('copy the ci-failures command', 'ci:classifier', 'c');
         e('copy the retry command (only when the verdict allows one)', 'ci:retry');
         e('copy the merge command', 'ci:merge', 'M');
@@ -371,6 +387,7 @@ export function reduceDash(ui0: UiState, key: Key, ctxIn: DashCtx | DashRow[], n
   if (ui.confirm) return confirmKey(ui, ui.confirm, key);
   if (ui.menu) return menuKey(ui, ui.menu, key, ctx, now);
   if (ui.picker) return pickerKey(ui, ui.picker, key);
+  if (ui.mrPick) return mrPickKey(ui, ui.mrPick, key, ctx);
   if (ui.settings) return settingsKey(ui, ui.settings, key);
   const lg = ui.tab === 'gitlab' ? ui.glLog : null;
   if (lg && (lg.focus || lg.search?.editing) && LOG_KEYS.has(key.t)) {
@@ -572,10 +589,94 @@ function reveal(ui: UiState, id: string, ctx: DashCtx): UiState {
   };
 }
 
+/** "agent 3": the session row's number, for the footer of an MR row. */
+function agentLabel(ctx: DashCtx, id: string): string {
+  const r = ctx.visible.find((x) => x.s.id === id) ?? ctx.order.find((x) => x.s.id === id);
+  return r ? 'agent ' + r.s.number : 'agent';
+}
+
+/** The GitLab project a line of the GitLab tab belongs to: an MR's, a default-branch / manual line's, a pinned project's. */
+export function projectOfTarget(t: GlTarget): string | null {
+  if (t.ref.kind === 'mr') return t.ref.id.split('!')[0] || null;
+  return t.ref.kind === 'master' || t.ref.kind === 'manual' || t.ref.kind === 'project' ? t.ref.id : null;
+}
+
+/** The GitLab line of an MR: the session's link key ("group/project!iid", lowercased) against the tab's MR rows. */
+const mrTarget = (ctx: DashCtx, key: string): GlTarget | undefined => ctx.gl.find((t) => t.ref.kind === 'mr' && t.ref.id.toLowerCase() === key);
+
+/** Land on an MR row of the GitLab tab (list focus, its tree from where it opens). */
+const goMr = (ui: UiState, t: GlTarget): UiState => ({ ...ui, tab: 'gitlab', focus: 'list', glSel: t.key, glTree: null, glLog: null, mrPick: null, known: landOnGl(ui.known, t) });
+
+/**
+ * m: the other side of a link. On a session (row or detail): its MR in the GitLab tab, a picker when it owns several open ones
+ * (most urgent first). On an MR row or one of its jobs in the GitLab tab: the owning session's row in the Agents tab. m again
+ * goes back, since each side points at the other.
+ */
+function jump(ui: UiState, ctx: DashCtx): Reduced {
+  if (ui.tab === 'gitlab') {
+    const t = ctx.gl.find((x) => x.key === ui.glSel);
+    if (!t?.mr) return { ui: { ...ui, flash: 'm: on an MR row (or one of its jobs), jumps to the session that owns it' }, action: null };
+    if (!t.mr.agentId) return { ui: { ...ui, flash: 'm: no session owns ' + glLabel(t) + ' (link it from its session: ? → link an MR)' }, action: null };
+    if (!ctx.order.some((r) => r.s.id === t.mr!.agentId) && !ctx.visible.some((r) => r.s.id === t.mr!.agentId)) return { ui: { ...ui, flash: 'm: the session that owns ' + glLabel(t) + ' is not listed (archived? show archived from the ? menu)' }, action: null };
+    return { ui: { ...reveal({ ...ui, glLog: null }, t.mr.agentId, ctx), flash: '→ ' + agentLabel(ctx, t.mr.agentId) + ' (m goes back to ' + glLabel(t) + ')' }, action: null };
+  }
+  const r = ctx.order.find((x) => x.s.id === ui.selectedId) ?? null;
+  if (!r) return { ui: { ...ui, flash: 'no session selected' }, action: null };
+  const links = r.links ?? [];
+  const targets = links.flatMap((l) => { const t = mrTarget(ctx, l.key); return t ? [t] : []; });
+  if (targets.length === 0) {
+    if (links.length) return { ui: { ...ui, flash: 'm: ' + links.map((l) => '!' + l.iid + ' ' + l.state).join(', ') + ' — the GitLab tab lists open MRs only' }, action: null };
+    return { ui: { ...ui, flash: 'm: no MR linked to this session (? → link an MR)' }, action: null };
+  }
+  if (targets.length === 1) return { ui: { ...goMr(ui, targets[0]), flash: '→ ' + glLabel(targets[0]) + ' (m goes back to ' + r.s.number + ')' }, action: null };
+  return { ui: { ...ui, flash: null, mrPick: { id: r.s.id, keys: targets.map((t) => t.key), at: targets[0].key } }, action: null };
+}
+
+/** Every key while the MR picker is open: ↑↓ / j k move, a digit picks that line, enter goes, esc (or m) closes. */
+function mrPickKey(ui: UiState, p: NonNullable<UiState['mrPick']>, key: Key, ctx: DashCtx): Reduced {
+  const keys = p.keys.filter((k) => ctx.gl.some((t) => t.key === k));
+  const at = Math.max(0, keys.indexOf(p.at));
+  const closed: UiState = { ...ui, mrPick: null, flash: null };
+  const to = (i: number): Reduced => ({ ui: { ...ui, flash: null, mrPick: { ...p, at: keys[Math.max(0, Math.min(i, keys.length - 1))] ?? p.at } }, action: null });
+  const go = (k: string | undefined): Reduced => {
+    const t = k ? ctx.gl.find((x) => x.key === k) : undefined;
+    return t ? { ui: goMr(closed, t), action: null } : { ui: { ...closed, flash: 'that MR left the GitLab tab' }, action: null };
+  };
+  switch (key.t) {
+    case 'esc': case 'left': return { ui: closed, action: null };
+    case 'up': return to(at - 1);
+    case 'down': return to(at + 1);
+    case 'enter': case 'right': return go(keys[at]);
+    case 'cancel': return { ui, action: { t: 'quit' } };
+    case 'char':
+      if (key.ch === 'j') return to(at + 1);
+      if (key.ch === 'k') return to(at - 1);
+      if (key.ch === 'm' || key.ch === 'h') return { ui: closed, action: null };
+      if (key.ch === 'q') return { ui, action: { t: 'quit' } };
+      if (/^[1-9]$/.test(key.ch)) return go(keys[Number(key.ch) - 1]);
+      return { ui, action: null };
+    default: return { ui, action: null };
+  }
+}
+
+/** P: pin or unpin the project of the GitLab line under the cursor (projects[<checkout>].gitlab.pinned, through the settings writer). */
+function pinProject(ui: UiState, ctx: DashCtx): Reduced {
+  if (ui.tab !== 'gitlab') return { ui: { ...ui, flash: 'P: on a project\'s line of the GitLab tab (or , → Projects)' }, action: null };
+  const t = ctx.gl.find((x) => x.key === ui.glSel);
+  const project = t ? projectOfTarget(t) : null;
+  if (!project) return { ui: { ...ui, flash: 'P: on an MR or a default-branch line, pins its project' }, action: null };
+  const d = defsOf(ui).find((x) => x.id === pinId(project));
+  if (!d) return { ui: { ...ui, flash: 'P: no local checkout of ' + project + ' known (open a session in it, or add it under "projects" in config.json)' }, action: null };
+  const now = ui.settingValues?.[d.id] === true;
+  return { ui: { ...ui, flash: null }, action: { t: 'setting', id: d.id, value: !now } };
+}
+
 /** One command for the selection, from a direct key (`ch`) or the menu (`ch` null). */
 export function runCmd(cmd: Cmd, ui: UiState, ctx: DashCtx, ch: string | null): Reduced {
   if (cmd === 'log') return openLog(ui, ctx);
   if (cmd === 'log:auto') return toggleAutoLog(ui);
+  if (cmd === 'jump') return jump(ui, ctx);
+  if (cmd === 'pin-project') return pinProject(ui, ctx);
   let mrId: string | null = null;
   if (ui.tab === 'gitlab') {
     const t = ctx.gl.find((x) => x.key === ui.glSel) ?? null;
@@ -614,6 +715,12 @@ export function runCmd(cmd: Cmd, ui: UiState, ctx: DashCtx, ch: string | null): 
       return { ui: { ...ui, flash: null, prompt: { kind: 'rename', id: sel.s.id, label: 'rename', buf: renamePrefill(sel.s.title) } }, action: null };
     }
     case 'pin': return { ui, action: sel ? { t: 'pin', id: sel.s.id } : null };
+    case 'link-mr': case 'unlink-mr': {
+      if (!sel) return { ui: { ...ui, flash: 'no session selected' }, action: null };
+      const off = cmd === 'unlink-mr';
+      const only = off && sel.links?.length === 1 ? String(sel.links[0].iid) : '';
+      return { ui: { ...ui, flash: null, prompt: { kind: off ? 'unlink' : 'link', id: sel.s.id, label: (off ? 'unlink' : 'link') + ' MR !', buf: only } }, action: null };
+    }
     case 'archive': return { ui, action: sel ? { t: 'archive', id: sel.s.id } : null };
     case 'ci:brief': case 'ci:comments': case 'ci:classifier': case 'ci:retry': case 'ci:merge':
       return { ui, action: mrId ? { t: 'ci', id: mrId, kind: cmd.slice(3) as CiKey } : sel ? { t: 'ci', id: sel.s.id, kind: cmd.slice(3) as CiKey } : null };
@@ -699,13 +806,14 @@ function promptKey(ui: UiState, p: Prompt, key: Key): Reduced {
     case 'esc': return { ui: { ...ui, prompt: null, flash: null }, action: null };
     case 'enter':
       if (p.kind === 'setting') {
-        const d = findSetting(p.id);
+        const d = findSetting(p.id, defsOf(ui));
         const v = d ? parseSetting(d, p.buf) : null;
         // a refused value keeps the prompt open and says why on its line
         if (!d || !v || !v.ok) return { ui: { ...ui, flash: v && !v.ok ? v.error : 'unknown setting' }, action: null };
         return { ui: { ...ui, prompt: null, flash: null }, action: { t: 'setting', id: d.id, value: v.value } };
       }
       if (p.kind === 'rename') return { ui: { ...ui, prompt: null, flash: null }, action: { t: 'rename', id: p.id, name: p.buf } };
+      if (p.kind === 'link' || p.kind === 'unlink') return p.buf.trim() ? { ui: { ...ui, prompt: null, flash: null }, action: { t: 'mr-link', id: p.id, text: p.buf, off: p.kind === 'unlink' } } : { ui: { ...ui, prompt: null, flash: 'nothing linked' }, action: null };
       if (p.kind === 'reply') return p.buf.trim() ? { ui: { ...ui, prompt: null, flash: null }, action: { t: 'channel-say', id: p.id, text: p.buf } } : { ui: { ...ui, prompt: null, flash: 'nothing sent' }, action: null };
       return { ui: { ...ui, prompt: null, flash: null }, action: { t: 'write', id: p.id, kind: p.kind as Exclude<WriteKind, 'draft'>, arg: p.buf } };
     case 'backspace': return set(p.buf.slice(0, -1));
@@ -728,8 +836,11 @@ function channelKey(ui: UiState, sel: DashRow, ch: 'a' | 'd' | 'r'): Reduced {
 
 /** Open the settings screen on its first setting. */
 function openSettings(ui: UiState): Reduced {
-  return { ui: { ...ui, flash: null, settings: { at: SETTINGS[0].id } }, action: null };
+  return { ui: { ...ui, flash: null, settings: { at: defsOf(ui)[0].id } }, action: null };
 }
+
+/** The settings screen's entries: the runner's list (with the project pins), else the curated keys. */
+export const defsOf = (ui: Pick<UiState, 'settingDefs'>): SettingDef[] => (ui.settingDefs?.length ? ui.settingDefs : SETTINGS);
 
 /** The value in effect for a setting, as the runner last mirrored it. */
 const settingNow = (ui: UiState, d: SettingDef): unknown => ui.settingValues?.[d.id] ?? d.def;
@@ -745,9 +856,10 @@ function activateSetting(ui: UiState, d: SettingDef): Reduced {
 
 /** Every key while the settings screen is open: ↑↓ / j k move, enter / space / l change, r resets to the default, esc / h / , go back. */
 function settingsKey(ui: UiState, st: { at: string }, key: Key): Reduced {
-  const i = Math.max(0, SETTINGS.findIndex((d) => d.id === st.at));
-  const d = SETTINGS[i];
-  const to = (n: number): Reduced => ({ ui: { ...ui, flash: null, settings: { at: SETTINGS[Math.max(0, Math.min(n, SETTINGS.length - 1))].id } }, action: null });
+  const defs = defsOf(ui);
+  const i = Math.max(0, defs.findIndex((d) => d.id === st.at));
+  const d = defs[i];
+  const to = (n: number): Reduced => ({ ui: { ...ui, flash: null, settings: { at: defs[Math.max(0, Math.min(n, defs.length - 1))].id } }, action: null });
   const back: Reduced = { ui: { ...ui, flash: null, settings: null }, action: null };
   switch (key.t) {
     case 'esc': case 'left': return back;

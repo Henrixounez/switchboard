@@ -1,4 +1,5 @@
 import type { Deployment, JobRun, ProofReport } from './parse.ts';
+import { strWidth } from '../dash/text.ts';
 import { fmtDuration, median, shardBase, type CiLine, type KnownFlake } from './session.ts';
 import type { CiStatus, Job, Mr, Pipeline, PipelineRef, Todo } from './types.ts';
 import type { Snooze } from './lot3-cache.ts';
@@ -80,9 +81,15 @@ export function mergeConfirmed(state: string | null, mrTitle: string, topTitle: 
 
 /* ---------- pipelines ---------- */
 
-const GLYPH: Partial<Record<CiStatus, string>> = { success: '✓', manual: '✓', failed: '✗', canceled: '⊘', skipped: '·', running: '▶', pending: '…', created: '…', waiting_for_resource: '…', preparing: '…' };
+/**
+ * A pipeline blocked on a manual job (deploy approval), everything before it green: healthy, paused. Measured like ✋: one
+ * column wide, else the plain "‖".
+ */
+export const PAUSE = strWidth('⏸') === 1 ? '⏸' : '‖';
 
-/** Last pipelines of the default branch, newest first. A pipeline that ends on manual jobs (deploy approvals) is green. */
+const GLYPH: Partial<Record<CiStatus, string>> = { success: '✓', manual: PAUSE, failed: '✗', canceled: '⊘', skipped: '·', running: '▶', pending: '…', created: '…', waiting_for_resource: '…', preparing: '…' };
+
+/** Last pipelines of the default branch, newest first. A pipeline that waits on manual jobs (deploy approvals) is healthy: ⏸, tone ok. */
 export function masterHealth(pipes: PipelineRef[]): { glyphs: string; tone: 'ok' | 'bad' | 'wait'; manual: boolean } {
   const last = pipes.slice(0, 5);
   const glyphs = last.map((p) => GLYPH[p.status] ?? '?').join(' ');

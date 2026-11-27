@@ -1,0 +1,527 @@
+[
+ {
+  "id": "d714de485671ecbd43fefcb37e74fa09baf106dc",
+  "short_id": "d714de48",
+  "created_at": "2026-11-27T14:23:55.000+00:00",
+  "parent_ids": [
+   "47c3bc441fb6e4478e4b3ef8f986983b858327b6",
+   "410e0905744cf7eef0a57481170f3951d8913370"
+  ],
+  "title": "Merge branch 'chore/bel-20-donner-un-lien-a-chaque-famille-de-produits-422686f6' into 'master'",
+  "message": "Merge branch 'chore/bel-20-donner-un-lien-a-chaque-famille-de-produits-422686f6' into 'master'\n\n[BEL 2.0] Donner un lien à chaque famille de produits (rayon)\n\nSee merge request lokki-app/LokkiApp!9747",
+  "author_name": "Jordi Fernandez",
+  "author_email": "redacted@example.invalid",
+  "authored_date": "2026-11-27T14:23:55.000+00:00",
+  "committer_name": "Jordi Fernandez",
+  "committer_email": "redacted@example.invalid",
+  "committed_date": "2026-11-27T14:23:55.000+00:00",
+  "web_url": "https://gitlab.com/lokki-app/LokkiApp/-/commit/d714de485671ecbd43fefcb37e74fa09baf106dc"
+ },
+ {
+  "id": "410e0905744cf7eef0a57481170f3951d8913370",
+  "short_id": "410e0905",
+  "created_at": "2026-11-27T14:23:54.000+00:00",
+  "parent_ids": [
+   "47c3bc441fb6e4478e4b3ef8f986983b858327b6"
+  ],
+  "title": "[BEL 2.0] Donner un lien à chaque famille de produits (rayon) (!9747)",
+  "message": "[BEL 2.0] Donner un lien à chaque famille de produits (rayon) (!9747)\n",
+  "author_name": "Claukki",
+  "author_email": "redacted@example.invalid",
+  "authored_date": "2026-11-27T14:23:54.000+00:00",
+  "committer_name": "Jordi Fernandez",
+  "committer_email": "redacted@example.invalid",
+  "committed_date": "2026-11-27T14:23:54.000+00:00",
+  "web_url": "https://gitlab.com/lokki-app/LokkiApp/-/commit/410e0905744cf7eef0a57481170f3951d8913370"
+ },
+ {
+  "id": "47c3bc441fb6e4478e4b3ef8f986983b858327b6",
+  "short_id": "47c3bc44",
+  "created_at": "2026-11-27T14:17:01.000+00:00",
+  "parent_ids": [
+   "5f68f7731cf1dbb5f61172113c9d01e3ef407b4d",
+   "ea0d354278a5cb2bb3bde51d816ee58d20a97e64"
+  ],
+  "title": "Merge branch 'fix/bug-bel-20-impossible-de-basculer-un-loueur-lld-su-41b686f6' into 'master'",
+  "message": "Merge branch 'fix/bug-bel-20-impossible-de-basculer-un-loueur-lld-su-41b686f6' into 'master'\n\n[BUG - BEL 2.0] Impossible de basculer un loueur LLD sur la BEL 2.0 : l'admin impose la BEL V1 malgré le réglage\n\nSee merge request lokki-app/LokkiApp!9633",
+  "author_name": "Jordi Fernandez",
+  "author_email": "redacted@example.invalid",
+  "authored_date": "2026-11-27T14:17:01.000+00:00",
+  "committer_name": "Jordi Fernandez",
+  "committer_email": "redacted@example.invalid",
+  "committed_date": "2026-11-27T14:17:01.000+00:00",
+  "web_url": "https://gitlab.com/lokki-app/LokkiApp/-/commit/47c3bc441fb6e4478e4b3ef8f986983b858327b6"
+ },
+ {
+  "id": "ea0d354278a5cb2bb3bde51d816ee58d20a97e64",
+  "short_id": "ea0d3542",
+  "created_at": "2026-11-27T14:17:01.000+00:00",
+  "parent_ids": [
+   "5f68f7731cf1dbb5f61172113c9d01e3ef407b4d"
+  ],
+  "title": "[BUG - BEL 2.0] Impossible de basculer un loueur LLD sur la BEL 2.0 : l'admin impose la BEL V1 malgré le réglage (!9633)",
+  "message": "[BUG - BEL 2.0] Impossible de basculer un loueur LLD sur la BEL 2.0 : l'admin impose la BEL V1 malgré le réglage (!9633)\n",
+  "author_name": "Claukki",
+  "author_email": "redacted@example.invalid",
+  "authored_date": "2026-11-27T14:17:01.000+00:00",
+  "committer_name": "Jordi Fernandez",
+  "committer_email": "redacted@example.invalid",
+  "committed_date": "2026-11-27T14:17:01.000+00:00",
+  "web_url": "https://gitlab.com/lokki-app/LokkiApp/-/commit/ea0d354278a5cb2bb3bde51d816ee58d20a97e64"
+ },
+ {
+  "id": "5f68f7731cf1dbb5f61172113c9d01e3ef407b4d",
+  "short_id": "5f68f773",
+  "created_at": "2026-11-27T14:12:15.000+00:00",
+  "parent_ids": [
+   "028fc7e18990638ca39d0a3ecd9bbbb82329e1a7",
+   "8683491a1c2afa5702d9e8a454d09c72274b2684"
+  ],
+  "title": "Merge branch 'claukki-doc/mr-9699' into 'master'",
+  "message": "Merge branch 'claukki-doc/mr-9699' into 'master'\n\ndocs: Modification des tarifs en vue tableur — catalogue (MR !9699)\n\nSee merge request lokki-app/LokkiApp!9777",
+  "author_name": "Jordi Fernandez",
+  "author_email": "redacted@example.invalid",
+  "authored_date": "2026-11-27T14:12:15.000+00:00",
+  "committer_name": "Jordi Fernandez",
+  "committer_email": "redacted@example.invalid",
+  "committed_date": "2026-11-27T14:12:15.000+00:00",
+  "web_url": "https://gitlab.com/lokki-app/LokkiApp/-/commit/5f68f7731cf1dbb5f61172113c9d01e3ef407b4d"
+ },
+ {
+  "id": "8683491a1c2afa5702d9e8a454d09c72274b2684",
+  "short_id": "8683491a",
+  "created_at": "2026-11-27T14:12:15.000+00:00",
+  "parent_ids": [
+   "304a38c523b7a5c107fb51d3715a1bb3ab6afac2"
+  ],
+  "title": "docs: Modification des tarifs en vue tableur — catalogue (MR !9699) (!9777)",
+  "message": "docs: Modification des tarifs en vue tableur — catalogue (MR !9699) (!9777)\n",
+  "author_name": "Claukki",
+  "author_email": "redacted@example.invalid",
+  "authored_date": "2026-11-27T14:12:15.000+00:00",
+  "committer_name": "Jordi Fernandez",
+  "committer_email": "redacted@example.invalid",
+  "committed_date": "2026-11-27T14:12:15.000+00:00",
+  "web_url": "https://gitlab.com/lokki-app/LokkiApp/-/commit/8683491a1c2afa5702d9e8a454d09c72274b2684"
+ },
+ {
+  "id": "028fc7e18990638ca39d0a3ecd9bbbb82329e1a7",
+  "short_id": "028fc7e1",
+  "created_at": "2026-11-27T14:12:00.000+00:00",
+  "parent_ids": [
+   "5ece8099640aa59d7dca578c90702b3402f8b7ab",
+   "5f969c4d2a1e9e1dd0605944adf31bb70adb79d6"
+  ],
+  "title": "Merge branch 'fix/slide-on-product-prices' into 'master'",
+  "message": "Merge branch 'fix/slide-on-product-prices' into 'master'\n\nfix: [Catalogue 2.0] Scroll horizontal sur la page des grilles + traduction de la modification groupée\n\nSee merge request lokki-app/LokkiApp!9781",
+  "author_name": "Jordi Fernandez",
+  "author_email": "redacted@example.invalid",
+  "authored_date": "2026-11-27T14:12:00.000+00:00",
+  "committer_name": "Jordi Fernandez",
+  "committer_email": "redacted@example.invalid",
+  "committed_date": "2026-11-27T14:12:00.000+00:00",
+  "web_url": "https://gitlab.com/lokki-app/LokkiApp/-/commit/028fc7e18990638ca39d0a3ecd9bbbb82329e1a7"
+ },
+ {
+  "id": "5f969c4d2a1e9e1dd0605944adf31bb70adb79d6",
+  "short_id": "5f969c4d",
+  "created_at": "2026-11-27T14:12:00.000+00:00",
+  "parent_ids": [
+   "835cba3a964ae1e2af2ee9306259ddc78a512d8c"
+  ],
+  "title": "fix: [Catalogue 2.0] Scroll horizontal sur la page des grilles + traduction de la modification groupée (!9781)",
+  "message": "fix: [Catalogue 2.0] Scroll horizontal sur la page des grilles + traduction de la modification groupée (!9781)\n",
+  "author_name": "Célian Niclot",
+  "author_email": "redacted@example.invalid",
+  "authored_date": "2026-11-27T14:12:00.000+00:00",
+  "committer_name": "Jordi Fernandez",
+  "committer_email": "redacted@example.invalid",
+  "committed_date": "2026-11-27T14:12:00.000+00:00",
+  "web_url": "https://gitlab.com/lokki-app/LokkiApp/-/commit/5f969c4d2a1e9e1dd0605944adf31bb70adb79d6"
+ },
+ {
+  "id": "5ece8099640aa59d7dca578c90702b3402f8b7ab",
+  "short_id": "5ece8099",
+  "created_at": "2026-11-27T14:11:45.000+00:00",
+  "parent_ids": [
+   "cff24697e2e19ca08b18c2d73777256e45d3e936",
+   "dedab2a0b1f2f6338e3693330c4e70d1fac013a5"
+  ],
+  "title": "Merge branch 'fix/LOK-10531-lld-catalogue-families' into 'master'",
+  "message": "Merge branch 'fix/LOK-10531-lld-catalogue-families' into 'master'\n\nfix(rental-place): l'onglet Longue durée garde sa grille sur une boutique avec familles de produits (LOK-11433)\n\nSee merge request lokki-app/LokkiApp!9775",
+  "author_name": "Jordi Fernandez",
+  "author_email": "redacted@example.invalid",
+  "authored_date": "2026-11-27T14:11:45.000+00:00",
+  "committer_name": "Jordi Fernandez",
+  "committer_email": "redacted@example.invalid",
+  "committed_date": "2026-11-27T14:11:45.000+00:00",
+  "web_url": "https://gitlab.com/lokki-app/LokkiApp/-/commit/5ece8099640aa59d7dca578c90702b3402f8b7ab"
+ },
+ {
+  "id": "dedab2a0b1f2f6338e3693330c4e70d1fac013a5",
+  "short_id": "dedab2a0",
+  "created_at": "2026-11-27T14:11:44.000+00:00",
+  "parent_ids": [
+   "ddb40bb40870bb1e7818d1072f42ab8325d5db5f"
+  ],
+  "title": "fix(rental-place): l'onglet Longue durée garde sa grille sur une boutique avec familles de produits (LOK-11433) (!9775)",
+  "message": "fix(rental-place): l'onglet Longue durée garde sa grille sur une boutique avec familles de produits (LOK-11433) (!9775)\n",
+  "author_name": "Jeremy Masbou",
+  "author_email": "redacted@example.invalid",
+  "authored_date": "2026-11-27T14:11:44.000+00:00",
+  "committer_name": "Jordi Fernandez",
+  "committer_email": "redacted@example.invalid",
+  "committed_date": "2026-11-27T14:11:44.000+00:00",
+  "web_url": "https://gitlab.com/lokki-app/LokkiApp/-/commit/dedab2a0b1f2f6338e3693330c4e70d1fac013a5"
+ },
+ {
+  "id": "cff24697e2e19ca08b18c2d73777256e45d3e936",
+  "short_id": "cff24697",
+  "created_at": "2026-11-27T14:11:29.000+00:00",
+  "parent_ids": [
+   "9af67da299d82b4c469def234c54035ded18847f",
+   "404580b5f1e6cca13f8aa22fc6fa07d7d3104dbc"
+  ],
+  "title": "Merge branch 'fix/bug-bel-20-affichage-de-mention-pas-belles-sur-la-424686f6' into 'master'",
+  "message": "Merge branch 'fix/bug-bel-20-affichage-de-mention-pas-belles-sur-la-424686f6' into 'master'\n\n[BUG - BEL 2.0] Affichage de mention pas belles sur la BEL sous les produits contenus dans le pack\n\nSee merge request lokki-app/LokkiApp!9772",
+  "author_name": "Jordi Fernandez",
+  "author_email": "redacted@example.invalid",
+  "authored_date": "2026-11-27T14:11:29.000+00:00",
+  "committer_name": "Jordi Fernandez",
+  "committer_email": "redacted@example.invalid",
+  "committed_date": "2026-11-27T14:11:29.000+00:00",
+  "web_url": "https://gitlab.com/lokki-app/LokkiApp/-/commit/cff24697e2e19ca08b18c2d73777256e45d3e936"
+ },
+ {
+  "id": "404580b5f1e6cca13f8aa22fc6fa07d7d3104dbc",
+  "short_id": "404580b5",
+  "created_at": "2026-11-27T14:11:29.000+00:00",
+  "parent_ids": [
+   "508c7e066943787d07f8257074d30af5b01aa2f6"
+  ],
+  "title": "[BUG - BEL 2.0] Affichage de mention pas belles sur la BEL sous les produits contenus dans le pack (!9772)",
+  "message": "[BUG - BEL 2.0] Affichage de mention pas belles sur la BEL sous les produits contenus dans le pack (!9772)\n",
+  "author_name": "Claukki",
+  "author_email": "redacted@example.invalid",
+  "authored_date": "2026-11-27T14:11:29.000+00:00",
+  "committer_name": "Jordi Fernandez",
+  "committer_email": "redacted@example.invalid",
+  "committed_date": "2026-11-27T14:11:29.000+00:00",
+  "web_url": "https://gitlab.com/lokki-app/LokkiApp/-/commit/404580b5f1e6cca13f8aa22fc6fa07d7d3104dbc"
+ },
+ {
+  "id": "9af67da299d82b4c469def234c54035ded18847f",
+  "short_id": "9af67da2",
+  "created_at": "2026-11-27T14:11:13.000+00:00",
+  "parent_ids": [
+   "2672ff662a4f4997e04e6f3dc9f2f7d1c5f6dd49",
+   "1d153f32df536c31bd9019f0615e38cdb09a0cf2"
+  ],
+  "title": "Merge branch 'test/e2e-seeding-t8-circuit-breaker' into 'master'",
+  "message": "Merge branch 'test/e2e-seeding-t8-circuit-breaker' into 'master'\n\ntest(e2e): disjoncteur de seeding, plus aucune création de company quand staging est dégradé — T8 seeding (LOK-11359)\n\nSee merge request lokki-app/LokkiApp!9761",
+  "author_name": "Jordi Fernandez",
+  "author_email": "redacted@example.invalid",
+  "authored_date": "2026-11-27T14:11:13.000+00:00",
+  "committer_name": "Jordi Fernandez",
+  "committer_email": "redacted@example.invalid",
+  "committed_date": "2026-11-27T14:11:13.000+00:00",
+  "web_url": "https://gitlab.com/lokki-app/LokkiApp/-/commit/9af67da299d82b4c469def234c54035ded18847f"
+ },
+ {
+  "id": "1d153f32df536c31bd9019f0615e38cdb09a0cf2",
+  "short_id": "1d153f32",
+  "created_at": "2026-11-27T14:11:13.000+00:00",
+  "parent_ids": [
+   "7011fd4ec7f47fd45d9cc7884945c6e05847e90b"
+  ],
+  "title": "test(e2e): disjoncteur de seeding, plus aucune création de company quand staging est dégradé — T8 seeding (LOK-11359) (!9761)",
+  "message": "test(e2e): disjoncteur de seeding, plus aucune création de company quand staging est dégradé — T8 seeding (LOK-11359) (!9761)\n",
+  "author_name": "Benoit Mirete",
+  "author_email": "redacted@example.invalid",
+  "authored_date": "2026-11-27T15:11:13.000+01:00",
+  "committer_name": "Jordi Fernandez",
+  "committer_email": "redacted@example.invalid",
+  "committed_date": "2026-11-27T14:11:13.000+00:00",
+  "web_url": "https://gitlab.com/lokki-app/LokkiApp/-/commit/1d153f32df536c31bd9019f0615e38cdb09a0cf2"
+ },
+ {
+  "id": "2672ff662a4f4997e04e6f3dc9f2f7d1c5f6dd49",
+  "short_id": "2672ff66",
+  "created_at": "2026-11-27T14:10:57.000+00:00",
+  "parent_ids": [
+   "4365667485cabc9fbd1bf4df66faa41d76fda3ae",
+   "dea15cdfc2237fe48db34271be4ccd11ff0dccc0"
+  ],
+  "title": "Merge branch 'fix/lok-11366-pack-renaming-pool-saturation' into 'master'",
+  "message": "Merge branch 'fix/lok-11366-pack-renaming-pool-saturation' into 'master'\n\nfix(api): ne plus renommer les packs au réordonnancement du catalogue (LOK-11366)\n\nSee merge request lokki-app/LokkiApp!9735",
+  "author_name": "Jordi Fernandez",
+  "author_email": "redacted@example.invalid",
+  "authored_date": "2026-11-27T14:10:57.000+00:00",
+  "committer_name": "Jordi Fernandez",
+  "committer_email": "redacted@example.invalid",
+  "committed_date": "2026-11-27T14:10:57.000+00:00",
+  "web_url": "https://gitlab.com/lokki-app/LokkiApp/-/commit/2672ff662a4f4997e04e6f3dc9f2f7d1c5f6dd49"
+ },
+ {
+  "id": "dea15cdfc2237fe48db34271be4ccd11ff0dccc0",
+  "short_id": "dea15cdf",
+  "created_at": "2026-11-27T14:10:57.000+00:00",
+  "parent_ids": [
+   "f886dd9fe806232dec9afd19a9e00b9a96482888"
+  ],
+  "title": "fix(api): ne plus renommer les packs au réordonnancement du catalogue (LOK-11366) (!9735)",
+  "message": "fix(api): ne plus renommer les packs au réordonnancement du catalogue (LOK-11366) (!9735)\n",
+  "author_name": "Jeremy Masbou",
+  "author_email": "redacted@example.invalid",
+  "authored_date": "2026-11-27T14:10:57.000+00:00",
+  "committer_name": "Jordi Fernandez",
+  "committer_email": "redacted@example.invalid",
+  "committed_date": "2026-11-27T14:10:57.000+00:00",
+  "web_url": "https://gitlab.com/lokki-app/LokkiApp/-/commit/dea15cdfc2237fe48db34271be4ccd11ff0dccc0"
+ },
+ {
+  "id": "4365667485cabc9fbd1bf4df66faa41d76fda3ae",
+  "short_id": "43656674",
+  "created_at": "2026-11-27T14:10:42.000+00:00",
+  "parent_ids": [
+   "41f434242ff95ab1da663b15529b55ec298b4e78",
+   "9bb04a9f5e18eac49683bda5fca3fdaba99255f6"
+  ],
+  "title": "Merge branch 'fix/bug-saas-lors-du-retour-le-champ-scan-ne-fonctionn-422686f6' into 'master'",
+  "message": "Merge branch 'fix/bug-saas-lors-du-retour-le-champ-scan-ne-fonctionn-422686f6' into 'master'\n\n[BUG - SaaS] Lors du retour, le champ scan ne fonctionne pas\n\nSee merge request lokki-app/LokkiApp!9715",
+  "author_name": "Jordi Fernandez",
+  "author_email": "redacted@example.invalid",
+  "authored_date": "2026-11-27T14:10:42.000+00:00",
+  "committer_name": "Jordi Fernandez",
+  "committer_email": "redacted@example.invalid",
+  "committed_date": "2026-11-27T14:10:42.000+00:00",
+  "web_url": "https://gitlab.com/lokki-app/LokkiApp/-/commit/4365667485cabc9fbd1bf4df66faa41d76fda3ae"
+ },
+ {
+  "id": "9bb04a9f5e18eac49683bda5fca3fdaba99255f6",
+  "short_id": "9bb04a9f",
+  "created_at": "2026-11-27T14:10:42.000+00:00",
+  "parent_ids": [
+   "6bd97878800e05cc4b0cc16bd41a77028ceacdcb"
+  ],
+  "title": "[BUG - SaaS] Lors du retour, le champ scan ne fonctionne pas (!9715)",
+  "message": "[BUG - SaaS] Lors du retour, le champ scan ne fonctionne pas (!9715)\n",
+  "author_name": "Claukki",
+  "author_email": "redacted@example.invalid",
+  "authored_date": "2026-11-27T14:10:42.000+00:00",
+  "committer_name": "Jordi Fernandez",
+  "committer_email": "redacted@example.invalid",
+  "committed_date": "2026-11-27T14:10:42.000+00:00",
+  "web_url": "https://gitlab.com/lokki-app/LokkiApp/-/commit/9bb04a9f5e18eac49683bda5fca3fdaba99255f6"
+ },
+ {
+  "id": "41f434242ff95ab1da663b15529b55ec298b4e78",
+  "short_id": "41f43424",
+  "created_at": "2026-11-27T14:10:25.000+00:00",
+  "parent_ids": [
+   "e7236418179938c32aa186b0b1089496b7f2ce8a",
+   "bbeccfd4948e3b2bae8b45ae5aa482704485d952"
+  ],
+  "title": "Merge branch 'fix/bug-saas-new-catalogue-product-creation-snowboard-422686f6' into 'master'",
+  "message": "Merge branch 'fix/bug-saas-new-catalogue-product-creation-snowboard-422686f6' into 'master'\n\n[BUG - SaaS] New catalogue > Product creation - Snowboard - Characteristics steps bugging\n\nSee merge request lokki-app/LokkiApp!9710",
+  "author_name": "Jordi Fernandez",
+  "author_email": "redacted@example.invalid",
+  "authored_date": "2026-11-27T14:10:25.000+00:00",
+  "committer_name": "Jordi Fernandez",
+  "committer_email": "redacted@example.invalid",
+  "committed_date": "2026-11-27T14:10:25.000+00:00",
+  "web_url": "https://gitlab.com/lokki-app/LokkiApp/-/commit/41f434242ff95ab1da663b15529b55ec298b4e78"
+ },
+ {
+  "id": "bbeccfd4948e3b2bae8b45ae5aa482704485d952",
+  "short_id": "bbeccfd4",
+  "created_at": "2026-11-27T14:10:25.000+00:00",
+  "parent_ids": [
+   "6bd97878800e05cc4b0cc16bd41a77028ceacdcb"
+  ],
+  "title": "[BUG - SaaS] New catalogue > Product creation - Snowboard - Characteristics steps bugging (!9710)",
+  "message": "[BUG - SaaS] New catalogue > Product creation - Snowboard - Characteristics steps bugging (!9710)\n",
+  "author_name": "Claukki",
+  "author_email": "redacted@example.invalid",
+  "authored_date": "2026-11-27T14:10:25.000+00:00",
+  "committer_name": "Jordi Fernandez",
+  "committer_email": "redacted@example.invalid",
+  "committed_date": "2026-11-27T14:10:25.000+00:00",
+  "web_url": "https://gitlab.com/lokki-app/LokkiApp/-/commit/bbeccfd4948e3b2bae8b45ae5aa482704485d952"
+ },
+ {
+  "id": "e7236418179938c32aa186b0b1089496b7f2ce8a",
+  "short_id": "e7236418",
+  "created_at": "2026-11-27T14:10:09.000+00:00",
+  "parent_ids": [
+   "29b68a4feba6e2c29ee778e865cb475597c7b58e",
+   "f71fc2ed87514b479bc77f9829aea63b2bac0d07"
+  ],
+  "title": "Merge branch 'fix/bug-rp-other-pas-de-bouton-annuler-ni-dinfos-bouti-41e686f6' into 'master'",
+  "message": "Merge branch 'fix/bug-rp-other-pas-de-bouton-annuler-ni-dinfos-bouti-41e686f6' into 'master'\n\n[BUG - RP Other] Pas de bouton « Annuler » ni d'infos boutique sur la page réservation client quand le loueur n'est pas éligible marketplace\n\nSee merge request lokki-app/LokkiApp!9704",
+  "author_name": "Jordi Fernandez",
+  "author_email": "redacted@example.invalid",
+  "authored_date": "2026-11-27T14:10:09.000+00:00",
+  "committer_name": "Jordi Fernandez",
+  "committer_email": "redacted@example.invalid",
+  "committed_date": "2026-11-27T14:10:09.000+00:00",
+  "web_url": "https://gitlab.com/lokki-app/LokkiApp/-/commit/e7236418179938c32aa186b0b1089496b7f2ce8a"
+ },
+ {
+  "id": "f71fc2ed87514b479bc77f9829aea63b2bac0d07",
+  "short_id": "f71fc2ed",
+  "created_at": "2026-11-27T14:10:09.000+00:00",
+  "parent_ids": [
+   "83065e256b77ad02d9a47827dbf61d9df8bfc409"
+  ],
+  "title": "[BUG - RP Other] Pas de bouton « Annuler » ni d'infos boutique sur la page réservation client quand le loueur n'est pas éligible marketplace (!9704)",
+  "message": "[BUG - RP Other] Pas de bouton « Annuler » ni d'infos boutique sur la page réservation client quand le loueur n'est pas éligible marketplace (!9704)\n",
+  "author_name": "Claukki",
+  "author_email": "redacted@example.invalid",
+  "authored_date": "2026-11-27T14:10:09.000+00:00",
+  "committer_name": "Jordi Fernandez",
+  "committer_email": "redacted@example.invalid",
+  "committed_date": "2026-11-27T14:10:09.000+00:00",
+  "web_url": "https://gitlab.com/lokki-app/LokkiApp/-/commit/f71fc2ed87514b479bc77f9829aea63b2bac0d07"
+ },
+ {
+  "id": "29b68a4feba6e2c29ee778e865cb475597c7b58e",
+  "short_id": "29b68a4f",
+  "created_at": "2026-11-27T13:48:33.000+00:00",
+  "parent_ids": [
+   "bbf63450d4f752e282ba8bf30543d2b21d5f3e7f",
+   "6abfba920eb1c4fcfea91153ab09403083ab7589"
+  ],
+  "title": "Merge branch 'tolgee/update-27-11-2026' into 'master'",
+  "message": "Merge branch 'tolgee/update-27-11-2026' into 'master'\n\nTolgee: Update 27/11/2026\n\nSee merge request lokki-app/LokkiApp!9774",
+  "author_name": "Henri Xounez",
+  "author_email": "redacted@example.invalid",
+  "authored_date": "2026-11-27T13:48:33.000+00:00",
+  "committer_name": "Henri Xounez",
+  "committer_email": "redacted@example.invalid",
+  "committed_date": "2026-11-27T13:48:33.000+00:00",
+  "web_url": "https://gitlab.com/lokki-app/LokkiApp/-/commit/29b68a4feba6e2c29ee778e865cb475597c7b58e"
+ },
+ {
+  "id": "6abfba920eb1c4fcfea91153ab09403083ab7589",
+  "short_id": "6abfba92",
+  "created_at": "2026-11-27T13:48:32.000+00:00",
+  "parent_ids": [
+   "bbf63450d4f752e282ba8bf30543d2b21d5f3e7f"
+  ],
+  "title": "Tolgee: Update 27/11/2026 (!9774)",
+  "message": "Tolgee: Update 27/11/2026 (!9774)\n",
+  "author_name": "Henri Xounez",
+  "author_email": "redacted@example.invalid",
+  "authored_date": "2026-11-27T13:48:32.000+00:00",
+  "committer_name": "Henri Xounez",
+  "committer_email": "redacted@example.invalid",
+  "committed_date": "2026-11-27T13:48:32.000+00:00",
+  "web_url": "https://gitlab.com/lokki-app/LokkiApp/-/commit/6abfba920eb1c4fcfea91153ab09403083ab7589"
+ },
+ {
+  "id": "bbf63450d4f752e282ba8bf30543d2b21d5f3e7f",
+  "short_id": "bbf63450",
+  "created_at": "2026-11-27T12:44:06.000+00:00",
+  "parent_ids": [
+   "83065e256b77ad02d9a47827dbf61d9df8bfc409",
+   "01e1c6eb57f751644550be0d3bb0db181722767b"
+  ],
+  "title": "Merge branch 'chore/livraison-minimum-de-commande-choisir-entre-toutes-417686f6' into 'master'",
+  "message": "Merge branch 'chore/livraison-minimum-de-commande-choisir-entre-toutes-417686f6' into 'master'\n\n[Livraison] Minimum de commande : choisir entre « toutes les conditions » (ET) et « au moins une condition » (OU)\n\nSee merge request lokki-app/LokkiApp!9626",
+  "author_name": "Jordi Fernandez",
+  "author_email": "redacted@example.invalid",
+  "authored_date": "2026-11-27T12:44:06.000+00:00",
+  "committer_name": "Jordi Fernandez",
+  "committer_email": "redacted@example.invalid",
+  "committed_date": "2026-11-27T12:44:06.000+00:00",
+  "web_url": "https://gitlab.com/lokki-app/LokkiApp/-/commit/bbf63450d4f752e282ba8bf30543d2b21d5f3e7f"
+ },
+ {
+  "id": "01e1c6eb57f751644550be0d3bb0db181722767b",
+  "short_id": "01e1c6eb",
+  "created_at": "2026-11-27T12:44:05.000+00:00",
+  "parent_ids": [
+   "83065e256b77ad02d9a47827dbf61d9df8bfc409"
+  ],
+  "title": "[Livraison] Minimum de commande : choisir entre « toutes les conditions » (ET) et « au moins une condition » (OU) (!9626)",
+  "message": "[Livraison] Minimum de commande : choisir entre « toutes les conditions » (ET) et « au moins une condition » (OU) (!9626)\n",
+  "author_name": "Claukki",
+  "author_email": "redacted@example.invalid",
+  "authored_date": "2026-11-27T12:44:05.000+00:00",
+  "committer_name": "Jordi Fernandez",
+  "committer_email": "redacted@example.invalid",
+  "committed_date": "2026-11-27T12:44:05.000+00:00",
+  "web_url": "https://gitlab.com/lokki-app/LokkiApp/-/commit/01e1c6eb57f751644550be0d3bb0db181722767b"
+ },
+ {
+  "id": "83065e256b77ad02d9a47827dbf61d9df8bfc409",
+  "short_id": "83065e25",
+  "created_at": "2026-11-27T11:25:57.000+00:00",
+  "parent_ids": [
+   "835cba3a964ae1e2af2ee9306259ddc78a512d8c",
+   "1248c5773ddbea393cceaa233e27f493846efdb2"
+  ],
+  "title": "Merge branch 'test/e2e-seeding-t4-empty-catalog' into 'master'",
+  "message": "Merge branch 'test/e2e-seeding-t4-empty-catalog' into 'master'\n\ntest(e2e): catalogue vide sur 130 specs qui ne lisent pas le catalogue démo — T4 seeding (LOK-11355)\n\nSee merge request lokki-app/LokkiApp!9763",
+  "author_name": "Jordi Fernandez",
+  "author_email": "redacted@example.invalid",
+  "authored_date": "2026-11-27T11:25:57.000+00:00",
+  "committer_name": "Jordi Fernandez",
+  "committer_email": "redacted@example.invalid",
+  "committed_date": "2026-11-27T11:25:57.000+00:00",
+  "web_url": "https://gitlab.com/lokki-app/LokkiApp/-/commit/83065e256b77ad02d9a47827dbf61d9df8bfc409"
+ },
+ {
+  "id": "1248c5773ddbea393cceaa233e27f493846efdb2",
+  "short_id": "1248c577",
+  "created_at": "2026-11-27T11:25:57.000+00:00",
+  "parent_ids": [
+   "87189045157d253d93cac09dae8276bb8400cba0"
+  ],
+  "title": "test(e2e): catalogue vide sur 130 specs qui ne lisent pas le catalogue démo — T4 seeding (LOK-11355) (!9763)",
+  "message": "test(e2e): catalogue vide sur 130 specs qui ne lisent pas le catalogue démo — T4 seeding (LOK-11355) (!9763)\n",
+  "author_name": "Benoit Mirete",
+  "author_email": "redacted@example.invalid",
+  "authored_date": "2026-11-27T12:25:57.000+01:00",
+  "committer_name": "Jordi Fernandez",
+  "committer_email": "redacted@example.invalid",
+  "committed_date": "2026-11-27T11:25:57.000+00:00",
+  "web_url": "https://gitlab.com/lokki-app/LokkiApp/-/commit/1248c5773ddbea393cceaa233e27f493846efdb2"
+ },
+ {
+  "id": "835cba3a964ae1e2af2ee9306259ddc78a512d8c",
+  "short_id": "835cba3a",
+  "created_at": "2026-11-27T11:11:06.000+00:00",
+  "parent_ids": [
+   "304a38c523b7a5c107fb51d3715a1bb3ab6afac2",
+   "b30e3f619dd15da85c9ea532d960a37226667fa1"
+  ],
+  "title": "Merge branch 'chore/admin-lokki-club-creer-modifier-et-supprimer-des-s-41c686f6' into 'master'",
+  "message": "Merge branch 'chore/admin-lokki-club-creer-modifier-et-supprimer-des-s-41c686f6' into 'master'\n\nAdmin Lokki Club : créer, modifier et supprimer des sessions (passées ou à venir)\n\nSee merge request lokki-app/LokkiApp!9688",
+  "author_name": "Jordi Fernandez",
+  "author_email": "redacted@example.invalid",
+  "authored_date": "2026-11-27T11:11:06.000+00:00",
+  "committer_name": "Jordi Fernandez",
+  "committer_email": "redacted@example.invalid",
+  "committed_date": "2026-11-27T11:11:06.000+00:00",
+  "web_url": "https://gitlab.com/lokki-app/LokkiApp/-/commit/835cba3a964ae1e2af2ee9306259ddc78a512d8c"
+ },
+ {
+  "id": "b30e3f619dd15da85c9ea532d960a37226667fa1",
+  "short_id": "b30e3f61",
+  "created_at": "2026-11-27T11:11:06.000+00:00",
+  "parent_ids": [
+   "87189045157d253d93cac09dae8276bb8400cba0"
+  ],
+  "title": "Admin Lokki Club : créer, modifier et supprimer des sessions (passées ou à venir) (!9688)",
+  "message": "Admin Lokki Club : créer, modifier et supprimer des sessions (passées ou à venir) (!9688)\n",
+  "author_name": "Claukki",
+  "author_email": "redacted@example.invalid",
+  "authored_date": "2026-11-27T11:11:06.000+00:00",
+  "committer_name": "Jordi Fernandez",
+  "committer_email": "redacted@example.invalid",
+  "committed_date": "2026-11-27T11:11:06.000+00:00",
+  "web_url": "https://gitlab.com/lokki-app/LokkiApp/-/commit/b30e3f619dd15da85c9ea532d960a37226667fa1"
+ }
+]

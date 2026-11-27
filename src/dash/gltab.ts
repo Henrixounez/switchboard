@@ -12,6 +12,7 @@ import { failedJobs, fmtDuration, isActive, median, type CiTone } from '../gitla
 import type { Job, Mr, Pipeline, PipelineNeeds, Stage } from '../gitlab/types.ts';
 import { formatAge } from '../render.ts';
 import { refKey, type GlTarget } from './gltarget.ts';
+import { whyText, type LinkSource } from '../gitlab/links.ts';
 
 /** History needs this many samples before an ETA, a "vs usual" or a Δ is shown: fewer is noise. */
 export const MIN_SAMPLES = 5;
@@ -21,8 +22,10 @@ export interface GlMr {
   mr: Mr;
   /** The CI view (red job, verdict, failing cases, log path): the owning session's, else built from the MR alone. */
   ci: CiEntry | null;
-  /** The session whose checkout is on the MR's source branch. */
+  /** The owning session: the link ledger's owner, else the session whose checkout is on the MR's source branch. */
   agent: GlAgent | null;
+  /** Why that session owns it (ledger source and when); null = the live branch match. */
+  why?: { source: LinkSource; at: number } | null;
   /** Last lines of the red job's saved log; null when the watcher has not saved it yet. */
   trace?: string[] | null;
   /** REST jobs of the head pipeline (ids, web urls), when cached. */
@@ -50,6 +53,8 @@ export interface GlTabData {
   history: GlHistory;
   /** Projects with failed default-branch JUnit reports cached (the case rule of "also red on master"). The job rule reads RedInfo.masterJob, set from beyond.json masterJobs. */
   masterReports: Record<string, boolean>;
+  /** Project paths pinned in config (projects.<checkout>.gitlab.pinned): listed with 0 open MRs. */
+  pinned?: string[];
 }
 
 export const emptyHistory = (): GlHistory => ({ pipelines: {}, jobs: {}, trains: {} });
@@ -121,7 +126,7 @@ export function pipelineAge(p: Pipeline | null, now: number): string {
 }
 
 export type GlItem =
-  | { kind: 'header'; label: string }
+  | { kind: 'header'; label: string; project?: string; pinned?: boolean }
   | { kind: 'mr'; key: string; m: GlMr }
   | { kind: 'line'; key: string | null; line: SectionLine; parent?: string }
   | { kind: 'group'; key: string; label: string; count: number; open: boolean };
@@ -143,12 +148,21 @@ export function glItems(d: GlTabData, open: readonly string[] = []): GlItem[] {
   const side = d.lines.filter((l) => l.ref?.kind !== 'todo' && l.ref?.kind !== 'todos' && l.ref?.kind !== 'mr');
   const projectOf = (l: SectionLine): string | null => l.project ?? (l.ref && (l.ref.kind === 'master' || l.ref.kind === 'manual') ? l.ref.id : null);
   const projects: string[] = [];
-  for (const p of [...mrs.map((m) => m.mr.projectPath), ...side.map(projectOf)]) if (p && !projects.includes(p)) projects.push(p);
+  const pinned = new Set((d.pinned ?? []).map((p) => p.toLowerCase()));
+  // a pinned project is listed even with no open MR and nothing read yet
+  for (const p of [...mrs.map((m) => m.mr.projectPath), ...side.map(projectOf), ...(d.pinned ?? [])]) if (p && !projects.some((x) => x.toLowerCase() === p.toLowerCase())) projects.push(p);
   const lineItem = (l: SectionLine): GlItem => ({ kind: 'line', key: l.ref ? refKey(l.ref) : null, line: l });
   for (const p of projects) {
-    out.push({ kind: 'header', label: p.split('/').pop() || p });
-    for (const l of side) if (projectOf(l) === p) out.push(lineItem(l));
-    for (const m of mrs) if (m.mr.projectPath === p) out.push({ kind: 'mr', key: 'mr:' + m.mr.key, m });
+    const isPinned = pinned.has(p.toLowerCase());
+    out.push({ kind: 'header', label: p.split('/').pop() || p, project: p, ...(isPinned ? { pinned: true } : {}) });
+    const lines = side.filter((l) => projectOf(l) === p);
+    const own = mrs.filter((m) => m.mr.projectPath === p);
+    for (const l of lines) out.push(lineItem(l));
+    for (const m of own) out.push({ kind: 'mr', key: 'mr:' + m.mr.key, m });
+    if (isPinned && lines.length === 0 && own.length === 0) {
+      const ref = { kind: 'project' as const, id: p };
+      out.push({ kind: 'line', key: refKey(ref), line: { text: 'no open MR · default branch not read yet', dim: true, ref, project: p } });
+    }
   }
   const loose = side.filter((l) => projectOf(l) === null);
   if (loose.length) {
@@ -467,7 +481,7 @@ export function mrHead(m: GlMr, d: GlTabData, now: number): TreeLine[] {
   const out: TreeLine[] = [
     { key: null, text: '!' + mr.iid + ' ' + proj + ' · ' + mr.title, bold: true },
     { key: null, text: facts.join(' · '), tone: mr.conflicts ? 'bad' : undefined, dim: !mr.conflicts },
-    m.agent ? { key: null, text: 'agent: ' + m.agent.number + ' ' + m.agent.title, tone: 'ok' } : { key: null, text: 'no agent', dim: true },
+    m.agent ? { key: null, text: 'agent: ' + m.agent.number + ' ' + m.agent.title + ' · ' + (m.why ? whyText(m.why.source, m.why.at) : 'same branch') + ' · m jumps there', tone: 'ok' } : { key: null, text: 'no agent (link one from its session: ? then link)', dim: true },
   ];
   const trains = d.history.trains[mr.projectPath] ?? null;
   const tt = trainText(mr, trains, now);
