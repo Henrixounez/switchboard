@@ -21,11 +21,14 @@ import { commitDigits, ESC_FLUSH_MS, ensureSelection, initialUi, parseKeys, phas
 import { layoutFrame, renderDashboard, type GlHealth } from './layout.ts';
 import { reduceMouse, type Geometry } from './mouse.ts';
 import { buildFrame, keyContext, observeGl, observeRows, staleness, type ListSnapshot } from './cockpit.ts';
-import { emptyHistory, type GlMr, type GlTabData } from './gltab.ts';
+import { emptyHistory, jobRefs, shardOf, type GlMr, type GlTabData } from './gltab.ts';
+import { LOG_FOLLOW_MS, type LogData, type LogPane } from './logpane.ts';
+import { fetchTraceFollow } from '../gitlab/trace-follow.ts';
 import { cachedTabs } from './tabcache.ts';
 import { readTailLines } from './peek.ts';
 import { ciEntryFor, loadCiContext } from '../gitlab/rows.ts';
-import { readJobs, readMasterHistory } from '../gitlab/cache.ts';
+import { readJobs, readMasterHistory, readNeeds } from '../gitlab/cache.ts';
+import type { PipelineNeeds } from '../gitlab/types.ts';
 import { TRACE_KEEP } from './gltab.ts';
 import { readPeek, type PeekItem } from './peek.ts';
 import { glLink, type GlTarget } from './gltarget.ts';
@@ -180,11 +183,16 @@ export function glTabData(cfg: Config, sessions: Session[], ci: Map<string, CiEn
       if (red && entry?.logPath) { try { trace = readTailLines(entry.logPath, 64_000).slice(-TRACE_KEEP); } catch { trace = null; } }
       const pid = mr.pipeline?.id ?? null;
       const childJobs: Record<number, Job[]> = {};
+      const childNeeds: Record<number, PipelineNeeds> = {};
       for (const dn of mr.pipeline?.downstream ?? []) {
         const cj = typeof dn.id === 'number' ? readJobs(dn.id)?.jobs : undefined;
         if (cj && typeof dn.id === 'number') childJobs[dn.id] = cj;
+        const cn = typeof dn.id === 'number' ? readNeeds(dn.id) : null;
+        if (cn && typeof dn.id === 'number') childNeeds[dn.id] = cn;
       }
-      return { mr, ci: entry, agent: s ? { id: s.id, number: s.number, title: s.title } : null, trace, jobs: pid !== null ? readJobs(pid)?.jobs ?? null : null, childJobs };
+      // needs/<pipeline id>.json: the stage columns dim what the selected job does not touch (none cached: nothing dims)
+      const needs = pid !== null ? readNeeds(pid) : null;
+      return { mr, ci: entry, agent: s ? { id: s.id, number: s.number, title: s.title } : null, trace, jobs: pid !== null ? readJobs(pid)?.jobs ?? null : null, childJobs, needs, childNeeds };
     });
     const beyond = ctx.lot3?.beyond ?? readBeyond();
     const history = emptyHistory();
@@ -240,8 +248,18 @@ export function threadChoice(threads: Thread[], buf: string): { id: string } | {
   return { id: t.id };
 }
 
+/** What --once shows of the GitLab tab beyond its first line: a selection, a job under the cursor, the log pane. */
+export interface OnceGl {
+  /** The GitLab line to select: "!227", an MR key ("group/project!227") or a line key ("mr:…", "master:…"). */
+  select?: string;
+  /** A job of the selected MR to put the (focused) detail cursor on, by name ("test:e2e 3/6"). */
+  job?: string;
+  /** Open the log pane on that job: true reads it once from GitLab; LogData draws the lines given (tests, renders). */
+  log?: boolean | LogData;
+}
+
 /** One frame of the dashboard as plain lines, for `sb dash --once` and for tests of the whole path. `peek` is accepted and ignored: the detail always shows. */
-export async function renderOnce(adapter: TerminalAdapter, opts: { cols: number; rows: number; peek?: boolean; group?: 'state' | 'project'; color?: boolean; tab?: 'agents' | 'gitlab'; settings?: boolean }): Promise<string[]> {
+export async function renderOnce(adapter: TerminalAdapter, opts: { cols: number; rows: number; peek?: boolean; group?: 'state' | 'project'; color?: boolean; tab?: 'agents' | 'gitlab'; settings?: boolean; gl?: OnceGl }): Promise<string[]> {
   const col = new Collector();
   col.withCost = true;
   await col.refresh(adapter, { tint: false, sweep: false, writeList: false });
@@ -252,12 +270,55 @@ export async function renderOnce(adapter: TerminalAdapter, opts: { cols: number;
   let ui: UiState = { ...initialUi(opts.group ?? dashSettings(col.cfg).grouping), tab: opts.tab ?? 'agents', ...(opts.settings ? { settings: { at: SETTINGS[0].id }, settingValues: settingValues(col.cfg) } : {}) };
   const first = buildFrame(col.rows, col.gitlab, ui, now, null, col.glTab);
   ui = ensureSelection({ ...ui, known: observeGl(observeRows(ui.known, first.av.visible), first.ctx.gl) }, first.av.order, 0, first.ctx.gl, 0, first.av.nav);
+  const g = opts.gl;
+  if (g?.select) {
+    const want = g.select;
+    const hit = first.ctx.gl.find((t) => t.key === want || t.key === 'mr:' + want || (want.startsWith('!') && t.ref.kind === 'mr' && t.ref.id.endsWith(want)));
+    if (hit) ui = { ...ui, tab: 'gitlab', glSel: hit.key };
+  }
   // the GitLab selection decides the job tree: build again with it
-  const { av, ctx, glItems } = buildFrame(col.rows, col.gitlab, ui, now, null, col.glTab);
+  let { av, ctx, glItems } = buildFrame(col.rows, col.gitlab, ui, now, null, col.glTab);
+  let glLog: LogData | null = null;
+  if (g?.job && ctx.tree) {
+    const key = Object.keys(ctx.tree.jobs ?? {}).find((k) => ctx.tree!.jobs![k].name === g.job) ?? ctx.tree.keys.find((k) => k === 'shard:' + g.job) ?? null;
+    // a shard's job is drawn (and can hold the cursor) once its shard is expanded
+    const sh = key?.startsWith('job:') ? shardOf(g.job) : null;
+    if (key && sh) ui = { ...ui, glOpen: [...(ui.glOpen ?? []), ctx.tree.mrKey + ' shard:' + sh.base + key.slice(('job:' + g.job).length)] };
+    if (key) ui = { ...ui, focus: 'detail', glTree: key };
+    const ref = key ? ctx.tree.jobs?.[key] : undefined;
+    if (g.log && ref && ref.id !== null) {
+      ui = { ...ui, glLog: { key: key!, jobId: ref.id, projectPath: ref.projectPath, label: ref.name, follow: ref.status === 'running', top: null, focus: true, search: null } };
+      glLog = typeof g.log === 'object' ? g.log : await readLogOnce(ui.glLog!);
+    }
+    ({ av, ctx, glItems } = buildFrame(col.rows, col.gitlab, ui, now, null, col.glTab));
+  }
   const row = av.order.find((r) => r.s.id === ui.selectedId) ?? null;
   const peek = row ? readPeek(col.paths.get(row.s.id) ?? row.s.transcriptPath) : [];
-  return renderDashboard({ items: av.items, quota: col.quota, warning: col.warning, quiet: col.quiet, now, peek, hiddenArchived: hiddenArchived(col.rows, ui), ciLog: logTail(row?.ci ?? null), gitlab: col.gitlab, glPeek: glOnce(ui, ctx, col), queue: ctx.queue, pending: av.pending, health: col.health, ctx, glTab: glItems && col.glTab ? { items: glItems, data: col.glTab } : null }, ui, { cols: opts.cols, rows: opts.rows }, opts.color ?? false);
+  const input = { items: av.items, quota: col.quota, warning: col.warning, quiet: col.quiet, now, peek, hiddenArchived: hiddenArchived(col.rows, ui), ciLog: logTail(row?.ci ?? null), gitlab: col.gitlab, glPeek: glOnce(ui, ctx, col), queue: ctx.queue, pending: av.pending, health: col.health, ctx, glTab: glItems && col.glTab ? { items: glItems, data: col.glTab } : null, glLog, glLogRunning: ui.glLog ? logJobRunning(col.glTab, ui.glLog) : false };
+  // the columns-or-tree decision is the frame's: draw once to learn it, then again with it (the cursor's keys read it)
+  const probe = layoutFrame(input, ui, { cols: opts.cols, rows: opts.rows }, false);
+  ui = { ...ui, glGraph: !!probe.geo.graph };
+  return renderDashboard(input, ui, { cols: opts.cols, rows: opts.rows }, opts.color ?? false);
 }
+
+/** Whether the job a log pane shows is running now (its MR's pipeline as the watcher last read it). */
+export function logJobRunning(gl: GlTabData | null, p: LogPane): boolean {
+  for (const m of gl?.mrs ?? []) {
+    const r = jobRefs(m)[p.key];
+    if (r && r.id === p.jobId) return r.status === 'running';
+  }
+  return false;
+}
+
+/** One read of a job's log for --once (the live dashboard reads it in the background, see pumpLog). */
+async function readLogOnce(p: LogPane): Promise<LogData> {
+  const r = await fetchTraceFollow(p.projectPath, p.jobId, {}, { maxLines: LOG_MAX_LINES }).catch(() => null);
+  if (!r?.value) return { lines: [], totalBytes: 0, truncated: false, fetchedAt: Date.now(), error: 'log read failed' + (r?.result?.httpStatus ? ' (HTTP ' + r.result.httpStatus + ')' : ''), loading: false };
+  return { lines: r.value.lines, totalBytes: r.value.totalBytes, truncated: r.value.truncated, fetchedAt: Date.now(), error: null, loading: false };
+}
+
+/** The log pane holds this many of the job's last lines (search and scroll work within them). */
+export const LOG_MAX_LINES = 1000;
 
 /** --once on the GitLab tab: the selected section line's peek (an MR row or a group draws its own detail). */
 function glOnce(ui: UiState, ctx: DashCtx, col: Collector): GlPeek | null {
@@ -304,6 +365,41 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
   let carry = '';
   let escTimer: ReturnType<typeof setTimeout> | null = null;
   const col = new Collector(() => draw());
+  /** The log pane's reads: the job, the latest data, when the last read was sent, one read at a time. */
+  let logState: { jobId: number; data: LogData; sentAt: number; inflight: boolean } | null = null;
+
+  /**
+   * Reads the open log pane's job in the background: once on open, then every LOG_FOLLOW_MS while following or while the job
+   * runs. Never awaited by a draw; latest wins (a read that comes back for a pane that moved on is dropped). fetchTraceFollow
+   * throttles itself per job too (4 s): a throttled answer reschedules.
+   */
+  function pumpLog(): void {
+    const lg = ui.tab === 'gitlab' ? ui.glLog ?? null : null;
+    if (!lg) { logState = null; return; }
+    if (!logState || logState.jobId !== lg.jobId) logState = { jobId: lg.jobId, data: { lines: [], totalBytes: 0, truncated: false, fetchedAt: null, error: null, loading: true }, sentAt: 0, inflight: false };
+    const st = logState;
+    if (st.inflight) return;
+    const due = st.sentAt === 0 || ((lg.follow || logJobRunning(col.glTab, lg)) && Date.now() - st.sentAt >= LOG_FOLLOW_MS);
+    if (!due) return;
+    st.inflight = true;
+    st.sentAt = Date.now();
+    const since = st.data.fetchedAt !== null && !st.data.error ? st.data.totalBytes : undefined;
+    fetchTraceFollow(lg.projectPath, lg.jobId, {}, { sinceBytes: since, maxLines: LOG_MAX_LINES }).then((r) => {
+      if (logState !== st) return;
+      st.inflight = false;
+      if (r.throttled) { st.sentAt = Date.now() - LOG_FOLLOW_MS + r.retryInMs; return; }
+      const at = Date.now();
+      if (!r.value) st.data = { ...st.data, loading: false, fetchedAt: at, error: 'log read failed' + (r.result?.httpStatus ? ' (HTTP ' + r.result.httpStatus + ')' : '') };
+      else if (r.value.changed || since === undefined) st.data = { lines: r.value.lines, totalBytes: r.value.totalBytes, truncated: r.value.truncated, fetchedAt: at, error: null, loading: false };
+      else st.data = { ...st.data, fetchedAt: at, error: null, loading: false };
+      draw();
+    }, (err: Error) => {
+      if (logState !== st) return;
+      st.inflight = false;
+      st.data = { ...st.data, loading: false, error: 'log read failed: ' + err.message };
+      draw();
+    });
+  }
 
   let snap: ListSnapshot | null = null;
   /** What the frame shows and what keys act on; `snap` (the last drawn order) keeps a frozen list frozen. */
@@ -337,6 +433,7 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
 
   function draw(): void {
     if (finished) return;
+    pumpLog();
     const now = Date.now();
     let fr = frameNow();
     const glBefore = ui.glSel;
@@ -361,12 +458,15 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
     // the settings screen shows what the config holds now (it was just written, or edited by hand)
     const shown: UiState = ui.settings ? { ...ui, settingValues: settingValues(col.cfg) } : ui;
     const frame = layoutFrame(
-      { items: av.items, quota: col.quota, warning: col.warning, quiet: col.quiet, now, peek: peekFor(row), hiddenArchived: hiddenArchived(col.rows, ui), ciLog: ui.focus === 'detail' ? logTail(row?.ci ?? null) : [], gitlab: col.gitlab, glPeek: glPeekFor(glIdx >= 0 ? ctx.gl[glIdx] : null), queue: ctx.queue, pending: av.pending, health: col.health, ctx, glTab: fr.glItems && col.glTab ? { items: fr.glItems, data: col.glTab } : null },
+      { items: av.items, quota: col.quota, warning: col.warning, quiet: col.quiet, now, peek: peekFor(row), hiddenArchived: hiddenArchived(col.rows, ui), ciLog: ui.focus === 'detail' ? logTail(row?.ci ?? null) : [], gitlab: col.gitlab, glPeek: glPeekFor(glIdx >= 0 ? ctx.gl[glIdx] : null), queue: ctx.queue, pending: av.pending, health: col.health, ctx, glTab: fr.glItems && col.glTab ? { items: fr.glItems, data: col.glTab } : null, glLog: logState?.data ?? null, glLogRunning: ui.glLog ? logJobRunning(col.glTab, ui.glLog) : false },
       shown,
       { cols: out.columns || 100, rows: out.rows || 30 },
     );
     drawnGeo = frame.geo;
     if (frame.listOff !== ui.listOff) ui = { ...ui, listOff: frame.listOff };
+    // ←→ move between stage columns only while columns are drawn; the log pane's keys scroll what it showed
+    if (!!frame.geo.graph !== !!ui.glGraph) ui = { ...ui, glGraph: !!frame.geo.graph };
+    drawnCtx = { ...ctx, log: ui.glLog && logState ? { lines: logState.data.lines, view: Math.max(1, (frame.geo.log?.h ?? 2) - 1) } : null };
     const lines = frame.lines;
     out.write(diffFrame(prev, lines));
     prev = lines;

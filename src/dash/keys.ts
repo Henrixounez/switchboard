@@ -8,6 +8,8 @@ import { renamePrefill } from '../rename.ts';
 import { findSetting, fmtSetting, nextValue, parseSetting, SETTINGS, type SettingDef } from './config-edit.ts';
 import { landOn, landOnGl, nextInQueue, type AttentionEntry, type Tab } from './cockpit.ts';
 import type { TreeCtx } from './gltab.ts';
+import { gridMove } from './glgraph.ts';
+import { reduceLog, type LogKey, type LogPane } from './logpane.ts';
 import type { DashRow } from './view.ts';
 import { canReply, channelRequest } from './channel.ts';
 
@@ -15,7 +17,7 @@ import { canReply, channelRequest } from './channel.ts';
 export interface MouseKey { t: 'mouse'; kind: 'press' | 'release' | 'wheel-up' | 'wheel-down' | 'other'; x: number; y: number }
 
 /** The dashboard's keys: the picker's, plus ← → tab, a lone Esc told apart from Ctrl-C (cancel), and the mouse. */
-export type Key = PickerKey | { t: 'left' } | { t: 'right' } | { t: 'tab' } | { t: 'esc' } | MouseKey;
+export type Key = PickerKey | { t: 'left' } | { t: 'right' } | { t: 'tab' } | { t: 'esc' } | { t: 'pgup' } | { t: 'pgdn' } | MouseKey;
 
 /** One SGR mouse report "ESC [ < b ; x ; y M|m" (1-based x, y; m is the release). */
 const SGR_MOUSE = /^\x1b\[<(\d+);(\d+);(\d+)([Mm])/;
@@ -67,6 +69,8 @@ export function parseKeys(chunk: string): Key[] {
         continue;
       }
       if ((n === '[' || n === 'O') && arrow[chunk[i + 2] ?? '']) { keys.push(arrow[chunk[i + 2]]); i += 2; continue; }
+      // Page Up / Page Down: ESC [ 5 ~ and ESC [ 6 ~ (the log pane scrolls by a page)
+      if (n === '[' && (chunk[i + 2] === '5' || chunk[i + 2] === '6') && chunk[i + 3] === '~') { keys.push({ t: chunk[i + 2] === '5' ? 'pgup' : 'pgdn' }); i += 3; continue; }
       if (n === '[') { i += 2; while (i < chunk.length && !/[A-Za-z~]/.test(chunk[i])) i++; continue; }
       keys.push({ t: 'esc' });
     } else if (ch === '\t') keys.push({ t: 'tab' });
@@ -116,6 +120,10 @@ export interface UiState {
   glOpen?: string[];
   /** GitLab tab: the job-tree cursor of the selected MR (a tree line key); null = where the tree opens (the failing job). */
   glTree?: string | null;
+  /** The GitLab detail was last drawn as stage columns (set by the runner from the frame, like listOff): ←→ then move between columns. */
+  glGraph?: boolean;
+  /** The job-log pane (v), open under the GitLab detail; its focus decides whether keys scroll the log or move the job cursor. */
+  glLog?: LogPane | null;
   /** The settings screen (,): the highlighted setting. It replaces the list and the detail until esc. */
   settings?: { at: string } | null;
   /** The effective value of every curated setting, set by the runner before each key and each draw (the reducer cycles from it). */
@@ -187,6 +195,8 @@ export interface DashCtx {
   idleFoldable?: boolean;
   /** The selected GitLab MR's job tree (its selectable lines), when the cursor is on an MR row. */
   tree?: TreeCtx | null;
+  /** The open log pane's lines and how many rows it showed (set by the runner from the last draw). */
+  log?: { lines: string[]; view: number } | null;
 }
 
 /** One command, reached by a key or a menu entry. */
@@ -194,13 +204,14 @@ export type Cmd =
   | 'focus' | 'phase' | 'rename' | 'pin' | 'archive' | 'show-archived' | 'group' | 'quiet' | 'settings'
   | 'ci:brief' | 'ci:comments' | 'ci:classifier' | 'ci:retry' | 'ci:merge'
   | 'snooze:time' | 'snooze:change' | 'open' | 'copy-url'
-  | 'write:draft' | 'write:reviewer' | 'write:label-add' | 'write:label-remove' | 'write:resolve';
+  | 'write:draft' | 'write:reviewer' | 'write:label-add' | 'write:label-remove' | 'write:resolve'
+  | 'log';
 
 /** Direct item keys. The rest of the actions live in the ? menu only. */
 const DIRECT: Record<string, Cmd> = {
   s: 'ci:brief', m: 'ci:comments', c: 'ci:classifier', M: 'ci:merge',
   z: 'snooze:time', Z: 'snooze:change', o: 'open', y: 'copy-url',
-  p: 'pin', g: 'group', R: 'write:reviewer', t: 'write:resolve', e: 'phase', n: 'rename',
+  p: 'pin', g: 'group', R: 'write:reviewer', t: 'write:resolve', e: 'phase', n: 'rename', v: 'log',
 };
 /** Keys of the old footer whose action moved to the menu (a, d, r are kept free for allow / deny / reply). */
 const MOVED: Record<string, string> = { a: 'archive', A: 'show archived', d: 'draft', r: 'retry command', L: 'remove label' };
@@ -249,6 +260,8 @@ export interface Reduced { ui: UiState; action: Action }
 export function itemKeys(ui: UiState, ctx: DashCtx): Array<{ key: string; label: string }> {
   if (ui.tab === 'gitlab') {
     const t = ctx.gl.find((x) => x.key === ui.glSel);
+    if (ui.glLog?.focus) return [{ key: 'f', label: ui.glLog.follow ? 'unfollow' : 'follow' }, { key: '/', label: 'search' }, { key: 'esc', label: 'close' }];
+    if (t?.mr && ui.focus === 'detail') return [...(t.mr.red ? [{ key: 's', label: t.mr.agentId ? 'brief → agent' : 'copy brief' }] : []), { key: 'v', label: ui.glLog ? 'log here' : 'log' }, { key: 'o', label: 'open' }].slice(0, 3);
     if (t?.mr) return [...(t.mr.red ? [{ key: 's', label: t.mr.agentId ? 'brief → agent' : 'copy brief' }] : []), { key: 'y', label: 'copy url' }, { key: 'o', label: 'open' }].slice(0, 3);
     if (t?.group) return [{ key: '→', label: 'open' }];
     return t?.url ? [{ key: 'o', label: 'open' }, { key: 'y', label: 'copy url' }] : [];
@@ -284,6 +297,7 @@ export function menuEntries(ui: UiState, ctx: DashCtx): MenuEntry[] {
       if (!t.mr.snoozed) e('snooze its alerts until it changes', 'snooze:change', 'Z');
       e('open ' + bang + ' in the browser' + (ui.focus === 'detail' ? ' (the job under the cursor when it has a link)' : ''), 'open', 'o');
       e('copy the url of ' + bang, 'copy-url', 'y');
+      e(ui.glLog ? 'close the log pane (esc)' : 'view the log of the job under the cursor (pane: f follow · / search · n/N · esc close)', 'log', 'v');
       const off = ui.writeActions ? '' : '  (gitlab.writeActions off)';
       e('toggle draft' + off, 'write:draft');
       e('add a reviewer' + off, 'write:reviewer', 'R');
@@ -349,6 +363,12 @@ export function reduceDash(ui0: UiState, key: Key, ctxIn: DashCtx | DashRow[], n
   if (ui.menu) return menuKey(ui, ui.menu, key, ctx, now);
   if (ui.picker) return pickerKey(ui, ui.picker, key);
   if (ui.settings) return settingsKey(ui, ui.settings, key);
+  const lg = ui.tab === 'gitlab' ? ui.glLog : null;
+  if (lg && (lg.focus || lg.search?.editing) && LOG_KEYS.has(key.t)) {
+    // the focused log pane takes its keys first; the ones it does not use (q, tab, v, digits …) carry on below
+    const r = reduceLog(lg, key as LogKey, ctx.log?.lines ?? [], Math.max(1, ctx.log?.view ?? 10));
+    if (r.handled) return { ui: { ...ui, glLog: r.pane, flash: r.flash ?? null, digitBuf: '' }, action: null };
+  }
   if (ui.filter?.editing) {
     const f = ui.filter;
     const set = (q: string): Reduced => ({ ui: { ...ui, flash: null, filter: { q, editing: true } }, action: null });
@@ -367,6 +387,10 @@ export function reduceDash(ui0: UiState, key: Key, ctxIn: DashCtx | DashRow[], n
 
   const move = (delta: number): Reduced => {
     if (onGl) {
+      if (ui.focus === 'detail' && ui.glGraph && ctx.tree?.grid?.length) {
+        const cur = treeCursor(ui, ctx);
+        return { ui: { ...cleared, glTree: gridMove(ctx.tree.grid, cur, delta < 0 ? 'up' : 'down') ?? cur }, action: null };
+      }
       if (ui.focus === 'detail' && ctx.tree?.keys.length) {
         const keys = ctx.tree.keys;
         const i = Math.max(0, keys.indexOf(treeCursor(ui, ctx) ?? ''));
@@ -385,6 +409,7 @@ export function reduceDash(ui0: UiState, key: Key, ctxIn: DashCtx | DashRow[], n
 
   switch (key.t) {
     case 'esc':
+      if (onGl && ui.glLog) return { ui: { ...cleared, glLog: null }, action: null };
       if (ui.focus === 'detail') return { ui: { ...cleared, focus: 'list' }, action: null };
       if (ui.filter && !onGl) return { ui: { ...cleared, filter: null }, action: null };
       return { ui: cleared, action: null };
@@ -392,7 +417,8 @@ export function reduceDash(ui0: UiState, key: Key, ctxIn: DashCtx | DashRow[], n
     case 'down': return move(1);
     case 'right': return onGl ? glRight(cleared, ctx) : right(cleared, sel, onFold);
     case 'left': return onGl ? glLeft(cleared, ctx) : left(cleared, sel, ctx);
-    case 'tab': return { ui: { ...cleared, tab: onGl ? 'agents' : 'gitlab', focus: 'list' }, action: null };
+    case 'tab': return { ui: { ...cleared, tab: onGl ? 'agents' : 'gitlab', focus: 'list', glLog: null }, action: null };
+    case 'pgup': case 'pgdn': return { ui: cleared, action: null };
     case 'enter':
       if (onFold) return { ui: { ...cleared, idleOpen: true }, action: null };
       if (onGl) {
@@ -410,6 +436,7 @@ export function reduceDash(ui0: UiState, key: Key, ctxIn: DashCtx | DashRow[], n
       if (ch === 'l') return onGl ? glRight(cleared, ctx) : right(cleared, sel, onFold);
       if (ch === 'h') return onGl ? glLeft(cleared, ctx) : left(cleared, sel, ctx);
       if (ch === 'q') return { ui, action: { t: 'quit' } };
+      if (ch === 'f' && onGl && ui.glLog) return { ui: { ...cleared, glLog: { ...ui.glLog, follow: !ui.glLog.follow, top: ui.glLog.follow ? ui.glLog.top : null } }, action: null };
       if (ch === ' ') return nextAttention(cleared, ctx);
       if (ch === ',') return openSettings(cleared);
       if (ch === '?') return { ui: { ...cleared, menu: { q: '', cmd: menuEntries(cleared, ctx)[0]?.cmd ?? null } }, action: null };
@@ -435,6 +462,25 @@ export function treeCursor(ui: Pick<UiState, 'glTree'>, ctx: DashCtx): string | 
   return ui.glTree && t.keys.includes(ui.glTree) ? ui.glTree : t.initial;
 }
 
+/** The keys the log pane may take. */
+const LOG_KEYS = new Set<Key['t']>(['up', 'down', 'pgup', 'pgdn', 'enter', 'esc', 'backspace', 'clear', 'char']);
+
+/**
+ * v: the log pane on the job under the tree cursor (from the list too: the cursor then is where the tree opens, the failing job).
+ * Following from the start while the job runs. v on the job the pane already shows closes it; on another job it switches.
+ */
+function openLog(ui: UiState, ctx: DashCtx): Reduced {
+  if (ui.tab !== 'gitlab' || !ctx.tree) return { ui: { ...ui, flash: 'v: the log of a job of an MR, on the GitLab tab' }, action: null };
+  const cur = treeCursor(ui, ctx);
+  if (ui.glLog && ui.glLog.key === cur) return { ui: { ...ui, glLog: null }, action: null };
+  if (cur && ctx.tree.shards.includes(cur)) return { ui: { ...ui, flash: 'v: expand the shard (→) and pick one of its jobs' }, action: null };
+  const ref = cur ? ctx.tree.jobs?.[cur] : undefined;
+  if (!ref) return { ui: { ...ui, flash: 'v: put the cursor on a job (→ into the detail)' }, action: null };
+  if (ref.id === null) return { ui: { ...ui, flash: 'v: no job id for ' + ref.name + ' yet (the watcher has not read this pipeline\'s jobs)' }, action: null };
+  const running = ref.status === 'running';
+  return { ui: { ...ui, focus: 'detail', glTree: cur, glLog: { key: cur!, jobId: ref.id, projectPath: ref.projectPath, label: ref.name, follow: running, top: null, focus: true, search: null } }, action: null };
+}
+
 /** → on the GitLab tab: a group opens; an MR row focuses its job tree; in the tree, a shard expands. */
 function glRight(ui: UiState, ctx: DashCtx): Reduced {
   const t = ctx.gl.find((x) => x.key === ui.glSel);
@@ -443,8 +489,11 @@ function glRight(ui: UiState, ctx: DashCtx): Reduced {
     const cur = treeCursor(ui, ctx);
     if (ctx.tree && cur && ctx.tree.shards.includes(cur)) {
       const k = ctx.tree.mrKey + ' ' + cur;
-      return { ui: (ui.glOpen ?? []).includes(k) ? ui : { ...ui, glOpen: [...(ui.glOpen ?? []), k], glTree: cur }, action: null };
+      if (!(ui.glOpen ?? []).includes(k)) return { ui: { ...ui, glOpen: [...(ui.glOpen ?? []), k], glTree: cur }, action: null };
+      if (!ui.glGraph) return { ui, action: null };
     }
+    // stage columns: → moves to the next column once there is no shard to expand
+    if (ui.glGraph && ctx.tree?.grid?.length) return { ui: { ...ui, glTree: gridMove(ctx.tree.grid, cur, 'right') ?? cur }, action: null };
     return { ui, action: null };
   }
   return { ui: { ...ui, focus: 'detail', known: landOnGl(ui.known, t) }, action: null };
@@ -457,6 +506,9 @@ function glLeft(ui: UiState, ctx: DashCtx): Reduced {
     const shard = ctx.tree && cur ? (ctx.tree.shards.includes(cur) ? cur : ctx.tree.parent[cur] ?? null) : null;
     const k = shard ? ctx.tree!.mrKey + ' ' + shard : null;
     if (k && (ui.glOpen ?? []).includes(k)) return { ui: { ...ui, glOpen: without(ui.glOpen, k), glTree: shard }, action: null };
+    // stage columns: ← moves to the previous column; from the first one, back to the list
+    const prev = ui.glGraph && ctx.tree?.grid?.length ? gridMove(ctx.tree.grid, cur, 'left') : null;
+    if (prev) return { ui: { ...ui, glTree: prev }, action: null };
     return { ui: { ...ui, focus: 'list' }, action: null };
   }
   const t = ctx.gl.find((x) => x.key === ui.glSel);
@@ -502,6 +554,7 @@ function reveal(ui: UiState, id: string, ctx: DashCtx): UiState {
 
 /** One command for the selection, from a direct key (`ch`) or the menu (`ch` null). */
 export function runCmd(cmd: Cmd, ui: UiState, ctx: DashCtx, ch: string | null): Reduced {
+  if (cmd === 'log') return openLog(ui, ctx);
   let mrId: string | null = null;
   if (ui.tab === 'gitlab') {
     const t = ctx.gl.find((x) => x.key === ui.glSel) ?? null;

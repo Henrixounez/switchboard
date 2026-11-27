@@ -306,6 +306,9 @@ test('section: the lines with an item behind them carry it (master, manual jobs,
   assert.ok(refs.includes('todo:813113486'));
   assert.ok(refs.includes('mr:' + PROJECT + '!219'));
   assert.ok(out.filter((l) => l.dim && !l.url).every((l) => !l.ref), 'a dim line without a url is information only');
+  // the GitLab tab groups by project: every per-project line says whose it is, the todo and stale lines belong to none
+  assert.deepEqual(out.filter((l) => l.ref?.kind === 'master' || l.ref?.kind === 'manual').map((l) => l.project), [PROJECT, PROJECT]);
+  assert.ok(out.filter((l) => l.ref?.kind === 'todo' || l.ref?.kind === 'mr').every((l) => l.project === undefined));
 });
 
 test('gitlab peek: a merge request gives title, branch, stage progress, the failing job and tests, blockers, threads and the train', () => {

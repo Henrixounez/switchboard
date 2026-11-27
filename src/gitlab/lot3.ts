@@ -364,7 +364,8 @@ export function loadLot3Context(): Lot3Context {
 
 /** The item behind a section line, for the dashboard's cursor: `kind:id` is unique per line. Information-only lines have none. */
 export interface SectionRef { kind: 'master' | 'manual' | 'mr' | 'todo' | 'todos'; id: string }
-export interface SectionLine { text: string; tone?: CiTone; dim?: boolean; url?: string; ref?: SectionRef }
+/** project: the project a line belongs to (default branch, manual jobs, deploys, warnings), for the GitLab tab's per-project groups. */
+export interface SectionLine { text: string; tone?: CiTone; dim?: boolean; url?: string; ref?: SectionRef; project?: string }
 
 const shortPath = (p: string) => p.split('/').pop() || p;
 const ago = (now: number, at: number | null) => (at === null ? '' : fmtDuration(Math.max(0, now - at) / 1000) + ' ago');
@@ -378,6 +379,7 @@ export function gitlabSection(cfg: Pick<Config, 'projects' | 'gitlab'>, now: num
     const beyond = readBeyond();
     const fleet = deps.fleet !== undefined ? deps.fleet : readFleetCache()?.fleet ?? null;
     for (const p of projects) {
+      const first = out.length;
       const b = beyond[p.projectPath] ?? {};
       const name = shortPath(p.projectPath);
       if (b.master?.pipelines.length) {
@@ -394,6 +396,7 @@ export function gitlabSection(cfg: Pick<Config, 'projects' | 'gitlab'>, now: num
       const days = proofTokenDays(pr?.tokenExpires, pr?.warnDays ?? 30, now);
       if (days !== null) out.push({ text: '  ⚠ ' + (pr!.tokenName || 'proof token') + ' ' + (days > 0 ? 'expires ' + pr!.tokenExpires + ' (in ' + days + ' day' + (days === 1 ? '' : 's') + ')' : 'EXPIRED on ' + pr!.tokenExpires) + ': renew it and replace the CI variable', tone: days > 0 ? 'wait' : 'bad' });
       for (const f of overdueFlakes(readKnownFlakes(p), now)) out.push({ text: '  ⚠ known flake past its deadline ' + f.deadline + ': ' + f.spec + ' › ' + f.case + ' — it licenses no retry', tone: 'bad' });
+      for (let i = first; i < out.length; i++) out[i].project = p.projectPath;
     }
     const todos = visibleTodos(readTodos()?.todos ?? [], cfg.gitlab?.todos ?? 'own', fleet?.username ?? '');
     const reviews = reviewRequests(todos);

@@ -16,6 +16,9 @@ import { clipW, padW, stripSgr, strWidth, truncateVisible, visibleWidth, wrapTex
 import { isUnseen, isUnseenGl, type AttentionEntry, type Staleness } from './cockpit.ts';
 import { jobTree, mrGlyph as mrRowGlyph, mrHead, mrSig, pipelineAge, stageStrip, type GlItem, type GlMr, type GlTabData, type TreeLine } from './gltab.ts';
 import { treeCursor } from './keys.ts';
+import { graphBlocks, graphView, GRAPH_MIN_W } from './glgraph.ts';
+import { logPaneLines, type LogData } from './logpane.ts';
+import { triageLines } from './gltab.ts';
 import { itemKey, selectableRows, type DashRow, type Item, type Tone } from './view.ts';
 import { CHANNEL_MARK, canReply, channelRequest } from './channel.ts';
 
@@ -56,6 +59,10 @@ export interface LayoutInput {
   ctx?: DashCtx;
   /** The GitLab tab as MR rows, master and groups (the runner's caches); without it the tab lists the section lines. */
   glTab?: { items: GlItem[]; data: GlTabData } | null;
+  /** The open log pane's data (the runner's latest read); absent while the first read is on its way. */
+  glLog?: LogData | null;
+  /** The job the log pane shows is still running. */
+  glLogRunning?: boolean;
 }
 
 export interface Size { cols: number; rows: number }
@@ -507,7 +514,8 @@ export function mrRowLine(m: GlMr, selected: boolean, width: number, c: Paint, o
   const bang = '!' + mr.iid;
   const age = padW(pipelineAge(mr.pipeline, o.now), 5, true);
   const room = Math.max(4, width - MR_ROW_FIXED - strWidth(bang));
-  const strip = sanitize(stageStrip(mr.pipeline));
+  // a car on a merge train says so (and where it rides) before its stage strip
+  const strip = sanitize([mr.train ? 'train ' + mr.train.position : '', stageStrip(mr.pipeline)].filter(Boolean).join('  '));
   const withStrip = !!strip && room - strWidth(strip) - 2 >= MR_TITLE_MIN;
   const titleW = withStrip ? room - strWidth(strip) - 2 : room;
   const title = padW(clipW(sanitize(mr.title).replace(/\s+/g, ' '), titleW), titleW);
@@ -548,14 +556,31 @@ const paintTree = (l: TreeLine, t: string, c: Paint, stale: boolean): string => 
  * the failing job (its triage block under it); while the detail is focused it follows the cursor (▸). `keys` gives the tree
  * line key of each row, for the mouse.
  */
-export function glMrDetail(m: GlMr, d: GlTabData, ui: UiState, ctx: DashCtx, w: number, h: number, c: Paint, o: { now: number; stale: boolean }): { lines: string[]; keys: Array<string | null> } {
+export function glMrDetail(m: GlMr, d: GlTabData, ui: UiState, ctx: DashCtx, w: number, h: number, c: Paint, o: { now: number; stale: boolean }): { lines: string[]; keys: Array<string | null>; cells: Array<{ y: number; x0: number; x1: number; key: string }>; graph: boolean } {
   const tw = Math.max(10, w - 2);
   const head = mrHead(m, d, o.now);
   const lines: string[] = head.map((l) => ' ' + paintTree(l, clipW(l.text, tw), c, o.stale));
   const keys: Array<string | null> = head.map(() => null);
-  const tree = jobTree(m, d, ui.glOpen ?? [], o.now);
   const focused = ui.focus === 'detail';
   const cur = focused && ctx.tree?.mrKey === m.mr.key ? treeCursor(ui, ctx) : null;
+  if (w >= GRAPH_MIN_W) {
+    // wide: stage columns (glgraph.ts), then the triage block of a red pipeline with the rows left
+    lines.push('');
+    keys.push(null);
+    const g = graphView(graphBlocks(m, d, ui.glOpen ?? [], o.now), { w: w - 1, h: Math.max(1, h - lines.length), cursor: cur, c, stale: o.stale });
+    const y0 = lines.length;
+    for (const l of g.lines) { lines.push(' ' + l); keys.push(null); }
+    const cells = g.cells.map((x) => ({ ...x, y: x.y + y0, x0: x.x0 + 1, x1: x.x1 + 1 }));
+    const triage = m.ci?.view.red ? triageLines(m, d.masterReports[m.mr.projectPath] === true) : [];
+    const left = h - lines.length - 1;
+    if (triage.length && left >= 2) {
+      lines.push('');
+      keys.push(null);
+      for (const t of triage.slice(0, left)) { lines.push(' ' + paintTree(t, clipW(sanitize(t.text).replace(/\n/g, ' '), tw), c, o.stale)); keys.push(null); }
+    }
+    return { lines: lines.slice(0, h), keys: keys.slice(0, h), cells: cells.filter((x) => x.y < h), graph: true };
+  }
+  const tree = jobTree(m, d, ui.glOpen ?? [], o.now);
   const room = Math.max(0, h - lines.length - 1);
   const curIdx = cur ? tree.lines.findIndex((l) => l.key === cur) : -1;
   const at = curIdx >= 0 ? curIdx : tree.anchor ?? 0;
@@ -569,7 +594,7 @@ export function glMrDetail(m: GlMr, d: GlTabData, ui: UiState, ctx: DashCtx, w: 
     lines.push(' ' + (isCur ? c('1;36', '▸') : ' ') + paintTree(l, clipW(l.text, tw - 1), c, o.stale));
     keys.push(l.key);
   }
-  return { lines: lines.slice(0, h), keys: keys.slice(0, h) };
+  return { lines: lines.slice(0, h), keys: keys.slice(0, h), cells: [], graph: false };
 }
 
 /** A group's detail: its lines in full (folded or not); enter or → opens it in the list. */
@@ -763,14 +788,26 @@ export function layoutFrame(inp: LayoutInput, ui: UiState, size: Size, color = t
     : glListLines(inp.gitlab ?? [], ui.glSel, lw, c, stale);
   const glItem = ui.tab === 'gitlab' && glTab ? glTab.items.find((it) => it.kind !== 'header' && it.key === ui.glSel) ?? null : null;
   let detailKeys: Array<string | null> = [];
+  let detailCells: NonNullable<Geometry['detailCells']> = [];
+  let graph = false;
+  // the log pane (v) takes the bottom 40% of the GitLab detail
+  const logH = ui.tab === 'gitlab' && ui.glLog ? Math.max(Math.min(h - 1, 4), Math.round(h * 0.4)) : 0;
+  const upH = h - logH;
   const glDetailPane = (w: number): string[] => {
+    let up: string[];
     if (glItem?.kind === 'mr' && glTab) {
-      const dd = glMrDetail(glItem.m, glTab.data, ui, ctx, w, h, c, { now: inp.now, stale });
+      const dd = glMrDetail(glItem.m, glTab.data, ui, ctx, w, upH, c, { now: inp.now, stale });
       detailKeys = dd.keys;
-      return dd.lines;
-    }
-    if (glItem?.kind === 'group' && glTab) return glGroupDetail(glItem, glTab.data, w, h, c);
-    return glDetail(inp.glPeek, w, h, c);
+      detailCells = dd.cells;
+      graph = dd.graph;
+      up = dd.lines;
+    } else if (glItem?.kind === 'group' && glTab) up = glGroupDetail(glItem, glTab.data, w, upH, c);
+    else up = glDetail(inp.glPeek, w, upH, c);
+    if (!logH || !ui.glLog) return up;
+    while (up.length < upH) up.push('');
+    while (detailKeys.length < upH) detailKeys.push(null);
+    const data: LogData = inp.glLog ?? { lines: [], totalBytes: 0, truncated: false, fetchedAt: null, error: null, loading: true };
+    return [...up.slice(0, upH), ...logPaneLines(ui.glLog, data, w, logH, inp.now, c, { running: !!inp.glLogRunning })];
   };
   const overlay: Geometry['overlay'] = ui.menu ? 'menu' : ui.picker ? 'picker' : ui.settings ? 'settings' : null;
   const detail = (w: number): Pane => ui.menu
@@ -794,6 +831,9 @@ export function layoutFrame(inp: LayoutInput, ui: UiState, size: Size, color = t
       geo.detailX = 0;
       geo.entries = d.entries;
       geo.detailKeys = overlay ? [] : detailKeys;
+      geo.detailCells = overlay ? [] : detailCells;
+      geo.graph = !overlay && graph;
+      geo.log = !overlay && logH ? { y0: upH, h: logH } : null;
     } else {
       const v = scrollTo(list.lines, list.keys, list.sel, h, listOff);
       listOff = v.start;
@@ -813,6 +853,9 @@ export function layoutFrame(inp: LayoutInput, ui: UiState, size: Size, color = t
     geo.listKeys = left.keys;
     geo.entries = right.entries;
     geo.detailKeys = overlay ? [] : detailKeys;
+    geo.detailCells = overlay ? [] : detailCells.map((x) => ({ ...x, x0: x.x0 + lw + 1, x1: x.x1 + lw + 1 }));
+    geo.graph = !overlay && graph;
+    geo.log = !overlay && logH ? { y0: upH, h: logH } : null;
   }
   while (body.length < h) body.push('');
   const out = [...top, ...body.slice(0, h), ...footer].slice(0, rows).map((l) => truncateVisible(l, cols));

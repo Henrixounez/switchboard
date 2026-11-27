@@ -4,6 +4,7 @@
  */
 import { glLabel, tabTargets, type GlTarget } from './gltarget.ts';
 import { glItems, glTargets, treeCtx, type GlItem, type GlTabData } from './gltab.ts';
+import { graphBlocks, graphGrid } from './glgraph.ts';
 import type { DashCtx } from './keys.ts';
 import type { SectionLine } from '../gitlab/lot3.ts';
 import { IDLE_FOLD_OVER, itemKey, layoutItems, selectableRows, type DashRow, type Item } from './view.ts';
@@ -241,7 +242,7 @@ export function buildFrame(rows: DashRow[], gitlab: SectionLine[] | undefined, u
   const items = glData ? glItems(glData, ui.glOpen ?? []) : null;
   const all = items ? glTargets(items) : tabTargets(gitlab);
   const selMr = items && ui.glSel ? items.find((it) => it.kind === 'mr' && it.key === ui.glSel) : undefined;
-  const tree = selMr?.kind === 'mr' && glData ? treeCtx(selMr.m, glData, ui.glOpen ?? [], now) : null;
+  const tree = selMr?.kind === 'mr' && glData ? { ...treeCtx(selMr.m, glData, ui.glOpen ?? [], now), grid: graphGrid(graphBlocks(selMr.m, glData, ui.glOpen ?? [], now)) } : null;
   const queue = attentionQueue(av.visible, ui.known, all);
   const idleFoldable = ui.group === 'state' && !ui.filter?.q.trim() && av.visible.filter((r) => r.s.state === 'idle' && !r.pinned).length > IDLE_FOLD_OVER;
   return { av, ctx: { order: av.order, nav: av.nav, visible: av.visible, gl: all, queue, idleFoldable, tree }, glItems: items };

@@ -9,7 +9,7 @@ import type { JobRun } from '../gitlab/parse.ts';
 import { latestAttempts, trainEtaSeconds, trainText } from '../gitlab/rules.ts';
 import { sanitize } from '../gitlab/sanitize.ts';
 import { failedJobs, fmtDuration, isActive, median, type CiTone } from '../gitlab/session.ts';
-import type { Job, Mr, Pipeline, Stage } from '../gitlab/types.ts';
+import type { Job, Mr, Pipeline, PipelineNeeds, Stage } from '../gitlab/types.ts';
 import { formatAge } from '../render.ts';
 import { refKey, type GlTarget } from './gltarget.ts';
 
@@ -29,6 +29,10 @@ export interface GlMr {
   jobs?: Job[] | null;
   /** REST jobs of the downstream (child) pipelines the watcher read, by pipeline id. */
   childJobs?: Record<number, Job[]>;
+  /** needs/<head pipeline id>.json when the watcher read it (stage columns dim what the selected job does not touch); null = not read, no dimming. */
+  needs?: PipelineNeeds | null;
+  /** The same, per child pipeline id. */
+  childNeeds?: Record<number, PipelineNeeds>;
 }
 export interface GlHistory {
   /** durations.json: recent green MR pipeline durations (s), per project. */
@@ -91,7 +95,7 @@ export function mrSig(mr: Mr): string {
   return [mrBucket(mr), p?.id ?? '', p?.status ?? '', failedJobs(p).length, mr.train?.position ?? ''].join('|');
 }
 
-const DONE = new Set(['success', 'failed', 'canceled']);
+export const DONE = new Set(['success', 'failed', 'canceled']);
 const counted = (jobs: Job[]) => jobs.filter((j) => !j.retried && j.status !== 'skipped' && j.status !== 'manual');
 
 /** "lint ✓ test 7/12 test:e2e ●": each stage's state, a count while it is under way. */
@@ -125,17 +129,31 @@ export type GlItem =
 export const GROUP_REVIEWS = 'grp:reviews';
 export const GROUP_TODOS = 'grp:todos';
 
-/** The tab's lines in display order. "open" holds the expanded groups' keys. */
+/**
+ * The tab's lines in display order, grouped by project (owner request 2026-11-27): a project heading, its default-branch
+ * pipeline line (and the manual / deploy / warning lines the section gives that project), then its MRs red → running → train →
+ * green. Projects are ordered by their most urgent MR, projects with no MR after; lines tied to no project follow under
+ * OTHER, then the collapsed review and todo groups. "open" holds the expanded groups' keys.
+ */
 export function glItems(d: GlTabData, open: readonly string[] = []): GlItem[] {
-  const out: GlItem[] = [{ kind: 'header', label: 'MY MRs' }];
+  const out: GlItem[] = [];
   const mrs = sortMrs(d.mrs);
   if (mrs.length === 0) out.push({ kind: 'line', key: null, line: { text: 'no open merge request in the fleet', dim: true } });
-  for (const m of mrs) out.push({ kind: 'mr', key: 'mr:' + m.mr.key, m });
-  // a "stale: !iid" line is about an MR already listed above
-  const master = d.lines.filter((l) => l.ref?.kind !== 'todo' && l.ref?.kind !== 'todos' && l.ref?.kind !== 'mr');
-  if (master.length) {
-    out.push({ kind: 'header', label: 'MASTER' });
-    for (const l of master) out.push({ kind: 'line', key: l.ref ? refKey(l.ref) : null, line: l });
+  // a "stale: !iid" line is about an MR already listed; review and todo lines go to their groups
+  const side = d.lines.filter((l) => l.ref?.kind !== 'todo' && l.ref?.kind !== 'todos' && l.ref?.kind !== 'mr');
+  const projectOf = (l: SectionLine): string | null => l.project ?? (l.ref && (l.ref.kind === 'master' || l.ref.kind === 'manual') ? l.ref.id : null);
+  const projects: string[] = [];
+  for (const p of [...mrs.map((m) => m.mr.projectPath), ...side.map(projectOf)]) if (p && !projects.includes(p)) projects.push(p);
+  const lineItem = (l: SectionLine): GlItem => ({ kind: 'line', key: l.ref ? refKey(l.ref) : null, line: l });
+  for (const p of projects) {
+    out.push({ kind: 'header', label: p.split('/').pop() || p });
+    for (const l of side) if (projectOf(l) === p) out.push(lineItem(l));
+    for (const m of mrs) if (m.mr.projectPath === p) out.push({ kind: 'mr', key: 'mr:' + m.mr.key, m });
+  }
+  const loose = side.filter((l) => projectOf(l) === null);
+  if (loose.length) {
+    out.push({ kind: 'header', label: 'OTHER' });
+    for (const l of loose) out.push(lineItem(l));
   }
   const group = (key: string, label: string, count: number, children: SectionLine[]) => {
     if (count <= 0 && children.length === 0) return;
@@ -211,9 +229,9 @@ export function collapseShards(jobs: Job[]): Array<Job | { base: string; n: numb
 
 const JOB_GLYPH: Record<string, string> = { success: '✓', failed: '✗', running: '●', canceled: '⊘', skipped: '·', manual: '○' };
 export const jobGlyph = (j: Job): string => JOB_GLYPH[j.status] ?? '○';
-const jobTone = (j: Job): CiTone => (j.status === 'failed' ? (j.allowFailure ? 'wait' : 'bad') : j.status === 'success' ? 'ok' : j.status === 'skipped' || j.status === 'manual' || j.status === 'canceled' ? 'none' : 'wait');
+export const jobTone = (j: Job): CiTone => (j.status === 'failed' ? (j.allowFailure ? 'wait' : 'bad') : j.status === 'success' ? 'ok' : j.status === 'skipped' || j.status === 'manual' || j.status === 'canceled' ? 'none' : 'wait');
 /** A shard's dot: ● passed · ✗ failed · ▸ running · ○ not started. */
-const DOT: Record<string, string> = { success: '●', failed: '✗', running: '▸' };
+export const DOT: Record<string, string> = { success: '●', failed: '✗', running: '▸' };
 
 /** Seconds the job took, or has been running. */
 export function jobSeconds(j: Job, now: number): number | null {
@@ -463,7 +481,37 @@ export function mrHead(m: GlMr, d: GlTabData, now: number): TreeLine[] {
 }
 
 /** What the reducer needs of the selected MR's tree: its selectable keys, which are shards, each member's shard, job urls. */
-export interface TreeCtx { keys: string[]; shards: string[]; parent: Record<string, string>; initial: string | null; urls: Record<string, string>; mrKey: string }
+/** A job the log pane can follow: its REST id (null until the watcher read the pipeline's jobs), project and status. */
+export interface JobRef { id: number | null; projectPath: string; name: string; status: string }
+export interface TreeCtx {
+  keys: string[]; shards: string[]; parent: Record<string, string>; initial: string | null; urls: Record<string, string>; mrKey: string;
+  /** Stage-column grid (blocks → columns → keys), for the cursor when the detail is drawn as columns (glgraph.ts). */
+  grid?: string[][][];
+  /** Job keys ("job:<name>[@<child id>]") to what the log pane needs. */
+  jobs?: Record<string, JobRef>;
+}
+
+/** The newest attempt's REST id of each job name. */
+const restIds = (jobs: Job[] | null | undefined): Map<string, number> => {
+  const out = new Map<string, number>();
+  for (const j of jobs ?? []) if (typeof j.id === 'number' && j.id > (out.get(j.name) ?? -1)) out.set(j.name, j.id);
+  return out;
+};
+
+/** Every job of the head pipeline and of the child pipelines read, by tree key, with the REST id the log pane reads it by. */
+export function jobRefs(m: GlMr): Record<string, JobRef> {
+  const out: Record<string, JobRef> = {};
+  const p = m.mr.pipeline;
+  if (!p) return out;
+  const ids = restIds(m.jobs);
+  for (const j of p.stages.flatMap((s) => s.jobs)) if (!j.retried) out['job:' + j.name] = { id: j.id ?? ids.get(j.name) ?? null, projectPath: m.mr.projectPath, name: j.name, status: j.status };
+  for (const c of p.downstream) {
+    const jobs = typeof c.id === 'number' ? m.childJobs?.[c.id] : undefined;
+    if (!jobs) continue;
+    for (const j of latestAttempts(jobs)) out['job:' + j.name + '@' + c.id] = { id: j.id, projectPath: c.projectPath, name: j.name, status: j.status };
+  }
+  return out;
+}
 
 export function treeCtx(m: GlMr, d: GlTabData, open: readonly string[], now: number): TreeCtx {
   const t = jobTree(m, d, open, now);
@@ -471,5 +519,5 @@ export function treeCtx(m: GlMr, d: GlTabData, open: readonly string[], now: num
   const urls: Record<string, string> = {};
   for (const l of t.lines) if (l.key && l.url) urls[l.key] = l.url;
   const initial = t.anchor !== null ? t.lines[t.anchor].key : null;
-  return { keys, shards: t.shards, parent: t.parent, initial: initial ?? keys[0] ?? null, urls, mrKey: m.mr.key };
+  return { keys, shards: t.shards, parent: t.parent, initial: initial ?? keys[0] ?? null, urls, mrKey: m.mr.key, jobs: jobRefs(m) };
 }

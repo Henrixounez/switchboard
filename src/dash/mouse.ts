@@ -5,6 +5,7 @@
  */
 import { landOn, landOnGl, type Tab } from './cockpit.ts';
 import { reduceDash, treeCursor, type DashCtx, type MouseKey, type Reduced, type UiState } from './keys.ts';
+import { reduceLog } from './logpane.ts';
 
 /** Where everything of one frame sits. Columns and rows are 0-based screen cells. */
 export interface Geometry {
@@ -27,6 +28,12 @@ export interface Geometry {
   overlay: 'menu' | 'picker' | 'settings' | null;
   /** GitLab tab: the job-tree line key of each drawn detail row, by body row (null on a heading, the triage block, a blank). */
   detailKeys?: Array<string | null>;
+  /** GitLab stage columns: each drawn job cell, by body row and its column span [x0, x1) on screen. */
+  detailCells?: Array<{ y: number; x0: number; x1: number; key: string }>;
+  /** The GitLab detail was drawn as stage columns (the runner copies it into UiState.glGraph). */
+  graph?: boolean;
+  /** The log pane: its first body row and its height (title bar included); null when closed. */
+  log?: { y0: number; h: number } | null;
 }
 
 /** One click or wheel turn. Pure. A press while a prompt or a filter is being typed does nothing: it must not strand the text. */
@@ -61,21 +68,37 @@ export function reduceMouse(ui0: UiState, k: MouseKey, ctx: DashCtx, geo: Geomet
     return reduceDash({ ...ui0, picker: { ...ui0.picker!, at: hit.value } }, { t: 'enter' }, ctx, now);
   }
 
-  if (k.kind === 'wheel-up' || k.kind === 'wheel-down') return inList ? key(k.kind === 'wheel-up' ? 'up' : 'down') : none;
+  if (k.kind === 'wheel-up' || k.kind === 'wheel-down') {
+    // the wheel scrolls the log pane when over it (or while it has the focus), else the list under it or the focused job cursor
+    const lg = ui0.tab === 'gitlab' ? ui0.glLog : null;
+    const overLog = inDetail && !!geo.log && by >= geo.log.y0;
+    if (lg && (overLog || (lg.focus && !inList))) {
+      const r = reduceLog(lg, { t: k.kind }, ctx.log?.lines ?? [], Math.max(1, ctx.log?.view ?? 10));
+      return { ui: { ...ui, glLog: r.pane }, action: null };
+    }
+    if (inList) return key(k.kind === 'wheel-up' ? 'up' : 'down');
+    if (inDetail && ui0.tab === 'gitlab' && ui0.focus === 'detail') return key(k.kind === 'wheel-up' ? 'up' : 'down');
+    return none;
+  }
 
   if (k.y === geo.tabRow) {
     const t = geo.tabs.find((x) => k.x >= x.x0 && k.x < x.x1);
     return t ? { ui: { ...ui, tab: t.tab, focus: 'list' }, action: null } : none;
   }
   if (inDetail) {
-    const tk = ui0.tab === 'gitlab' ? geo.detailKeys?.[by] ?? null : null;
-    if (!tk) return { ui: { ...ui, focus: 'detail' }, action: null };
-    // a second click on the tree line under the cursor expands (or folds) its shard, as → / ← would
+    const onGl = ui0.tab === 'gitlab';
+    // a click in the log pane gives it the keys; anywhere else in the detail gives them back to the job cursor
+    if (onGl && ui0.glLog && geo.log && by >= geo.log.y0) return { ui: { ...ui, focus: 'detail', glLog: { ...ui0.glLog, focus: true } }, action: null };
+    const unfocusLog = onGl && ui0.glLog ? { glLog: { ...ui0.glLog, focus: false } } : {};
+    const cell = onGl ? geo.detailCells?.find((x) => x.y === by && k.x >= x.x0 && k.x < x.x1) : undefined;
+    const tk = onGl ? cell?.key ?? geo.detailKeys?.[by] ?? null : null;
+    if (!tk) return { ui: { ...ui, focus: 'detail', ...unfocusLog }, action: null };
+    // a second click on the line (or cell) under the cursor expands (or folds) its shard, as → / ← would
     if (ui0.focus === 'detail' && treeCursor(ui0, ctx) === tk && ctx.tree?.shards.includes(tk)) {
       const open = (ui0.glOpen ?? []).includes(ctx.tree.mrKey + ' ' + tk);
-      return reduceDash(ui0, { t: open ? 'left' : 'right' }, ctx, now);
+      return reduceDash({ ...ui0, ...unfocusLog }, { t: open ? 'left' : 'right' }, ctx, now);
     }
-    return { ui: { ...ui, focus: 'detail', glTree: tk }, action: null };
+    return { ui: { ...ui, focus: 'detail', glTree: tk, ...unfocusLog }, action: null };
   }
   if (!inList) return none;
 

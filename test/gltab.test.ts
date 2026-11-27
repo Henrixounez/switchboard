@@ -67,7 +67,7 @@ test('gitlab tab ordering: red (newest first) → running → train → green an
   assert.equal(mrBucket(mr(8, pipe('running', [stage('x', [job('lint', 'x', 'failed', { allowFailure: true })])]))), 'running', 'a failure allowed to fail is not red');
 });
 
-test('gitlab tab list: MY MRs, MASTER, then the collapsed groups; stale MR lines dropped; a group opens on its key', () => {
+test('gitlab tab list: per project (heading, master line, its MRs), then the collapsed groups; stale MR lines dropped; a group opens on its key', () => {
   const d = data([gm(mr(227, pipe('running', [])))], {
     lines: [
       { text: 'lokki-caisse master ✓ ✓', tone: 'ok', url: 'https://gitlab.com/x', ref: { kind: 'master', id: P } },
@@ -77,8 +77,9 @@ test('gitlab tab list: MY MRs, MASTER, then the collapsed groups; stale MR lines
     ],
     counts: { reviews: 1, todos: 3 },
   });
-  assert.deepEqual(glTargets(glItems(d)).map((t) => t.key), ['mr:' + P + '!227', 'master:' + P, 'grp:reviews', 'grp:todos']);
-  assert.deepEqual(glTargets(glItems(d, ['grp:reviews'])).map((t) => t.key), ['mr:' + P + '!227', 'master:' + P, 'grp:reviews', 'todo:813113486', 'grp:todos']);
+  assert.deepEqual(glTargets(glItems(d)).map((t) => t.key), ['master:' + P, 'mr:' + P + '!227', 'grp:reviews', 'grp:todos']);
+  assert.deepEqual(glTargets(glItems(d, ['grp:reviews'])).map((t) => t.key), ['master:' + P, 'mr:' + P + '!227', 'grp:reviews', 'todo:813113486', 'grp:todos']);
+  assert.deepEqual(glItems(d).filter((it) => it.kind === 'header').map((it) => (it as { label: string }).label), ['lokki-caisse'], 'one heading per project, its short name');
   assert.equal(glTargets(glItems(d)).find((t) => t.key === 'grp:todos')!.text, 'Todos (3)');
 });
 
@@ -309,7 +310,8 @@ test('mouse: a click on a tree line puts the tree cursor there; a second click o
   const m = mr(227, pipe('running', [stage('lint', [job('lint', 'lint', 'success')]), stage('test:e2e', e2e(['success', 'running', 'pending']))]));
   const d = data([gm(m)]);
   let ui: UiState = { ...initialUi(), tab: 'gitlab', glSel: 'mr:' + m.key };
-  const draw = () => { const f = frameFor(d, ui); return { f, out: layoutFrame({ items: [], quota: { five: null, seven: null }, warning: null, quiet: false, now: NOW, peek: [], hiddenArchived: 0, ctx: f.ctx, glTab: { items: f.glItems!, data: d } }, ui, { cols: 160, rows: 30 }, false) }; };
+  // 120 columns: the detail is narrower than GRAPH_MIN_W, the vertical tree (the stage columns have their own test in glgraph.test.ts)
+  const draw = () => { const f = frameFor(d, ui); return { f, out: layoutFrame({ items: [], quota: { five: null, seven: null }, warning: null, quiet: false, now: NOW, peek: [], hiddenArchived: 0, ctx: f.ctx, glTab: { items: f.glItems!, data: d } }, ui, { cols: 120, rows: 30 }, false) }; };
   let { f, out } = draw();
   const y = out.geo.detailKeys!.indexOf('shard:test:e2e');
   assert.ok(y >= 0, 'the shard line is drawn and keyed');
