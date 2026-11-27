@@ -91,6 +91,26 @@ export function masterHealth(pipes: PipelineRef[]): { glyphs: string; tone: 'ok'
   return { glyphs, tone, manual: last.some((p) => p.status === 'manual') };
 }
 
+/** The newest default-branch pipeline that reached a verdict (green, red, or ended on manual steps): a running or canceled one says nothing. Input is newest first. */
+export function latestFinishedMaster(pipes: PipelineRef[]): PipelineRef | null {
+  return pipes.find((p) => p.status === 'success' || p.status === 'failed' || p.status === 'manual') ?? null;
+}
+
+/**
+ * REST lists every attempt of a job (include_retried) as its own entry with no "retried" flag: the newest id of a name is the one
+ * that counts. Entries keep their order; a job without an id (GraphQL) is never superseded.
+ */
+export function latestAttempts(jobs: Job[]): Job[] {
+  const newest = new Map<string, number>();
+  for (const j of jobs) if (j.id !== null) newest.set(j.name, Math.max(newest.get(j.name) ?? -Infinity, j.id));
+  return jobs.filter((j) => !j.retried && (j.id === null || newest.get(j.name) === j.id));
+}
+
+/** Names of the jobs that failed for good: a superseded attempt did not, and a failure the pipeline allows did not turn it red. */
+export function failedJobNames(jobs: Job[]): string[] {
+  return [...new Set(latestAttempts(jobs).filter((j) => j.status === 'failed' && !j.allowFailure).map((j) => j.name))].sort();
+}
+
 /** Green after a retry: the pipeline passed and a job of it has an earlier failed attempt (REST lists attempts under one name). */
 export function greenAfterRetry(p: Pipeline | null, attempts: Job[] | null): string[] {
   if (!p || p.status !== 'success') return [];

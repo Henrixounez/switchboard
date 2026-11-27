@@ -106,7 +106,8 @@ export interface TraceCache { fetchedAt: number; jobId: number; status: string; 
 export function writeTrace(t: TraceCache): void { writeJsonAtomic(traceFile(t.jobId), t); }
 export function readTrace(jobId: number): TraceCache | null { return readJson<TraceCache>(traceFile(jobId)); }
 
-export interface JobsCache { fetchedAt: number; pipelineId: number; jobs: Job[] }
+/** status: the pipeline's status when the jobs were read (a child pipeline's jobs are read again when it moves). */
+export interface JobsCache { fetchedAt: number; pipelineId: number; jobs: Job[]; status?: string }
 export function writeJobs(c: JobsCache): void { writeJsonAtomic(jobsFile(c.pipelineId), c); }
 export function readJobs(pipelineId: number): JobsCache | null { return readJson<JobsCache>(jobsFile(pipelineId)); }
 

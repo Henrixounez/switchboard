@@ -64,7 +64,7 @@ function gqlPipeline(v: unknown): Pipeline | null {
   const downstream: Downstream[] = [];
   for (const dn of nodes(p.downstream)) {
     const d = obj(dn);
-    if (d) downstream.push({ iid: intOf(d.iid), status: ciStatus(d.status), projectPath: str(obj(d.project)?.fullPath) });
+    if (d) downstream.push({ iid: intOf(d.iid), status: ciStatus(d.status), projectPath: str(obj(d.project)?.fullPath), id: intOf(d.id) });
   }
   return {
     id: intOf(p.id),

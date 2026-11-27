@@ -10,12 +10,12 @@ import {
 } from './lot3-cache.ts';
 import { gitlabProjects, projectFor, readKnownFlakes, type GitlabProject } from './projects.ts';
 import {
-  greenAfterRetry, isSnoozed, lastDeploys, masterHealth, masterMovedBanner, mergeCommandArgv, mergeConfirmed, newTodos, nightPushText, overdueFlakes,
+  failedJobNames, greenAfterRetry, isSnoozed, lastDeploys, latestFinishedMaster, masterHealth, masterMovedBanner, mergeCommandArgv, mergeConfirmed, newTodos, nightPushText, overdueFlakes,
   proofLines, proofTokenDays, reviewRequests, shardSpread, staleMrs, trainEtaSeconds, trainText, visibleTodos,
 } from './rules.ts';
-import { commandLine, fmtDuration, type CiLine, type CiTone } from './session.ts';
+import { commandLine, failedJobs, fmtDuration, type CiLine, type CiTone } from './session.ts';
 import { sanitize } from './sanitize.ts';
-import { headKey, type BranchHead, type Fleet, type FleetEvent, type Job, type Mr } from './types.ts';
+import { headKey, type BranchHead, type Fleet, type FleetEvent, type Job, type Mr, type PipelineRef } from './types.ts';
 
 /** Lot 3 reads: train heads before the diff, then the rest after the fleet is saved. Bounded per tick like lot 2's. */
 
@@ -46,6 +46,40 @@ export async function readTrainHeads(fleet: Fleet, prev: Fleet | null, glab: Gla
     else if (stop(r.result)) return { heads, stopped: r.result };
   }
   return { heads, stopped: null };
+}
+
+/**
+ * The default branch of every project with an open MR of mine and no gitlab block, read with the defaults (the MR's target branch,
+ * else master): the "also red on master" verdict needs it for projects nobody configured. Red MRs first, one entry per project.
+ */
+export function implicitMasters(mrs: Mr[], configured: GitlabProject[]): Array<{ projectPath: string; ref: string }> {
+  const have = new Set(configured.map((p) => p.projectPath.toLowerCase()));
+  const out = new Map<string, { projectPath: string; ref: string }>();
+  const red = (m: Mr) => (m.pipeline && failedJobs(m.pipeline).length > 0 ? 0 : 1);
+  for (const m of [...mrs].sort((a, b) => red(a) - red(b))) {
+    const k = m.projectPath.toLowerCase();
+    if (!have.has(k) && !out.has(k)) out.set(k, { projectPath: m.projectPath, ref: m.targetBranch || 'master' });
+  }
+  return [...out.values()];
+}
+
+/**
+ * The failed jobs of the latest finished default-branch pipeline, read once per pipeline id (a green or manual one has none: no call).
+ * One REST call at most; `budget.reads` is the tick's shared count. Returns the first auth or rate-limit answer.
+ */
+async function refreshMasterJobs(projectPath: string, ref: string, pipelines: PipelineRef[], cached: BeyondEntry['masterJobs'], glab: GlabDeps, now: number, budget: { reads: number }): Promise<ApiResult | null> {
+  const fin = latestFinishedMaster(pipelines);
+  if (!fin || (cached?.pipelineId === fin.id && cached.ref === ref)) return null;
+  if (fin.status !== 'failed') {
+    patchBeyond(projectPath, { masterJobs: { fetchedAt: now, pipelineId: fin.id, ref, failed: [] } });
+    return null;
+  }
+  if (budget.reads >= 5) return null;
+  budget.reads++;
+  const r = await fetchPipelineJobs(projectPath, fin.id, glab);
+  if (r.value) patchBeyond(projectPath, { masterJobs: { fetchedAt: now, pipelineId: fin.id, ref, failed: failedJobNames(r.value) } });
+  else if (stop(r.result)) return r.result;
+  return null;
 }
 
 let seq = 0;
@@ -138,15 +172,26 @@ export async function afterFleetLot3(o: { glab: GlabDeps; now: number; prev: Fle
       } else if (stop(t.result)) return t.result;
     }
 
-    // 3. per configured project: default branch health, its manual jobs, deployments, job history, train history
+    // 3. per configured project: default branch health, its manual jobs, deployments, job history, train history.
+    // Projects with an open MR of mine and no gitlab block first, defaults only: their default branch (one read per MASTER_MAX_AGE) and its failed jobs.
     const beyond = readBeyond();
-    let reads = 0;
+    const budget = { reads: 0 };
     const riding = new Set(next.mrs.filter((m) => m.train).map((m) => m.projectPath));
+    const implicit = implicitMasters(next.mrs, projects);
+    for (const t of implicit) {
+      const b: BeyondEntry = beyond[t.projectPath] ?? {};
+      if (budget.reads >= 4 || (b.master && b.master.ref === t.ref && now - b.master.fetchedAt <= MASTER_MAX_AGE)) continue;
+      budget.reads++;
+      const r = await fetchMasterPipelines(t.projectPath, glab, t.ref);
+      if (r.value) patchBeyond(t.projectPath, { master: { fetchedAt: now, ref: t.ref, pipelines: r.value } });
+      else if (stop(r.result)) return r.result;
+      else patchBeyond(t.projectPath, { master: { fetchedAt: now, ref: t.ref, pipelines: b.master?.ref === t.ref ? b.master.pipelines : [] } });
+    }
     for (const p of projects) {
       const b: BeyondEntry = beyond[p.projectPath] ?? {};
       const ref = p.cfg.defaultBranch || 'master';
-      if (reads < 4 && (!b.master || now - b.master.fetchedAt > MASTER_MAX_AGE || b.master.ref !== ref)) {
-        reads++;
+      if (budget.reads < 4 && (!b.master || now - b.master.fetchedAt > MASTER_MAX_AGE || b.master.ref !== ref)) {
+        budget.reads++;
         const r = await fetchMasterPipelines(p.projectPath, glab, ref);
         if (r.value) {
           patchBeyond(p.projectPath, { master: { fetchedAt: now, ref, pipelines: r.value } });
@@ -160,25 +205,33 @@ export async function afterFleetLot3(o: { glab: GlabDeps; now: number; prev: Fle
         } else if (stop(r.result)) return r.result;
         else patchBeyond(p.projectPath, { master: { fetchedAt: now, ref, pipelines: b.master?.pipelines ?? [] } });
       }
-      if (reads < 4 && (!b.deploys || now - b.deploys.fetchedAt > DEPLOYS_MAX_AGE)) {
-        reads++;
+      if (budget.reads < 4 && (!b.deploys || now - b.deploys.fetchedAt > DEPLOYS_MAX_AGE)) {
+        budget.reads++;
         const r = await fetchDeployments(p.projectPath, glab);
         if (r.value) patchBeyond(p.projectPath, { deploys: { fetchedAt: now, list: r.value.slice(0, 50) } });
         else if (stop(r.result)) return r.result;
         else patchBeyond(p.projectPath, { deploys: { fetchedAt: now, list: [] } });
       }
-      if (reads < 4 && (!b.jobHistory || now - b.jobHistory.fetchedAt > JOB_HISTORY_MAX_AGE)) {
-        reads++;
+      if (budget.reads < 4 && (!b.jobHistory || now - b.jobHistory.fetchedAt > JOB_HISTORY_MAX_AGE)) {
+        budget.reads++;
         const r = await fetchJobHistory(p.projectPath, glab);
         if (r.value) patchBeyond(p.projectPath, { jobHistory: { fetchedAt: now, runs: r.value } });
         else if (stop(r.result)) return r.result;
         else patchBeyond(p.projectPath, { jobHistory: { fetchedAt: now, runs: b.jobHistory?.runs ?? [] } });
       }
     }
+    // the failed jobs of each default branch's latest finished pipeline, when that pipeline changed (a green one needs no call)
+    const fresh = readBeyond();
+    for (const t of [...projects.map((p) => ({ projectPath: p.projectPath, ref: p.cfg.defaultBranch || 'master' })), ...implicit]) {
+      const e = fresh[t.projectPath];
+      if (!e?.master || e.master.ref !== t.ref) continue;
+      const stopped = await refreshMasterJobs(t.projectPath, t.ref, e.master.pipelines, e.masterJobs, glab, now, budget);
+      if (stopped) return stopped;
+    }
     for (const pp of riding) {
       const b = beyond[pp] ?? {};
-      if (reads >= 5 || (b.trainDurations && now - b.trainDurations.fetchedAt < TRAIN_HISTORY_MAX_AGE)) continue;
-      reads++;
+      if (budget.reads >= 5 || (b.trainDurations && now - b.trainDurations.fetchedAt < TRAIN_HISTORY_MAX_AGE)) continue;
+      budget.reads++;
       const r = await fetchTrainHistory(pp, glab);
       if (r.value) patchBeyond(pp, { trainDurations: { fetchedAt: now, secs: r.value } });
       else if (stop(r.result)) return r.result;

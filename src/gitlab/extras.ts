@@ -8,7 +8,7 @@ import {
 import { classifyJob, type RunCmd } from './classifier.ts';
 import type { ApiResult, GlabDeps } from './glab.ts';
 import { projectFor, type GitlabProject } from './projects.ts';
-import { failedJobs } from './session.ts';
+import { failedJobs, isActive } from './session.ts';
 import type { Fleet, FleetEvent, Mr } from './types.ts';
 
 /** What lot 2 adds to the poller: the project configs and how the classifier runs (replaced in tests). */
@@ -21,6 +21,10 @@ export interface Lot2Deps {
 const DURATIONS_MAX_AGE = 6 * 3600_000;
 const MASTER_HISTORY_MAX_AGE = 30 * 60_000;
 const THREADS_MAX_AGE = 10 * 60_000;
+/** A running child pipeline's jobs are read again at most this often; a failed read waits CHILD_RETRY_MS. */
+const CHILD_ACTIVE_MAX_AGE = 2 * 60_000;
+const CHILD_RETRY_MS = 5 * 60_000;
+const childTried = new Map<number, number>();
 
 /** One classifier at a time for the whole watcher; a job without a verdict is tried again after CLASSIFIER_RETRY_MS. */
 let classifierChain: Promise<unknown> = Promise.resolve();
@@ -29,6 +33,7 @@ const CLASSIFIER_RETRY_MS = 10 * 60_000;
 export function classifierIdle(): Promise<unknown> { return classifierChain; }
 export function resetClassifierState(): void {
   classified.clear();
+  childTried.clear();
   classifierChain = Promise.resolve();
 }
 
@@ -173,6 +178,28 @@ export async function afterFleet(o: { glab: GlabDeps; now: number; prev: Fleet |
     const r = await fetchPipelineJobs(m.projectPath, pid, glab);
     if (r.value) writeJobs({ fetchedAt: now, pipelineId: pid, jobs: r.value });
     else if (stop(r.result)) return r.result;
+  }
+
+  // 7. jobs of the downstream (child) pipelines of a failed or running head pipeline, for the GitLab tab's tree: once per pipeline id
+  //    (jobs/<id>.json), again when its status moved or, while it runs, every CHILD_ACTIVE_MAX_AGE; at most two reads a tick
+  let childReads = 0;
+  for (const m of next.mrs) {
+    const p = m.pipeline;
+    if (!p || (p.status !== 'failed' && !isActive(p.status))) continue;
+    for (const dn of p.downstream) {
+      const id = dn.id;
+      if (typeof id !== 'number' || !dn.projectPath || childReads >= 2) continue;
+      const have = readJobs(id);
+      if (have && have.status === dn.status && (!isActive(dn.status) || now - have.fetchedAt < CHILD_ACTIVE_MAX_AGE)) continue;
+      if (now - (childTried.get(id) ?? -Infinity) < CHILD_RETRY_MS) continue;
+      childReads++;
+      const r = await fetchPipelineJobs(dn.projectPath, id, glab);
+      if (r.value) {
+        childTried.delete(id);
+        writeJobs({ fetchedAt: now, pipelineId: id, jobs: r.value, status: dn.status });
+      } else if (stop(r.result)) return r.result;
+      else childTried.set(id, now);
+    }
   }
   return null;
 }

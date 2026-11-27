@@ -177,6 +177,20 @@ test('triage block: failure_reason, verdict, failing cases (≤5), log tail; "al
   assert.match(t.lines[t.anchor! + 1].text, /┃ script_failure/);
 });
 
+test('triageVerdict job rule: same job red on master beats a known flake; unknown (null) or false changes nothing; new failing cases keep it yours', () => {
+  const flake = [{ masterFails: 0, known: 'known' as const }];
+  assert.equal(triageVerdict(flake, false, true), 'also red on master — not yours', 'master precedence over known flake, with no JUnit reports at all');
+  assert.equal(triageVerdict([], false, true), 'also red on master — not yours', 'no failing case in the report: the job name is all there is');
+  assert.equal(triageVerdict(flake, false, false), 'known flake');
+  assert.equal(triageVerdict(flake, false, null), 'known flake', 'master jobs not read: the old verdicts only');
+  assert.equal(triageVerdict([], false, null), 'new failure');
+  // master reports were read and one failing case is on none of them: the job is red on master for another reason, this case is new
+  assert.equal(triageVerdict([{ masterFails: 2, known: null }, { masterFails: 0, known: null }], true, true), 'new failure');
+  assert.equal(triageVerdict([{ masterFails: 0, known: null }], true, true), 'new failure');
+  assert.equal(triageVerdict([{ masterFails: 0, known: null }], false, true), 'also red on master — not yours', 'reports not read: nothing says the case is new');
+  assert.equal(triageVerdict([{ masterFails: 2, known: null }], true, false), 'also red on master — not yours', 'the case rule still stands alone');
+});
+
 // ---------- keys ----------
 
 function frameFor(d: GlTabData, ui: UiState, rows: DashRow[] = []) {

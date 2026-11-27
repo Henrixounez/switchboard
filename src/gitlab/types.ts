@@ -28,7 +28,13 @@ export interface Job {
 
 export interface Stage { name: string; status: CiStatus; jobs: Job[] }
 
-export interface Downstream { iid: number | null; status: CiStatus; projectPath: string }
+export interface Downstream {
+  iid: number | null;
+  status: CiStatus;
+  projectPath: string;
+  /** Numeric pipeline id, what REST needs to read its jobs. Absent in fleets cached before it was selected. */
+  id?: number | null;
+}
 
 export interface Pipeline {
   /** Numeric id (GraphQL sends "gid://gitlab/Ci::Pipeline/123"). Used by every REST call. */

@@ -25,6 +25,8 @@ export interface BeyondEntry {
   deploys?: { fetchedAt: number; list: Deployment[] };
   jobHistory?: { fetchedAt: number; runs: JobRun[] };
   trainDurations?: { fetchedAt: number; secs: number[] };
+  /** Names of the jobs that failed (retried attempts and allowed failures left out) in the latest finished pipeline of `ref`: the "also red on master" job signal. */
+  masterJobs?: { fetchedAt: number; pipelineId: number; ref: string; failed: string[] };
 }
 export function beyondFile(): string { return join(gitlabDir(), 'beyond.json'); }
 export function readBeyond(): Record<string, BeyondEntry> { return readJson<Record<string, BeyondEntry>>(beyondFile()) ?? {}; }

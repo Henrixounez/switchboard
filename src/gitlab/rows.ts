@@ -61,6 +61,12 @@ export function sessionGit(cwd: string, deps: { gitFs?: (cwd: string) => GitFs |
   return { projectPath: projectPathOf(g.originUrl), branch: g.branch, headSha: (deps.headSha ?? readHeadSha)(cwd), mainRoot: g.mainRoot };
 }
 
+/** Failed jobs of the latest finished pipeline of the MR's target branch, when the watcher read that branch (else null: unknown). */
+function masterJobsOf(ctx: CiContext, mr: Mr): string[] | null {
+  const mj = ctx.lot3?.beyond[mr.projectPath]?.masterJobs;
+  return mj && mj.ref === (mr.targetBranch || 'master') ? mj.failed : null;
+}
+
 /** The CI view of one session, or null when its branch has no open MR in the fleet cache. */
 export function ciEntryFor(s: { id: string; cwd: string }, ctx: CiContext, deps: { git?: SessionGit | null; pushedAt?: number | null } = {}): CiEntry | null {
   if (!ctx.fleet) return null;
@@ -82,6 +88,7 @@ export function ciEntryFor(s: { id: string; cwd: string }, ctx: CiContext, deps:
     report: pid !== null ? reportOf(pid) : null,
     verdicts: pid !== null ? verdictsOf(pid) : null,
     masterReports: masterIds.map(reportOf).filter((r): r is TestReport => r !== null),
+    masterFailedJobs: masterJobsOf(ctx, mr),
     knownFlakes: readKnownFlakes(proj),
     signatures: ctx.signatures,
     history: readHistory(mr.key)?.pipelines ?? null,

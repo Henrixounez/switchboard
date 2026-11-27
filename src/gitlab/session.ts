@@ -362,6 +362,8 @@ export interface RedInfo {
   retryCmd: string | null;
   classifierCmd: string | null;
   more: number;
+  /** The same job name failed in the latest finished default-branch pipeline: true / false; null or absent = the default branch's jobs were not read. */
+  masterJob?: boolean | null;
 }
 
 export interface CiLine { text: string; dim?: boolean; tone?: CiTone }
@@ -393,6 +395,8 @@ export interface CiInputs {
   /** Classifier verdicts by job id. */
   verdicts: Map<number, Verdict> | null;
   masterReports: TestReport[];
+  /** Names of the jobs failed in the latest finished default-branch pipeline; null/absent = not read (never read as "none failed"). */
+  masterFailedJobs?: string[] | null;
   knownFlakes: KnownFlake[];
   /** Every MR of the fleet with its failure signature (this one included is fine). */
   signatures: Array<{ mr: Mr; sig: string | null }>;
@@ -467,6 +471,7 @@ export function ciView(i: CiInputs): CiView {
       retryCmd: retryCommand(verdict, jobId, mr.projectPath),
       classifierCmd: argv ? commandLine(argv, i.project.repoRoot ?? null) : null,
       more: Math.max(0, fails.length - 1),
+      masterJob: i.masterFailedJobs ? i.masterFailedJobs.includes(j.name) : null,
     };
     tone = 'bad';
     // the red job leads the row even while the rest of the pipeline still runs

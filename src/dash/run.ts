@@ -42,7 +42,7 @@ import { isSnoozed, masterHealth, reviewRequests, stateSig, trainEtaSeconds, vis
 import { gitlabProjects } from '../gitlab/projects.ts';
 import { openOrCopy, writeAction, WRITES_OFF } from '../gitlab/write.ts';
 import type { Thread } from '../gitlab/cache.ts';
-import type { Mr } from '../gitlab/types.ts';
+import type { Job, Mr } from '../gitlab/types.ts';
 import { readFleetCache, setFocus, touchDashAlive, writeKick } from '../gitlab/cache.ts';
 import { ensureWatcher } from '../notify/watch.ts';
 import { gitlabEnabled } from '../gitlab/poller.ts';
@@ -168,7 +168,12 @@ export function glTabData(cfg: Config, sessions: Session[], ci: Map<string, CiEn
       let trace: string[] | null = null;
       if (red && entry?.logPath) { try { trace = readTailLines(entry.logPath, 64_000).slice(-TRACE_KEEP); } catch { trace = null; } }
       const pid = mr.pipeline?.id ?? null;
-      return { mr, ci: entry, agent: s ? { id: s.id, number: s.number, title: s.title } : null, trace, jobs: pid !== null ? readJobs(pid)?.jobs ?? null : null };
+      const childJobs: Record<number, Job[]> = {};
+      for (const dn of mr.pipeline?.downstream ?? []) {
+        const cj = typeof dn.id === 'number' ? readJobs(dn.id)?.jobs : undefined;
+        if (cj && typeof dn.id === 'number') childJobs[dn.id] = cj;
+      }
+      return { mr, ci: entry, agent: s ? { id: s.id, number: s.number, title: s.title } : null, trace, jobs: pid !== null ? readJobs(pid)?.jobs ?? null : null, childJobs };
     });
     const beyond = ctx.lot3?.beyond ?? readBeyond();
     const history = emptyHistory();

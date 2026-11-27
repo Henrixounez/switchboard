@@ -6,10 +6,10 @@
 import type { CiEntry } from '../gitlab/rows.ts';
 import type { SectionLine } from '../gitlab/lot3.ts';
 import type { JobRun } from '../gitlab/parse.ts';
-import { trainEtaSeconds, trainText } from '../gitlab/rules.ts';
+import { latestAttempts, trainEtaSeconds, trainText } from '../gitlab/rules.ts';
 import { sanitize } from '../gitlab/sanitize.ts';
 import { failedJobs, fmtDuration, isActive, median, type CiTone } from '../gitlab/session.ts';
-import type { Job, Mr, Pipeline } from '../gitlab/types.ts';
+import type { Job, Mr, Pipeline, Stage } from '../gitlab/types.ts';
 import { formatAge } from '../render.ts';
 import { refKey, type GlTarget } from './gltarget.ts';
 
@@ -27,6 +27,8 @@ export interface GlMr {
   trace?: string[] | null;
   /** REST jobs of the head pipeline (ids, web urls), when cached. */
   jobs?: Job[] | null;
+  /** REST jobs of the downstream (child) pipelines the watcher read, by pipeline id. */
+  childJobs?: Record<number, Job[]>;
 }
 export interface GlHistory {
   /** durations.json: recent green MR pipeline durations (s), per project. */
@@ -42,7 +44,7 @@ export interface GlTabData {
   lines: SectionLine[];
   counts: { reviews: number; todos: number };
   history: GlHistory;
-  /** Projects with failed default-branch JUnit reports cached: only there can a failure be "also red on master". */
+  /** Projects with failed default-branch JUnit reports cached (the case rule of "also red on master"). The job rule reads RedInfo.masterJob, set from beyond.json masterJobs. */
   masterReports: Record<string, boolean>;
 }
 
@@ -244,9 +246,16 @@ export function queueNote(j: Job, medianQueue: number | null): string | null {
   return 'queued ' + fmtDuration(q);
 }
 
-/** The triage verdict: "also red on master — not yours" (master reports cached) > "known flake" > "new failure". */
-export function triageVerdict(cases: Array<{ masterFails: number; known: 'known' | 'overdue' | null }>, masterChecked: boolean): string {
+/**
+ * The triage verdict: "also red on master — not yours" > "known flake" > "new failure". Two ways to the first: every failing JUnit case
+ * also failed in a cached master report (masterChecked: those reports were really read), or the same job is red in master's latest
+ * finished pipeline (jobOnMaster; null = master's jobs were not read). The job rule is not enough when the reports were read and none of
+ * this MR's failing cases is on master (any case absent from every cached master report): a new failure inside a job that is red for another reason is still yours.
+ */
+export function triageVerdict(cases: Array<{ masterFails: number; known: 'known' | 'overdue' | null }>, masterChecked: boolean, jobOnMaster: boolean | null = null): string {
   if (masterChecked && cases.length && cases.every((c) => c.masterFails > 0)) return 'also red on master — not yours';
+  const newCases = masterChecked && cases.some((c) => c.masterFails === 0);
+  if (jobOnMaster === true && !newCases) return 'also red on master — not yours';
   if (cases.length && cases.every((c) => c.known === 'known')) return 'known flake';
   return 'new failure';
 }
@@ -276,7 +285,7 @@ export function triageLines(m: GlMr, masterChecked: boolean): TreeLine[] {
   if (!red) return [];
   const bar = '  ┃ ';
   const out: TreeLine[] = [];
-  out.push({ key: null, text: bar + (red.failureReason ?? 'no failure_reason yet') + ' · ' + triageVerdict(red.cases, masterChecked) + ' · ' + red.verdict.text, tone: 'bad' });
+  out.push({ key: null, text: bar + (red.failureReason ?? 'no failure_reason yet') + ' · ' + triageVerdict(red.cases, masterChecked, red.masterJob ?? null) + ' · ' + red.verdict.text, tone: 'bad' });
   for (const c of red.cases.slice(0, 5)) out.push({ key: null, text: bar + '✘ ' + (c.classname ? c.classname + ' › ' : '') + c.name + (c.known ? '  [known flake' + (c.known === 'overdue' ? ' PAST DEADLINE' : '') + ']' : ''), tone: 'bad' });
   if (red.cases.length > 5) out.push({ key: null, text: bar + '… ' + (red.cases.length - 5) + ' more failing tests', dim: true });
   if (!red.cases.length) out.push({ key: null, text: bar + 'no failing test in the saved report', dim: true });
@@ -289,9 +298,22 @@ export function triageLines(m: GlMr, masterChecked: boolean): TreeLine[] {
   return out;
 }
 
+/** A child pipeline's REST jobs as stages: the newest attempt of each job, in id order (the order GitLab created them, stage by stage), stages in order of first job. */
+export function childStages(jobs: Job[]): Stage[] {
+  const sorted = latestAttempts(jobs).sort((a, b) => (a.id ?? Infinity) - (b.id ?? Infinity));
+  const stages: Stage[] = [];
+  for (const j of sorted) {
+    let s = stages.find((x) => x.name === j.stage);
+    if (!s) stages.push((s = { name: j.stage, status: 'running', jobs: [] }));
+    s.jobs.push(j);
+  }
+  return stages;
+}
+
 /**
  * The job tree by stage. Shards collapse into one line ("test:e2e ●●▸✗○○ 3/6"), expanded when "<mr key> shard:<base>" is in
- * "open". A red pipeline's first failing job carries the triage block. Child pipelines show their status only.
+ * "open". A red pipeline's first failing job carries the triage block. A child pipeline's jobs (when the watcher read them) hang
+ * under its "↳ child" line, shards folded the same way, keys suffixed "@<pipeline id>"; without them it shows its status only.
  */
 export function jobTree(m: GlMr, d: GlTabData, open: readonly string[], now: number): JobTree {
   const p = m.mr.pipeline;
@@ -302,46 +324,59 @@ export function jobTree(m: GlMr, d: GlTabData, open: readonly string[], now: num
   const medQ = median(all.map((j) => j.queuedDuration ?? 0));
   const redJob = m.ci?.view.red?.job ?? null;
   const urlOf = (j: Job) => j.webUrl ?? m.jobs?.find((x) => x.name === j.name && !x.retried)?.webUrl ?? null;
-  const nameW = Math.min(36, Math.max(8, ...all.map((j) => (shardOf(j.name)?.base.length ?? j.name.length) + 2)));
-  const pad = (s: string) => (s.length >= nameW ? s : s + ' '.repeat(nameW - s.length));
-  const triage = () => triageLines(m, d.masterReports[m.mr.projectPath] === true);
-  const jobLine = (j: Job, indent: string, key: string): TreeLine => {
-    const secs = jobSeconds(j, now);
-    const bits = [secs !== null && j.status !== 'skipped' && j.status !== 'manual' ? fmtDuration(secs) : j.status === 'manual' ? 'manual' : j.status === 'skipped' ? 'skipped' : j.status, jobDelta(j, runs, now), queueNote(j, medQ), j.allowFailure && j.status === 'failed' ? 'allowed to fail' : null].filter(Boolean);
-    return { key, text: indent + jobGlyph(j) + ' ' + pad(j.name) + bits.join('  '), tone: jobTone(j), url: urlOf(j) };
+  const padFor = (jobs: Job[]) => {
+    const w = Math.min(36, Math.max(8, ...jobs.map((j) => (shardOf(j.name)?.base.length ?? j.name.length) + 2)));
+    return (s: string) => (s.length >= w ? s : s + ' '.repeat(w - s.length));
   };
-  for (const s of p.stages) {
-    const jobs = s.jobs.filter((j) => !j.retried);
-    if (!jobs.length) continue;
-    const failed = jobs.some((j) => j.status === 'failed' && !j.allowFailure);
-    out.lines.push({ key: null, text: s.name, bold: true, tone: failed ? 'bad' : undefined });
-    for (const x of collapseShards(jobs)) {
-      if ('base' in x) {
-        const key = 'shard:' + x.base;
-        out.shards.push(key);
-        const isOpen = open.includes(m.mr.key + ' ' + key);
-        const fin = x.jobs.filter((j) => DONE.has(j.status)).length;
-        const bad = x.jobs.some((j) => j.status === 'failed' && !j.allowFailure);
-        const g = bad ? '✗' : x.jobs.every((j) => j.status === 'success') ? '✓' : x.jobs.some((j) => j.status === 'running') ? '●' : '○';
-        const secs = Math.max(0, ...x.jobs.map((j) => jobSeconds(j, now) ?? 0));
-        const dots = x.jobs.map((j) => DOT[j.status] ?? '○').join('') + (x.jobs.length < x.n ? '○'.repeat(x.n - x.jobs.length) : '');
-        out.lines.push({ key, text: '  ' + g + ' ' + pad(x.base) + dots + ' ' + fin + '/' + x.n + (secs ? '  ' + fmtDuration(secs) : '') + (isOpen ? '' : '  →'), tone: bad ? 'bad' : g === '✓' ? 'ok' : 'wait' });
-        const hasRed = !!redJob && x.jobs.some((j) => j.name === redJob);
-        if (isOpen) {
-          for (const j of x.jobs) {
-            out.parent['job:' + j.name] = key;
-            out.lines.push(jobLine(j, '    ', 'job:' + j.name));
-            if (j.name === redJob) { out.anchor = out.lines.length - 1; out.lines.push(...triage()); }
-          }
-        } else if (hasRed) { out.anchor = out.lines.length - 1; out.lines.push(...triage()); }
-      } else {
-        out.lines.push(jobLine(x, '  ', 'job:' + x.name));
-        if (x.name === redJob) { out.anchor = out.lines.length - 1; out.lines.push(...triage()); }
+  const triage = () => triageLines(m, d.masterReports[m.mr.projectPath] === true);
+  /**
+   * One pipeline's stages: heading, then a line per job, shards folded. sfx tells a child's keys from the parent's ("" for the parent,
+   * "@<pipeline id>" for a child: two pipelines may run a job of the same name). Only the parent carries the triage block.
+   */
+  const draw = (stages: Stage[], o: { ind: string; sfx: string; pad: (s: string) => string; medQ: number | null; runs: JobRun[] | null; red: string | null }) => {
+    const jobLine = (j: Job, indent: string, key: string): TreeLine => {
+      const secs = jobSeconds(j, now);
+      const bits = [secs !== null && j.status !== 'skipped' && j.status !== 'manual' ? fmtDuration(secs) : j.status === 'manual' ? 'manual' : j.status === 'skipped' ? 'skipped' : j.status, jobDelta(j, o.runs, now), queueNote(j, o.medQ), j.allowFailure && j.status === 'failed' ? 'allowed to fail' : null].filter(Boolean);
+      return { key, text: indent + jobGlyph(j) + ' ' + o.pad(j.name) + bits.join('  '), tone: jobTone(j), url: urlOf(j) };
+    };
+    for (const s of stages) {
+      const jobs = s.jobs.filter((j) => !j.retried);
+      if (!jobs.length) continue;
+      const failed = jobs.some((j) => j.status === 'failed' && !j.allowFailure);
+      out.lines.push({ key: null, text: o.ind + s.name, bold: true, tone: failed ? 'bad' : undefined });
+      for (const x of collapseShards(jobs)) {
+        if ('base' in x) {
+          const key = 'shard:' + x.base + o.sfx;
+          out.shards.push(key);
+          const isOpen = open.includes(m.mr.key + ' ' + key);
+          const fin = x.jobs.filter((j) => DONE.has(j.status)).length;
+          const bad = x.jobs.some((j) => j.status === 'failed' && !j.allowFailure);
+          const g = bad ? '✗' : x.jobs.every((j) => j.status === 'success') ? '✓' : x.jobs.some((j) => j.status === 'running') ? '●' : '○';
+          const secs = Math.max(0, ...x.jobs.map((j) => jobSeconds(j, now) ?? 0));
+          const dots = x.jobs.map((j) => DOT[j.status] ?? '○').join('') + (x.jobs.length < x.n ? '○'.repeat(x.n - x.jobs.length) : '');
+          out.lines.push({ key, text: o.ind + '  ' + g + ' ' + o.pad(x.base) + dots + ' ' + fin + '/' + x.n + (secs ? '  ' + fmtDuration(secs) : '') + (isOpen ? '' : '  →'), tone: bad ? 'bad' : g === '✓' ? 'ok' : 'wait' });
+          const hasRed = !!o.red && x.jobs.some((j) => j.name === o.red);
+          if (isOpen) {
+            for (const j of x.jobs) {
+              out.parent['job:' + j.name + o.sfx] = key;
+              out.lines.push(jobLine(j, o.ind + '    ', 'job:' + j.name + o.sfx));
+              if (j.name === o.red) { out.anchor = out.lines.length - 1; out.lines.push(...triage()); }
+            }
+          } else if (hasRed) { out.anchor = out.lines.length - 1; out.lines.push(...triage()); }
+        } else {
+          out.lines.push(jobLine(x, o.ind + '  ', 'job:' + x.name + o.sfx));
+          if (x.name === o.red) { out.anchor = out.lines.length - 1; out.lines.push(...triage()); }
+        }
       }
     }
-  }
+  };
+  draw(p.stages, { ind: '', sfx: '', pad: padFor(all), medQ, runs, red: redJob });
   p.downstream.forEach((c, i) => {
-    out.lines.push({ key: 'child:' + i, text: '↳ child ' + (c.projectPath.split('/').pop() || c.projectPath) + (c.iid ? ' #' + c.iid : '') + ': ' + c.status + ' (jobs not fetched)', tone: c.status === 'failed' ? 'bad' : c.status === 'success' ? 'ok' : 'wait' });
+    const jobs = typeof c.id === 'number' ? m.childJobs?.[c.id] ?? null : null;
+    out.lines.push({ key: 'child:' + i, text: '↳ child ' + (c.projectPath.split('/').pop() || c.projectPath) + (c.iid ? ' #' + c.iid : '') + ': ' + c.status + (jobs ? '' : ' (jobs not fetched)'), tone: c.status === 'failed' ? 'bad' : c.status === 'success' ? 'ok' : 'wait' });
+    if (!jobs) return;
+    const live = latestAttempts(jobs);
+    draw(childStages(jobs), { ind: '  ', sfx: '@' + c.id, pad: padFor(live), medQ: median(live.map((j) => j.queuedDuration ?? 0)), runs: d.history.jobs[c.projectPath] ?? runs, red: null });
   });
   // a red job the tree did not draw (a retried name, a child's job): the block still shows, at the end
   if (redJob && out.anchor === null && m.ci?.view.red) { out.lines.push({ key: null, text: '✗ ' + redJob, tone: 'bad' }); out.anchor = out.lines.length - 1; out.lines.push(...triage()); }
