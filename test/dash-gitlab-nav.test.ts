@@ -101,7 +101,9 @@ test('gitlab nav: the Agents cursor never walks into the GitLab lines; tab switc
   assert.equal(ui.glSel, 'master:' + PROJECT, 'clamped at the first line');
   assert.equal(ui.selectedId, 'id-3');
   ui = press(ui, gl, { t: 'tab' }).ui;
-  assert.equal(ui.tab, 'agents', 'tab again comes back');
+  assert.equal(ui.tab, 'board', 'tab goes on to the Board');
+  ui = press(ui, gl, { t: 'tab' }).ui;
+  assert.equal(ui.tab, 'agents', 'and round to the Agents tab');
   assert.equal(ui.selectedId, 'id-3');
 });
 
@@ -178,12 +180,16 @@ test('gitlab nav: session-only keys do nothing on a GitLab line but say so, writ
       assert.equal(r.ui.flash, k + ': sessions only, not a GitLab line', k + ' says why');
     }
     // the actions that moved to the ? menu: a press points there, and the menu of this tab does not offer them
-    for (const k of ['a', 'd', 'r', 'L']) {
+    for (const k of ['a', 'd', 'L']) {
       const r = press(onGl, gl, k);
       assert.equal(r.action, null, k);
       assert.equal(r.ui.prompt, null, k);
       assert.match(r.ui.flash ?? '', /is in the \? menu now$/, k);
     }
+    // r on the GitLab tab is the manual retry of a failed job: from a list line it only says where it works
+    const rr = press(onGl, gl, 'r');
+    assert.deepEqual([rr.action, rr.ui.confirm ?? null], [null, null]);
+    assert.match(rr.ui.flash ?? '', /^r: retries a failed job/);
     // reached by the command itself (what a menu entry runs), they still refuse here
     const cmds: Cmd[] = ['archive', 'ci:retry', 'write:draft', 'write:label-add', 'write:label-remove'];
     for (const cmd of cmds) {

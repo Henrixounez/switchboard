@@ -1,4 +1,4 @@
-import type { BranchHead, CiStatus, Downstream, FailedCase, Fleet, Job, Mr, MrState, Pipeline, PipelineRef, Stage, TestReport, Todo, TrainCar } from './types.ts';
+import type { BranchHead, CiStatus, Downstream, FailedCase, Fleet, Job, Mr, MrState, Pipeline, PipelineRef, Stage, TestReport, Todo, TrainCar, TrainCarInfo } from './types.ts';
 import type { Thread } from './cache.ts';
 import { sanitize } from './sanitize.ts';
 
@@ -154,6 +154,7 @@ export function parseJobs(body: unknown): Job[] {
       manual: str(j.when) === 'manual',
       failureReason: str(j.failure_reason) || null,
       webUrl: str(j.web_url) || null,
+      ...(num(j.coverage) !== null ? { coverage: num(j.coverage) } : {}),
     });
   }
   return out;
@@ -282,6 +283,21 @@ export function parseTrains(body: unknown): Map<number, TrainCar> {
   return out;
 }
 
+/** REST /merge_trains -> every active car, in train order (oldest first) per target branch, for the train diagram. */
+export function parseTrainCars(body: unknown): TrainCarInfo[] {
+  const out: TrainCarInfo[] = [];
+  for (const v of arr(body)) {
+    const c = obj(v);
+    const mr = obj(c?.merge_request);
+    const iid = intOf(mr?.iid);
+    const id = intOf(c?.id);
+    if (!c || iid === null || id === null || INACTIVE_CAR.has(str(c.status))) continue;
+    const p = obj(c.pipeline);
+    out.push({ carId: id, iid, title: sanitize(str(mr?.title)).replace(/\s+/g, ' ').trim().slice(0, 200), user: str(obj(c.user)?.username), target: str(c.target_branch), status: str(c.status), pipelineId: intOf(p?.id), pipelineStatus: ciStatus(p?.status), startedAt: time(p?.created_at) ?? time(c.created_at), createdAt: time(c.created_at) });
+  }
+  return out.sort((a, b) => a.carId - b.carId);
+}
+
 export function parseTodos(body: unknown): Todo[] {
   const out: Todo[] = [];
   for (const v of arr(body)) {
@@ -391,18 +407,36 @@ export function parseDeployments(body: unknown): Deployment[] {
   return out;
 }
 
-export interface JobRun { name: string; duration: number; pipelineId: number | null }
+/**
+ * One run of a job. status absent = success (caches written before failed runs were kept). coverage: the % the job reported;
+ * ref: the pipeline's ref ("master", "refs/merge-requests/219/merge"); at: when the job was created.
+ */
+export interface JobRun { name: string; duration: number; pipelineId: number | null; status?: CiStatus; coverage?: number | null; ref?: string; at?: number | null }
 
-/** REST /projects/:id/jobs?scope[]=success -> name and seconds of each run (the shard duration history). */
+/** REST /projects/:id/jobs?scope[]=success&scope[]=failed… -> name, seconds, status, coverage and ref of each run (the duration history and the job grid). */
 export function parseJobHistory(body: unknown): JobRun[] {
   const out: JobRun[] = [];
   for (const v of arr(body)) {
     const j = obj(v);
     const d = num(j?.duration);
     if (!j || d === null || d <= 0 || !str(j.name)) continue;
-    out.push({ name: str(j.name), duration: d, pipelineId: intOf(obj(j.pipeline)?.id) });
+    const status = ciStatus(j.status);
+    const run: JobRun = { name: str(j.name), duration: d, pipelineId: intOf(obj(j.pipeline)?.id) };
+    if (status !== 'success' && status !== 'unknown') run.status = status;
+    if (num(j.coverage) !== null) run.coverage = num(j.coverage);
+    if (str(j.ref)) run.ref = str(j.ref);
+    if (time(j.created_at) !== null) run.at = time(j.created_at);
+    out.push(run);
   }
   return out;
+}
+
+/** Green runs (what every median reads) apart from the failed / canceled ones (the job grid only). */
+export function splitJobHistory(all: JobRun[]): { runs: JobRun[]; other: JobRun[] } {
+  const runs: JobRun[] = [];
+  const other: JobRun[] = [];
+  for (const r of all) (r.status === undefined || r.status === 'success' ? runs : other).push(r);
+  return { runs, other };
 }
 
 export interface ProofReport { noProof: string | null; units: Array<{ unit: string; reuse: boolean; reason: string }> }

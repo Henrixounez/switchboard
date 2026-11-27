@@ -15,7 +15,7 @@ import { refKey, tabTargets } from './gltarget.ts';
 import { sanitize } from '../gitlab/sanitize.ts';
 import type { SectionLine } from '../gitlab/lot3.ts';
 import { clipW, padW, stripSgr, strWidth, truncateVisible, visibleWidth, wrapText } from './text.ts';
-import { isUnseen, isUnseenGl, type AttentionEntry, type Staleness } from './cockpit.ts';
+import { isUnseen, isUnseenGl, type AttentionEntry, type Staleness, type Tab } from './cockpit.ts';
 import { jobTree, mrGlyph as mrRowGlyph, mrHead, mrSig, pipelineAge, stageStrip, type GlItem, type GlMr, type GlTabData, type TreeLine } from './gltab.ts';
 import { treeCursor } from './keys.ts';
 import { graphBlocks, graphView, GRAPH_MIN_W } from './glgraph.ts';
@@ -23,6 +23,10 @@ import { logPaneLines, type LogData } from './logpane.ts';
 import { triageLines } from './gltab.ts';
 import { itemKey, RELEASE_PREFIX, selectableRows, type DashRow, type Item, type Tone } from './view.ts';
 import { laneDetail, type LaneView } from './lane.ts';
+import { jobGridLines } from './jobgrid.ts';
+import { boardLines } from './board.ts';
+import { boardAs } from './board-keys.ts';
+import { timelineLines, type TimelineData } from './timeline.ts';
 
 /** The lane of a GitLab tab line, when it is a pinned project's default-branch line (or its placeholder) with a release profile. */
 function laneOf(d: GlTabData, l: SectionLine): LaneView | null {
@@ -73,6 +77,8 @@ export interface LayoutInput {
   glLogRunning?: boolean;
   /** The job the log pane shows has not started (created, pending, preparing…): no log yet, read again until there is one. */
   glLogWaiting?: boolean;
+  /** The day timeline's data (T), read by the runner while it is open. */
+  timeline?: TimelineData | null;
 }
 
 export interface Size { cols: number; rows: number }
@@ -712,7 +718,7 @@ function glGroupDetail(it: GlItem & { kind: 'group' }, d: GlTabData, w: number, 
 
 const GLOBAL_KEYS = [
   '↑↓/jk move · →/l detail · ←/h back · enter go there · space next attention',
-  'tab switch tab · / filter · ? this menu · esc back · q quit · 1-9 focus a session · m session ↔ MR (again: back)',
+  'tab switch tab · / filter · ? this menu · esc back · q quit · 1-9 focus a session · m session ↔ MR (again: back) · T day timeline',
 ];
 
 /** A pane line that is a clickable entry: its row inside the pane and the value it stands for (a Cmd, or a phase argument). */
@@ -889,7 +895,7 @@ export function layoutFrame(inp: LayoutInput, ui: UiState, size: Size, color = t
 
   const top: string[] = [headerLine({ rows: allRows, queue: queue.length, pending: !!inp.pending, health, quota: inp.quota, now: inp.now }, cols, c)];
   if (inp.warning) top.push(' ' + c('33', inp.warning));
-  const tabNames: Array<{ tab: 'agents' | 'gitlab'; text: string }> = [{ tab: 'agents', text: 'Agents' }, { tab: 'gitlab', text: 'GitLab' }];
+  const tabNames: Array<{ tab: Tab; text: string }> = [{ tab: 'board', text: 'Board' }, { tab: 'agents', text: 'Agents' }, { tab: 'gitlab', text: 'GitLab' }];
   const tabPos: Geometry['tabs'] = [];
   let tabsText = '';
   let tx = 1;
@@ -906,15 +912,20 @@ export function layoutFrame(inp: LayoutInput, ui: UiState, size: Size, color = t
 
   const footer = [footerLine(ui, ctx, cols, c)];
   const h = Math.max(1, rows - top.length - footer.length);
-  const split = cols >= SPLIT_MIN_COLS;
+  // the Board and the day timeline are full width
+  const split = cols >= SPLIT_MIN_COLS && ui.tab !== 'board' && !ui.timeline;
   const glTab = inp.glTab ?? null;
-  const lw = split ? listWidth(cols, listNeed(ui.tab, inp.items, inp.gitlab, glTab?.items), ui.tab === 'gitlab' && glTab ? GL_LIST_MAX : LIST_MAX) : cols;
+  const lw = split ? listWidth(cols, listNeed(ui.tab as 'agents' | 'gitlab', inp.items, inp.gitlab, glTab?.items), ui.tab === 'gitlab' && glTab ? GL_LIST_MAX : LIST_MAX) : cols;
   const dw = split ? cols - lw - 1 : cols;
 
   const qset = new Set(queue.filter((e) => e.tab === 'agents').map((e) => e.id));
   const sel = ui.tab === 'agents' ? ctx.order.find((r) => r.s.id === ui.selectedId) ?? null : null;
   const relLane = ui.tab === 'agents' && ui.selectedId?.startsWith(RELEASE_PREFIX) ? inp.glTab?.data.lanes?.[ui.selectedId.slice(RELEASE_PREFIX.length)] ?? null : null;
-  const list = ui.tab === 'agents'
+  const list = ui.timeline
+    ? (() => { const tl = timelineLines(inp.timeline ?? { lanes: [], events: [], mrs: [], master: [], dayStart: inp.now }, { w: cols, h, now: inp.now, zoom: ui.timeline.zoom, endAt: ui.timeline.endAt, c }); return { lines: tl, sel: 0, keys: tl.map(() => null) as Array<string | null> }; })()
+    : ui.tab === 'board'
+    ? boardLines(ctx.board ?? { rows: [], releases: [], keys: [] }, ui.boardSel ?? null, cols, c, { now: inp.now, stale })
+    : ui.tab === 'agents'
     ? (inp.items.length === 0 ? { lines: [c('90', ' no Claude Code sessions found')], sel: 0, keys: [null] as Array<string | null> } : listLines(inp.items, ui, lw, c, { known: ui.known, queue: qset, stale, now: inp.now, beside: split }))
     : glTab
     ? glTabLines(glTab.items, ui, lw, c, { stale, now: inp.now, known: ui.known })
@@ -928,7 +939,10 @@ export function layoutFrame(inp: LayoutInput, ui: UiState, size: Size, color = t
   const upH = h - logH;
   const glDetailPane = (w: number): string[] => {
     let up: string[];
-    if (glItem?.kind === 'mr' && glTab) {
+    // H: the job history grid of this default-branch line (jobgrid.ts) instead of its lane / peek
+    const gridOf = ui.glGrid && glItem?.kind === 'line' && (glItem.line.ref?.kind === 'master' || glItem.line.ref?.kind === 'project') && glItem.line.ref.id === ui.glGrid ? ui.glGrid : null;
+    if (gridOf && glTab) up = jobGridLines(glTab.data.grids?.[gridOf] ?? { project: gridOf, ref: 'master', runs: [], history: [] }, { w, h: upH, c });
+    else if (glItem?.kind === 'mr' && glTab) {
       const dd = glMrDetail(glItem.m, glTab.data, ui, ctx, w, upH, c, { now: inp.now, stale });
       detailKeys = dd.keys;
       detailCells = dd.cells;
@@ -950,7 +964,7 @@ export function layoutFrame(inp: LayoutInput, ui: UiState, size: Size, color = t
   };
   const overlay: Geometry['overlay'] = ui.menu ? 'menu' : ui.picker ? 'picker' : ui.mrPick ? 'mrpick' : ui.settings ? 'settings' : null;
   const detail = (w: number): Pane => ui.menu
-    ? menuPane(ui, ctx, w, h, c)
+    ? menuPane(ui.tab === 'board' ? boardAs(ui, ctx) : ui, ctx, w, h, c)
     : ui.picker
     ? pickerPane(ui, ctx, w, h, c)
     : ui.mrPick
@@ -966,7 +980,7 @@ export function layoutFrame(inp: LayoutInput, ui: UiState, size: Size, color = t
     geo.detailX = 0;
     geo.entries = d.entries;
   } else if (!split) {
-    if (overlay || ui.focus === 'detail') {
+    if (overlay || (ui.focus === 'detail' && !ui.timeline && ui.tab !== 'board')) {
       const d = detail(cols);
       body = d.lines;
       geo.detailX = 0;

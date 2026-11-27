@@ -1,0 +1,134 @@
+/**
+ * The release rail (owner-approved mock 2026-11-27): the top of a pinned project's release lane. The default branch's newest commits as a
+ * rail — ● the head, │ a commit, ◆ a tagged one with its tag — and per commit: short sha · title · !MR · age · its pipeline (glyph and
+ * CI time) · where it stands at the staging gate (‖ waiting / ↷ rides with <head> / ✓ approved hh:mm) · the package / deploy cells of
+ * a pipeline whose chain started · ◀ STAGING / ◀ PROD markers. Data: the lane's own commits read (ReleaseData.rail), the tags, the
+ * positions, the watcher's master runs (release.json) and lot 3's master pipeline list, matched by sha. No call of its own.
+ * Under the head, its pipeline's failed jobs (not the chain's): v reads the log, r offers the manual retry.
+ */
+import { releaseProfile, type RailCommit } from '../gitlab/release.ts';
+import { jobNamed, latestJobs, type MasterRun } from '../gitlab/release-watch.ts';
+import { sanitize } from '../gitlab/sanitize.ts';
+import { fmtDuration, type CiTone } from '../gitlab/session.ts';
+import type { CiStatus, Job, PipelineRef } from '../gitlab/types.ts';
+import { formatAge } from '../render.ts';
+import type { RetryTarget } from '../gitlab/retry.ts';
+import type { JobRef } from './gltab.ts';
+import { clipW, padW } from './text.ts';
+
+/** What the rail reads of a lane (a structural slice of LaneView, so lane.ts and rail.ts do not import each other). */
+export interface RailView {
+  project: string;
+  rail?: RailCommit[];
+  runs?: MasterRun[];
+  pipelines?: PipelineRef[] | null;
+  master: { sha: string; status: CiStatus; jobs: Job[] | null; webUrl: string; createdAt: number | null } | null;
+  tag: { sha: string; ref: string; jobs: Job[] | null } | null;
+  tags: Array<{ name: string; sha: string }>;
+  base: string | null;
+  staging: { sha: string | null; at?: number };
+  production: { sha: string | null };
+  notOnStaging: Array<{ sha: string }>;
+  notOnStagingKnown: boolean;
+  /** Names of the chain jobs the lane's RELEASE IN FLIGHT block already shows. */
+  chainJobs: string[];
+  owners: Record<number, { id: string; number: number; title: string }>;
+}
+
+export interface RailRow {
+  key: string | null;
+  text: string;
+  tone?: CiTone;
+  dim?: boolean;
+  bold?: boolean;
+  url?: string | null;
+  job?: JobRef;
+  agent?: { id: string; number: number; title: string };
+  retry?: { target: RetryTarget; verdict: string };
+  /** Drawn as is: its columns line up (the lane's other lines collapse their spaces). */
+  raw?: boolean;
+}
+
+const sha8 = (s: string | null | undefined) => (s ? s.slice(0, 8) : '?');
+const hhmm = (ms: number) => new Date(ms).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+const clean = (s: string) => sanitize(s).replace(/\s+/g, ' ').trim();
+// a pipeline that stops on its manual gate is green CI (the gate column says it waits)
+const G: Record<string, string> = { success: '✓', failed: '✗', canceled: '⊘', skipped: '⊘', manual: '✓', running: '●', pending: '○', created: '○', preparing: '○', scheduled: '○', waiting_for_resource: '○' };
+const glyph = (s: string | null | undefined) => (s ? G[s] ?? '?' : '·');
+
+/** Package and deploy cells of a pipeline whose chain started ("pkg ✓✓✓✓ deploy ✓●"); '' while they all wait. */
+export function chainCells(jobs: Job[] | null | undefined): string {
+  const latest = latestJobs(jobs);
+  const pkg = latest.filter((j) => (j.stage === 'package' || /^build:(ios|android|macos|windows)\b/.test(j.name)) && !/preview/.test(j.name));
+  const dep = latest.filter((j) => j.stage === 'deploy' || /^deploy:/.test(j.name));
+  if (![...pkg, ...dep].some((j) => j.status !== 'created' && j.status !== 'manual' && j.status !== 'skipped')) return '';
+  return [pkg.length ? 'pkg ' + pkg.map((j) => glyph(j.status)).join('') : '', dep.length ? 'deploy ' + dep.map((j) => glyph(j.status)).join('') : ''].filter(Boolean).join(' ');
+}
+
+/** The verdict a master job's retry line names, from the earlier master runs of the same job. */
+export function masterVerdict(name: string, runs: MasterRun[] | undefined, pipelineId: number | null): string {
+  const before = (runs ?? []).filter((r) => r.id !== pipelineId).map((r) => r.jobs.find((j) => j.n === name)?.s).filter((s): s is CiStatus => !!s);
+  if (before[0] === 'failed') return 'also red on master — not yours';
+  if (before.slice(1).includes('failed') && before[0] === 'success') return 'known flake';
+  return 'new failure';
+}
+
+/** Pure: the rail's lines (header, one per commit, the head's failed jobs). Keys "r:<sha>" and "rj:<job name>". */
+export function railRows(v: RailView, now: number): RailRow[] {
+  const rail = v.rail ?? [];
+  if (!rail.length) return [];
+  const profile = releaseProfile(v.project);
+  const gate = profile?.stagingGate;
+  const out: RailRow[] = [];
+  out.push({ key: null, text: 'RAIL  ' + (profile?.defaultBranch ?? 'master') + ' ━▶ staging ━▶ production', bold: true });
+  const head = rail[0];
+  const sIdx = v.staging.sha ? rail.findIndex((c) => c.sha === v.staging.sha) : -1;
+  const pIdx = v.production.sha ? rail.findIndex((c) => c.sha === v.production.sha) : -1;
+  const waiting = new Set(v.notOnStaging.map((c) => c.sha));
+  const headSnap = v.master && v.master.sha === head.sha ? v.master : null;
+  for (let i = 0; i < rail.length; i++) {
+    const c = rail[i];
+    const tags = v.tags.filter((t) => t.sha === c.sha).map((t) => t.name);
+    const run = (v.runs ?? []).filter((r) => r.sha === c.sha).sort((a, b) => b.id - a.id)[0];
+    const listed = (v.pipelines ?? []).filter((p) => p.sha === c.sha).sort((a, b) => b.id - a.id)[0];
+    const status: CiStatus | null = (i === 0 && headSnap ? headSnap.status : null) ?? run?.status ?? listed?.status ?? null;
+    const ci = status ? glyph(status) + (run?.ciSecs != null ? ' ' + fmtDuration(run.ciSecs) : status === 'running' && (run?.createdAt ?? listed?.createdAt) ? ' ' + fmtDuration(Math.round((now - (run?.createdAt ?? listed!.createdAt!)) / 1000)) : '') : '·';
+    // where it stands at the staging gate
+    let gateText = '';
+    let tone: CiTone | undefined;
+    const notOnStaging = sIdx >= 0 ? i < sIdx : v.notOnStagingKnown && waiting.has(c.sha);
+    if (gate) {
+      if (i === 0 && headSnap && notOnStaging) {
+        const g = jobNamed(headSnap.jobs, gate);
+        if (!g) gateText = '‖ ' + gate + ' (jobs not read yet)';
+        else if (g.status === 'manual') { gateText = '‖ ' + gate + ' waiting'; tone = 'wait'; }
+        else if (g.status === 'success') { gateText = '✓ approved' + (g.finishedAt ? ' ' + hhmm(g.finishedAt) : '') + ' · deploying'; tone = 'wait'; }
+        else gateText = glyph(g.status) + ' ' + gate + ' ' + g.status;
+      } else if (notOnStaging) gateText = '↷ rides with ' + sha8(head.sha);
+      else if (i === sIdx) { gateText = '✓ on staging' + (v.staging.at ? ' since ' + hhmm(v.staging.at) : ''); tone = 'ok'; }
+      else if (sIdx >= 0 && i > sIdx) gateText = status === 'manual' ? '↷ not approved' : status === 'success' ? '✓ approved' : '—';
+    } else if (i === sIdx) { gateText = '✓ on staging'; tone = 'ok'; }
+    // the package / deploy cells of a pipeline we hold the jobs of
+    const cells = headSnap && headSnap.sha === c.sha ? chainCells(headSnap.jobs) : v.tag && v.tag.sha === c.sha ? chainCells(v.tag.jobs) : '';
+    const marks = [i === sIdx ? '◀ STAGING' : '', i === pIdx ? '◀ PROD' : ''].filter(Boolean).join(' ');
+    const rail0 = i === 0 ? '●' : tags.length ? '◆' : '│';
+    const mr = c.mrIid !== undefined ? '!' + c.mrIid : '';
+    const age = c.at !== null ? formatAge(Math.max(0, now - c.at)) : '';
+    const a = c.mrIid !== undefined ? v.owners[c.mrIid] : undefined;
+    // what matters most first: a narrow pane clips from the right
+    const text = rail0 + ' ' + sha8(c.sha) + ' ' + padW(clipW(clean(c.title), 30), 30) + ' ' + padW(mr, 6) + ' ' + padW(age, 4) + ' ' + padW(ci, 7) + ' ' + padW(gateText, 26)
+      + (tags.length ? ' ' + tags.join(' ') : '') + (marks ? ' ' + marks : '') + (cells ? '  ' + cells : '') + (a ? '  ' + a.number + ' ' + clean(a.title) : '');
+    const url = v.base ? (c.mrIid !== undefined ? v.base + '/-/merge_requests/' + c.mrIid : v.base + '/-/commit/' + c.sha) : null;
+    out.push({ key: 'r:' + c.sha, raw: true, text: text.replace(/\s+$/, ''), tone: status === 'failed' ? 'bad' : tone, url, ...(a ? { agent: a } : {}) });
+    // the head's failed jobs (the chain's own show in RELEASE IN FLIGHT)
+    if (i === 0 && headSnap) {
+      for (const j of latestJobs(headSnap.jobs)) {
+        if (j.status !== 'failed' || j.allowFailure || v.chainJobs.includes(j.name)) continue;
+        const target: RetryTarget = { projectPath: v.project, jobId: j.id, name: j.name, stage: j.stage, status: j.status, manual: j.manual };
+        const pid = run?.id ?? listed?.id ?? null;
+        out.push({ key: 'rj:' + j.name, text: '│   ✗ ' + j.name + (j.duration !== null ? ' · failed after ' + fmtDuration(j.duration) : ' · failed') + (j.failureReason ? ' · ' + j.failureReason : '') + ' · v log · r retry', tone: 'bad', url: j.webUrl, job: { id: j.id, projectPath: v.project, name: j.name, status: j.status }, retry: { target, verdict: masterVerdict(j.name, v.runs, pid) } });
+      }
+    }
+  }
+  return out;
+}

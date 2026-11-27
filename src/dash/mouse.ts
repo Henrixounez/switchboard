@@ -84,7 +84,7 @@ export function reduceMouse(ui0: UiState, k: MouseKey, ctx: DashCtx, geo: Geomet
 
   if (k.y === geo.tabRow) {
     const t = geo.tabs.find((x) => k.x >= x.x0 && k.x < x.x1);
-    return t ? { ui: { ...ui, tab: t.tab, focus: 'list' }, action: null } : none;
+    return t ? { ui: { ...ui, tab: t.tab, focus: 'list', timeline: null }, action: null } : none;
   }
   if (inDetail) {
     const onGl = ui0.tab === 'gitlab';
@@ -105,6 +105,8 @@ export function reduceMouse(ui0: UiState, k: MouseKey, ctx: DashCtx, geo: Geomet
 
   const id = geo.listKeys[by] ?? null;
   if (id === null) return { ui: { ...ui, focus: 'list' }, action: null };
+  // the Board: a click selects the row, a click on the selected row goes there (enter)
+  if (ui0.tab === 'board') return (ui0.boardSel ?? geo.listKeys.find((k) => k !== null)) === id ? key('enter') : { ui: { ...ui, boardSel: id, focus: 'list' }, action: null };
   const onGl = ui0.tab === 'gitlab';
   if ((onGl ? ui0.glSel : ui0.selectedId) === id) return key('enter');
   if (onGl) return { ui: { ...ui, glSel: id, glTree: null, focus: 'list', known: landOnGl(ui0.known, ctx.gl.find((t) => t.key === id)) }, action: null };

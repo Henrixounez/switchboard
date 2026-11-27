@@ -9,7 +9,7 @@ import { pendingMerge, readBeyond } from './lot3-cache.ts';
 import { releaseBusy, releaseTick } from './release-watch.ts';
 import { carryForward, diffFleet } from './diff.ts';
 import type { ApiResult, GlabDeps } from './glab.ts';
-import type { CiStatus, Fleet, FleetEvent } from './types.ts';
+import type { CiStatus, Fleet, FleetEvent, TrainCarInfo } from './types.ts';
 
 const ACTIVE: ReadonlySet<CiStatus> = new Set(['created', 'waiting_for_resource', 'preparing', 'pending', 'running', 'canceling']);
 const JOB_DONE: ReadonlySet<CiStatus> = new Set(['success', 'failed', 'canceled', 'skipped', 'manual']);
@@ -124,11 +124,13 @@ export class GitlabPoller {
       fleet = { ...fleet, mrs: fleet.mrs.filter((m) => allow.has(m.projectPath)) };
     }
     const trainsSkip = { ...(c?.trainsSkip ?? {}) };
+    const trainCars: Record<string, TrainCarInfo[]> = {};
     for (const path of new Set(fleet.mrs.map((m) => m.projectPath))) {
       if ((trainsSkip[path] ?? 0) > now) continue;
       const t = await fetchTrains(path, this.glab);
       if (t.value) {
         for (const m of fleet.mrs) if (m.projectPath === path) m.train = t.value.get(m.iid) ?? null;
+        if (t.cars?.length) trainCars[path] = t.cars;
         delete trainsSkip[path];
       } else if (t.result.status === 'forbidden' || t.result.status === 'not-found') {
         trainsSkip[path] = now + TRAINS_SKIP_MS; // no merge trains on this project (or no access): stop asking for a while
@@ -144,6 +146,8 @@ export class GitlabPoller {
       return true;
     }
     if (Object.keys(heads.heads).length) fleet = { ...fleet, heads: heads.heads };
+    // every car of each train read this tick (the train diagram); a project whose train is empty, or was not read, has none
+    if (Object.keys(trainCars).length) fleet = { ...fleet, trains: trainCars };
     const next = carryForward(prev, fleet);
     const events = await this.enrich(diffFleet(prev, next), prev, next);
     appendFleetEvents(events, this.cfg.eventsKeep);

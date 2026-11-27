@@ -1,8 +1,8 @@
 import { glabGraphql, glabRest, type ApiResult, type GlabDeps } from './glab.ts';
-import { parseBranchHead, parseCommitBranches, parseDeployments, parseJobHistory, parseProofText, parseTrainDurations, type Deployment, type JobRun, type ProofReport } from './parse.ts';
+import { parseBranchHead, parseCommitBranches, parseDeployments, parseJobHistory, parseProofText, parseTrainCars, parseTrainDurations, type Deployment, type JobRun, type ProofReport } from './parse.ts';
 import { graphqlErrors, parseDurations, parseFleet, parseJobs, parseMasterPipelines, parseMrState, parseTestReport, parseThreads, parseTodos, parseTrains, traceTail, type TraceTail } from './parse.ts';
 import type { Thread } from './cache.ts';
-import type { BranchHead, Fleet, Job, MrState, PipelineRef, TestReport, Todo, TrainCar } from './types.ts';
+import type { BranchHead, Fleet, Job, MrState, PipelineRef, TestReport, Todo, TrainCar, TrainCarInfo } from './types.ts';
 
 /** One request for every open MR the user authored, with the head pipeline down to its jobs. Verified against gitlab.com 2026-11-26; job id and webPath added (verified 2026-11-27: the id is "gid://gitlab/Ci::Build/N", webPath "/group/project/-/jobs/N"). */
 export const FLEET_QUERY = 'query { currentUser { username authoredMergeRequests(state: opened, first: 20) { nodes { iid title webUrl draft sourceBranch targetBranch diffHeadSha detailedMergeStatus conflicts shouldBeRebased approved approvedBy { nodes { username } } approvalsRequired approvalsLeft userDiscussionsCount resolvableDiscussionsCount resolvedDiscussionsCount updatedAt project { fullPath } reviewers { nodes { username } } labels { nodes { title } } headPipeline { iid id status sha mergeRequestEventType createdAt startedAt finishedAt duration queuedDuration stages { nodes { name status jobs { nodes { id webPath name status startedAt finishedAt queuedDuration duration retried allowFailure manualJob } } } } downstream { nodes { iid id status project { fullPath } } } } } } } }';
@@ -58,9 +58,11 @@ export async function fetchTraceTail(projectPath: string, jobId: number, deps: G
   return { result: { ...result, body: null }, value: result.status === 'ok' ? traceTail(raw, opts) : null };
 }
 
-export async function fetchTrains(projectPath: string, deps: GlabDeps): Promise<Fetched<Map<number, TrainCar>>> {
+/** The project's active train: our MRs' cars (value), and every car for the train diagram (cars) from the same answer. */
+export async function fetchTrains(projectPath: string, deps: GlabDeps): Promise<Fetched<Map<number, TrainCar>> & { cars: TrainCarInfo[] | null }> {
   const result = await glabRest('projects/' + proj(projectPath) + '/merge_trains?scope=active&per_page=50', deps);
-  return { result, value: result.status === 'ok' ? parseTrains(result.body) : null };
+  const ok = result.status === 'ok';
+  return { result, value: ok ? parseTrains(result.body) : null, cars: ok ? parseTrainCars(result.body) : null };
 }
 
 export async function fetchTodos(deps: GlabDeps): Promise<Fetched<Todo[]>> {
@@ -132,15 +134,15 @@ export async function fetchManualJobs(projectPath: string, pipelineId: number, d
   return { result, value: result.status === 'ok' ? parseJobs(result.body) : null };
 }
 
-/** The project's last successful job runs (names and durations), for the shard duration history. */
-/** Pages of 100 green runs read for the history: one page holds only ~3-4 runs of each job name, and a progress figure wants 5+ (PROGRESS_MIN_SAMPLES). */
+/** Pages of 100 finished runs read for the history: one page holds only ~3-4 runs of each job name, and a progress figure wants 5+ (PROGRESS_MIN_SAMPLES). */
 export const JOB_HISTORY_PAGES = 3;
 
 export async function fetchJobHistory(projectPath: string, deps: GlabDeps): Promise<Fetched<JobRun[]>> {
   const runs: JobRun[] = [];
   let first: ApiResult | null = null;
   for (let page = 1; page <= JOB_HISTORY_PAGES; page++) {
-    const result = await glabRest('projects/' + proj(projectPath) + '/jobs?scope[]=success&per_page=100' + (page > 1 ? '&page=' + page : ''), deps);
+    // green, failed and canceled runs (the job grid shows the red ones; medians read the green ones only: splitJobHistory), same 3 pages
+    const result = await glabRest('projects/' + proj(projectPath) + '/jobs?scope[]=success&scope[]=failed&scope[]=canceled&per_page=100' + (page > 1 ? '&page=' + page : ''), deps);
     first ??= result;
     // a later page that fails keeps the runs already read (the failure shows on the next poll); the first one failing is a failed read
     if (result.status !== 'ok') return page === 1 ? { result: { ...result, body: null }, value: null } : { result: { ...first, body: null }, value: runs };

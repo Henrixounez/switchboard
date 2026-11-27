@@ -36,6 +36,10 @@ export interface ReleasePosition {
   at?: number;
 }
 export interface LaneCommit { sha: string; title: string; mrIid?: number }
+/** A commit of the release rail: the default branch's newest first-parent commits, with when it was committed. */
+export interface RailCommit extends LaneCommit { at: number | null }
+/** Commits the rail keeps (from the commits page the lane reads anyway: no extra call). */
+export const RAIL_MAX = 15;
 
 /** What a refresh read and derived, per project. Plain JSON: the caller may persist it. */
 export interface ReleaseData {
@@ -55,6 +59,8 @@ export interface ReleaseData {
   /** commit sha -> MR iid (null: looked up, none). Only the shas currently listed are kept. */
   mrBySha: Record<string, number | null>;
   errors: string[];
+  /** The release rail: the default branch's newest first-parent commits (RAIL_MAX), from the commits read. Absent in older caches. */
+  rail?: RailCommit[];
 }
 export type ReleaseCache = Record<string, ReleaseData>;
 
@@ -218,6 +224,14 @@ export async function refreshReleaseLane(project: string, glab: GlabDeps, now: n
   d.mrBySha = { ...(incomplete ? d.mrBySha : {}), ...mr };
   d.notOnStaging = notOnStaging !== null ? notOnStaging.slice(0, MAX_LANE_COMMITS).map((c) => lane(c, mr[c.sha])) : incomplete ? prev?.notOnStaging ?? null : null;
   d.candidate = cand ? { ...cand, notOnProduction: notOnProd !== null ? notOnProd.slice(0, MAX_LANE_COMMITS).map((c) => lane(c, mr[c.sha])) : incomplete ? prevCand : null } : null;
+
+  // the rail: the head's first-parent line from the page in hand; an MR from the message / title, else what step 7 or the cache knows
+  if (commitsR.ok && d.masterSha) {
+    d.rail = firstParentLine(commits, d.masterSha).commits.slice(0, RAIL_MAX).map((c) => {
+      const iid = mrIidOf(c) ?? mr[c.sha] ?? d.mrBySha[c.sha] ?? null;
+      return { sha: c.sha, title: c.title, at: c.at, ...(iid !== null ? { mrIid: iid } : {}) };
+    });
+  }
 
   d.errors = errors;
   d.holdUntil = hold;

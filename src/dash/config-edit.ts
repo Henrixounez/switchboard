@@ -43,6 +43,7 @@ export const SETTINGS: SettingDef[] = [
   def('dashboard.contextWarnTokens', 'int', DASH_DEFAULTS.contextWarnTokens, 'context size where a row turns orange (time to compact)', { min: 1000, max: 10_000_000 }),
   def('dashboard.contextRedTokens', 'int', DASH_DEFAULTS.contextRedTokens, 'context size where a row turns red', { min: 1000, max: 10_000_000 }),
   def('dashboard.coldCacheMinutes', 'number', DASH_DEFAULTS.coldCacheMinutes, 'idle minutes after which the prompt cache counts as cold', { min: 0.5, max: 1440, note: 'only used when the real cache lifetime is unknown (dashboard.coldCacheUseTtl)' }),
+  def('dashboard.landingTab', 'enum', DASH_DEFAULTS.landingTab, 'the tab the dashboard opens on', { options: ['agents', 'board', 'gitlab'] }),
   def('phases.enabled', 'bool', DEFAULT_PHASES.enabled, 'lifecycle phase emoji in session names and tab titles'),
   def('phases.parkedHours', 'number', DEFAULT_PHASES.parkedHours, 'hours without activity before an idle session shows as parked', { min: 0.5, max: 8760 }),
   def('gitlab.todos', 'enum', DEFAULT_GITLAB.todos, 'which GitLab todos the tab and the alerts show', { options: ['own', 'all', 'off'], note: 'own = only those on your own merge requests' }),

@@ -25,6 +25,8 @@ export interface Job {
   failureReason: string | null;
   /** REST web_url; GraphQL: the MR's instance origin + the job's webPath. */
   webUrl: string | null;
+  /** REST only: the coverage % the job's regex captured (null: none). Absent from GraphQL jobs and older caches. */
+  coverage?: number | null;
 }
 
 export interface Stage { name: string; status: CiStatus; jobs: Job[] }
@@ -81,6 +83,24 @@ export interface TrainCar {
   createdAt?: number | null;
 }
 
+/**
+ * Every active car of a project's merge train (the same REST read as TrainCar, kept whole for the train diagram): in train order,
+ * oldest first, per target branch. user is who put the MR on the train.
+ */
+export interface TrainCarInfo {
+  carId: number;
+  iid: number;
+  title: string;
+  user: string;
+  target: string;
+  status: string;
+  pipelineId: number | null;
+  pipelineStatus: CiStatus;
+  /** When the car's pipeline was created (its progress counts from it), else when the car joined. */
+  startedAt: number | null;
+  createdAt: number | null;
+}
+
 /** The head commit of a target branch, read while one of our MRs rides a train or just merged. */
 export interface BranchHead { sha: string; title: string; at: number }
 
@@ -127,6 +147,8 @@ export interface Fleet {
   mrs: Mr[];
   /** Target branch heads by headKey(project, branch); carried forward when not read this tick. */
   heads?: Record<string, BranchHead>;
+  /** Active merge-train cars per project (only projects whose train had cars on the last read). */
+  trains?: Record<string, TrainCarInfo[]>;
 }
 
 export const headKey = (projectPath: string, branch: string): string => projectPath + '#' + branch;
@@ -174,4 +196,6 @@ export type FleetEventType =
   | 'train-joined' | 'train-car-dropped' | 'train-pipeline-canceled' | 'target-moved-on-train' | 'mr-merge-confirmed'
   | 'todo-new'
   /** Release lane (lot 4): a gated chain's deploy jobs all turned green; a chain job failed. mr is ''. */
-  | 'release-deployed' | 'release-job-failed';
+  | 'release-deployed' | 'release-job-failed'
+  /** Audit line: the user retried a failed job from sb dash (r, confirmed with y). mr is ''. No alert reads it. */
+  | 'job-retried';

@@ -6,11 +6,13 @@ import { glLabel, tabTargets, type GlTarget } from './gltarget.ts';
 import { glItems, glTargets, treeCtx, type GlItem, type GlTabData } from './gltab.ts';
 import { graphBlocks, graphGrid } from './glgraph.ts';
 import { laneTreeCtx, releaseLine } from './lane.ts';
+import { mrRetry } from './retry-key.ts';
+import { boardView } from './board.ts';
 import type { DashCtx } from './keys.ts';
 import type { SectionLine } from '../gitlab/lot3.ts';
 import { IDLE_FOLD_OVER, itemKey, layoutItems, selectableRows, type DashRow, type Item } from './view.ts';
 
-export type Tab = 'agents' | 'gitlab';
+export type Tab = 'board' | 'agents' | 'gitlab';
 
 /** After a key (or while a menu is open) the list keeps its order this long: a row never jumps under the cursor. */
 export const FREEZE_MS = 3000;
@@ -253,8 +255,8 @@ export function buildFrame(rows: DashRow[], gitlab: SectionLine[] | undefined, u
   const selLine = items && ui.glSel && !selMr ? items.find((it) => it.kind === 'line' && it.key === ui.glSel) : undefined;
   const laneRef = selLine?.kind === 'line' && (selLine.line.ref?.kind === 'master' || selLine.line.ref?.kind === 'project') ? selLine.line.ref.id : null;
   const lane = laneRef ? glData?.lanes?.[laneRef] : undefined;
-  const tree = selMr?.kind === 'mr' && glData ? { ...treeCtx(selMr.m, glData, ui.glOpen ?? [], now), grid: graphGrid(graphBlocks(selMr.m, glData, ui.glOpen ?? [], now)) } : lane ? laneTreeCtx(lane, now) : null;
+  const tree = selMr?.kind === 'mr' && glData ? { ...treeCtx(selMr.m, glData, ui.glOpen ?? [], now), grid: graphGrid(graphBlocks(selMr.m, glData, ui.glOpen ?? [], now)), retry: mrRetry(selMr.m, glData) } : lane ? laneTreeCtx(lane, now) : null;
   const queue = attentionQueue(av.visible, ui.known, all);
   const idleFoldable = ui.group === 'state' && !ui.filter?.q.trim() && av.visible.filter((r) => r.s.state === 'idle' && !r.pinned).length > IDLE_FOLD_OVER;
-  return { av, ctx: { order: av.order, nav: av.nav, visible: av.visible, gl: all, queue, idleFoldable, tree }, glItems: items };
+  return { av, ctx: { order: av.order, nav: av.nav, visible: av.visible, gl: all, queue, idleFoldable, tree, board: boardView(av.visible, glData, now) }, glItems: items };
 }

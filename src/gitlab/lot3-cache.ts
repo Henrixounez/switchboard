@@ -23,7 +23,8 @@ export interface BeyondEntry {
   master?: { fetchedAt: number; ref: string; pipelines: PipelineRef[] };
   manual?: { fetchedAt: number; pipelineId: number; pipelineIid: number | null; jobs: ManualJob[] };
   deploys?: { fetchedAt: number; list: Deployment[] };
-  jobHistory?: { fetchedAt: number; runs: JobRun[] };
+  /** runs: green runs only (every median reads them); other: the failed / canceled runs of the same read (the job grid). */
+  jobHistory?: { fetchedAt: number; runs: JobRun[]; other?: JobRun[] };
   trainDurations?: { fetchedAt: number; secs: number[] };
   /** Names of the jobs that failed (retried attempts and allowed failures left out) in the latest finished pipeline of `ref`: the "also red on master" job signal. */
   masterJobs?: { fetchedAt: number; pipelineId: number; ref: string; failed: string[] };

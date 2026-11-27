@@ -39,9 +39,10 @@ test('lane, lokki-caisse (real reads): positions, NOT ON STAGING with MR and own
   const v = await view(caisseWorld(), CAISSE);
   const rows = laneRows(v, NOW);
   const text = rows.map((r) => r.text);
-  assert.match(text[1], /^master {6}⏸ f0caaff3 #1381 · 25m ago · waiting on a manual gate \(healthy\)$/);
-  assert.equal(text[2], 'staging     ✓ d06534a8 v1.107.0 · 6 behind master');
-  assert.match(text[3], /^production  ✓ v1\.107\.0 d06534a8 · \d+h ago$/, 'its age from the tag pipeline\'s deploy:production');
+  const pos = (k: string) => rows.find((r) => r.key === 'pos:' + k)!.text;
+  assert.match(pos('master'), /^master {6}⏸ f0caaff3 #1381 · 25m ago · waiting on a manual gate \(healthy\)$/);
+  assert.equal(pos('staging'), 'staging     ✓ d06534a8 v1.107.0 · 6 behind master');
+  assert.match(pos('production'), /^production  ✓ v1\.107\.0 d06534a8 · \d+h ago$/, 'its age from the tag pipeline\'s deploy:production');
   assert.ok(text.includes('NOT ON STAGING (6)'));
   const c228 = rows.find((r) => r.key === 'c:s:f0caaff3171e637577b666a151ac446a833da8ab')!;
   assert.match(c228.text, /^ {2}f0caaff3 feat\(ci\): run the whole-tree specs.*  !228  6 CI whole-tree specs$/);
@@ -89,7 +90,7 @@ test('lane, LokkiApp (real reads): no staging gate, 30 commits not on production
   const v = await view(appWorld(), APP);
   const rows = laneRows(v, NOW);
   const text = rows.map((r) => r.text);
-  assert.match(text[2], /^staging {5}✓ d714de48 · 30m ago$/, 'the deployment carries its time');
+  assert.match(rows.find((r) => r.key === 'pos:staging')!.text, /^staging {5}✓ d714de48 · 30m ago$/, 'the deployment carries its time');
   assert.ok(text.includes('NOT ON STAGING: nothing, master is on staging'));
   assert.ok(!rows.some((r) => r.key === 'gate:staging'));
   assert.ok(text.includes('NOT ON PRODUCTION (30) · staging d714de48'));

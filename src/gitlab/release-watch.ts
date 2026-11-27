@@ -40,12 +40,45 @@ export interface PipeSnap {
   /** The pipeline status the jobs were read under: a change reads them again. */
   jobsStatus: CiStatus | null;
 }
+/** One default-branch pipeline as the watcher last read its jobs: the job grid's column and the rail's ci cell. */
+export interface MasterRun {
+  id: number;
+  iid: number | null;
+  sha: string;
+  status: CiStatus;
+  createdAt: number | null;
+  /** Seconds from the first job start to the last job end, gate and chain left out (created / manual jobs never ran); null before any finished. */
+  ciSecs: number | null;
+  /** The newest attempt of each job: name, status, seconds, coverage. */
+  jobs: Array<{ n: string; s: CiStatus; d: number | null; c?: number }>;
+}
+/** Default-branch pipelines kept per project for the job grid. */
+export const MASTER_RUNS_MAX = 24;
+
+/** Pure: a pipeline's run record from its jobs (latest attempts). */
+export function masterRunOf(p: Pick<PipeSnap, 'id' | 'iid' | 'sha' | 'status' | 'createdAt'>, jobs: Job[]): MasterRun {
+  const latest = latestJobs(jobs);
+  // CI only: a played gate (approve:…) starts the release chain, whose jobs are not the pipeline's CI time
+  const gates = latest.filter((j) => /^approve\b/.test(j.name) && j.finishedAt !== null).map((j) => j.finishedAt!);
+  const gateAt = gates.length ? Math.min(...gates) : Infinity;
+  const ran = latest.filter((j) => j.startedAt !== null && j.finishedAt !== null && j.status !== 'manual' && j.startedAt < gateAt && !/^approve\b/.test(j.name));
+  const ciSecs = ran.length ? Math.round((Math.max(...ran.map((j) => j.finishedAt!)) - Math.min(...ran.map((j) => j.startedAt!))) / 1000) : null;
+  return { id: p.id, iid: p.iid, sha: p.sha, status: p.status, createdAt: p.createdAt, ciSecs, jobs: latest.map((j) => ({ n: j.name, s: j.status, d: j.duration, ...(typeof j.coverage === 'number' ? { c: j.coverage } : {}) })) };
+}
+
+/** Keep a run (replacing an older read of the same pipeline), newest pipeline first, MASTER_RUNS_MAX at most. */
+export function keepRun(runs: MasterRun[] | undefined, r: MasterRun): MasterRun[] {
+  return [r, ...(runs ?? []).filter((x) => x.id !== r.id)].sort((a, b) => b.id - a.id).slice(0, MASTER_RUNS_MAX);
+}
+
 export interface WatchEntry {
   master?: PipeSnap | null;
   tag?: PipeSnap | null;
   tagListedAt?: number;
   /** "deployed:<pipeline id>" / "failed:<job id>" -> when it was announced (kept 7 days). */
   announced?: Record<string, number>;
+  /** The default branch's pipelines whose jobs this step read (no extra call), newest first: the job grid and the rail. */
+  runs?: MasterRun[];
 }
 export interface ReleaseState {
   lanes: ReleaseCache;
@@ -209,7 +242,10 @@ export async function releaseTick(o: { glab: GlabDeps; now: number; pinned: stri
     const readJobs = async (side: 'master' | 'tag', next: PipeSnap, prev: PipeSnap | null | undefined): Promise<void> => {
       if (needJobs(next, now) && spend(side + '-jobs')) {
         const r = await fetchPipelineJobs(pp, next.id, glab);
-        if (r.value) { next.jobs = r.value; next.jobsAt = now; next.jobsStatus = next.status; }
+        if (r.value) {
+          next.jobs = r.value; next.jobsAt = now; next.jobsStatus = next.status;
+          if (side === 'master') w.runs = keepRun(w.runs, masterRunOf(next, r.value));
+        }
         else if (stop(r.result)) { stopped = r.result; return; }
       }
       events.push(...chainEvents({ project: pp, profile, side, prev, next, announced, firstRead, now, version: versionOf(side, next, tags) }));

@@ -207,7 +207,7 @@ function frame(rows: number, lines: SectionLine[] | undefined, ui: Partial<UiSta
 test('layout: the GitLab lines are on the GitLab tab, not under the sessions', () => {
   const agents = frame(30, gl(3));
   assert.ok(!agents.some((l) => l.includes('gitlab line')), 'the Agents tab carries no GitLab line');
-  assert.match(agents[1], /^ +Agents +GitLab$/);
+  assert.match(agents[1], /^ +Board +Agents +GitLab$/);
   const out = frame(30, gl(3), { tab: 'gitlab' });
   assert.ok(!out.some((l) => l.includes('gamma')), 'the GitLab tab carries no session');
   const at = out.findIndex((l) => l.includes('gitlab line 1'));

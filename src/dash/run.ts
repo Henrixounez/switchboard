@@ -44,6 +44,7 @@ import { readReleaseState } from '../gitlab/release-watch.ts';
 import { laneJobStatus, laneViews } from './lane.ts';
 import { keepShipping, shipOf, type Ship } from './ship.ts';
 import { parseTestProgress } from './testprogress.ts';
+import { readTimeline } from './timeline-read.ts';
 import type { DashRow } from './view.ts';
 import { ciEntries, logTail, threadsOf, type CiEntry } from '../gitlab/rows.ts';
 import { ciAction } from '../gitlab/actions.ts';
@@ -54,7 +55,9 @@ import { gitlabProjects, knownProjects } from '../gitlab/projects.ts';
 import { openOrCopy, writeAction, WRITES_OFF } from '../gitlab/write.ts';
 import type { Thread } from '../gitlab/cache.ts';
 import type { Job, Mr } from '../gitlab/types.ts';
-import { readFleetCache, setFocus, touchDashAlive, writeKick } from '../gitlab/cache.ts';
+import { appendFleetEvents, readFleetCache, setFocus, touchDashAlive, writeKick } from '../gitlab/cache.ts';
+import { retryJob } from '../gitlab/retry.ts';
+import { gridInputs } from './jobgrid.ts';
 import { ensureWatcher } from '../notify/watch.ts';
 import { gitlabEnabled } from '../gitlab/poller.ts';
 import { runAction } from '../project/actions.ts';
@@ -301,7 +304,10 @@ export function glTabData(cfg: Config, sessions: Session[], ci: Map<string, CiEn
         return s ? { id: s.id, number: s.number, title: s.title } : null;
       });
     } catch { lanes = {}; }
-    return { mrs, lines, counts: { reviews, todos: Math.max(0, todos.length - reviewRequests(todos).length) }, history, masterReports, pinned, lanes };
+    // the job history grid (H) and the train diagram read caches the watcher already wrote: no call
+    let grids: GlTabData['grids'] = {};
+    try { grids = gridInputs(beyond, readReleaseState()); } catch { grids = {}; }
+    return { mrs, lines, counts: { reviews, todos: Math.max(0, todos.length - reviewRequests(todos).length) }, history, masterReports, pinned, lanes, trains: fc?.fleet?.trains ?? {}, grids };
   } catch {
     return null;
   }
@@ -363,7 +369,7 @@ export interface OnceGl {
 }
 
 /** One frame of the dashboard as plain lines, for `sb dash --once` and for tests of the whole path. `peek` is accepted and ignored: the detail always shows. */
-export async function renderOnce(adapter: TerminalAdapter, opts: { cols: number; rows: number; peek?: boolean; group?: 'state' | 'project'; color?: boolean; tab?: 'agents' | 'gitlab'; settings?: boolean; gl?: OnceGl }): Promise<string[]> {
+export async function renderOnce(adapter: TerminalAdapter, opts: { cols: number; rows: number; peek?: boolean; group?: 'state' | 'project'; color?: boolean; tab?: 'board' | 'agents' | 'gitlab'; settings?: boolean; gl?: OnceGl }): Promise<string[]> {
   const col = new Collector();
   col.withCost = true;
   col.writesShipped = false;
@@ -474,7 +480,7 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
     return 1;
   }
 
-  let ui = initialUi(dashSettings(loadConfig()).grouping);
+  let ui: UiState = { ...initialUi(dashSettings(loadConfig()).grouping), tab: dashSettings(loadConfig()).landingTab };
   let prev: string[] | null = null;
   let lastIdx = 0;
   let lastGlIdx = 0;
@@ -572,7 +578,7 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
     // the settings screen shows what the config holds now (it was just written, or edited by hand)
     const shown: UiState = ui.settings ? { ...ui, settingDefs: col.defs, settingValues: settingValues(col.cfg, col.defs) } : ui;
     const frame = layoutFrame(
-      { items: av.items, quota: col.quota, warning: col.warning, quiet: col.quiet, now, peek: peekFor(row), hiddenArchived: hiddenArchived(col.rows, ui), ciLog: ui.focus === 'detail' ? logTail(row?.ci ?? null) : [], gitlab: col.gitlab, glPeek: glPeekFor(glIdx >= 0 ? ctx.gl[glIdx] : null), queue: ctx.queue, pending: av.pending, health: col.health, ctx, glTab: fr.glItems && col.glTab ? { items: fr.glItems, data: glShown()! } : null, glLog: ui.glLog ? logReader.data(ui.glLog.jobId) : null, glLogRunning: ui.glLog ? logJobRunning(col.glTab, ui.glLog) : false, glLogWaiting: ui.glLog ? logJobWaiting(col.glTab, ui.glLog) : false },
+      { items: av.items, quota: col.quota, warning: col.warning, quiet: col.quiet, now, peek: peekFor(row), hiddenArchived: hiddenArchived(col.rows, ui), ciLog: ui.focus === 'detail' ? logTail(row?.ci ?? null) : [], gitlab: col.gitlab, glPeek: glPeekFor(glIdx >= 0 ? ctx.gl[glIdx] : null), queue: ctx.queue, pending: av.pending, health: col.health, ctx, glTab: fr.glItems && col.glTab ? { items: fr.glItems, data: glShown()! } : null, glLog: ui.glLog ? logReader.data(ui.glLog.jobId) : null, glLogRunning: ui.glLog ? logJobRunning(col.glTab, ui.glLog) : false, glLogWaiting: ui.glLog ? logJobWaiting(col.glTab, ui.glLog) : false, timeline: ui.timeline ? readTimeline({ now, seq: col.seq, sessions: col.sessions, links: col.links }) : null },
       shown,
       { cols: out.columns || 100, rows: out.rows || 30 },
     );
@@ -685,6 +691,11 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
         const res = await runAction({ key: 'link', label: a.kind, command: l.argv, stdin: l.stdin });
         ui = { ...ui, flash: res.ok ? l.flash : 'could not ' + (a.kind === 'open' ? 'open' : 'copy') + ' the link: ' + res.detail };
       }
+    } else if (a.t === 'retry-job') {
+      // the one job write (owner decision 2026-11-27), after r and y: retry.ts checks the guards again, re-reads the job, writes the audit line
+      const res = await retryJob(a.target, { glab: {}, writeActions: col.cfg.gitlab?.writeActions === true, now: Date.now(), audit: (e) => appendFleetEvents([e], col.cfg.gitlab?.eventsKeep ?? 500) }).catch((err: Error) => ({ ok: false, flash: 'retry failed: ' + err.message }));
+      ui = { ...ui, flash: res.flash };
+      if (res.ok) { try { writeKick(Date.now()); } catch { /* the next poll catches up */ } }
     } else if (a.t === 'write') {
       // The only GitLab writes the dashboard makes: draft, reviewer, label, resolve. Never merge, retry, cancel, rebase or play a job.
       if (col.cfg.gitlab?.writeActions !== true) ui = { ...ui, flash: WRITES_OFF };

@@ -15,6 +15,10 @@ import { refKey, type GlTarget } from './gltarget.ts';
 import type { TestProgress } from './testprogress.ts';
 import { whyText, type LinkSource } from '../gitlab/links.ts';
 import type { LaneView } from './lane.ts';
+import type { RetryTarget } from '../gitlab/retry.ts';
+import type { TrainCarInfo } from '../gitlab/types.ts';
+import type { GridInput } from './jobgrid.ts';
+import { trainDiagram } from './train.ts';
 
 /** History needs this many samples before an ETA, a "vs usual" or a Δ is shown: fewer is noise. */
 export const MIN_SAMPLES = 5;
@@ -61,6 +65,10 @@ export interface GlTabData {
   lanes?: Record<string, LaneView>;
   /** Test-count progress of a job whose log is loaded (the log pane's cache), shown in its cell instead of the time-based %. */
   testProgress?: (jobId: number) => TestProgress | null;
+  /** Every active merge-train car per project (fleet.trains): the train diagram in an MR's detail. */
+  trains?: Record<string, TrainCarInfo[]>;
+  /** The job history grid's inputs per project (H on a default-branch line). */
+  grids?: Record<string, GridInput>;
 }
 
 export const emptyHistory = (): GlHistory => ({ pipelines: {}, jobs: {}, trains: {} });
@@ -496,7 +504,10 @@ export function mrHead(m: GlMr, d: GlTabData, now: number): TreeLine[] {
   ];
   const trains = d.history.trains[mr.projectPath] ?? null;
   const tt = trainText(mr, trains, now);
-  if (tt && mr.train) {
+  // every car of the train when the watcher kept them (train.ts), else the one-line strip of ours
+  const diagram = mr.train ? trainDiagram(d.trains?.[mr.projectPath] ?? [], { target: mr.targetBranch, mine: d.mrs.filter((x) => x.mr.projectPath === mr.projectPath).map((x) => x.mr.iid), shown: mr.iid, samples: trains, now }) : [];
+  if (diagram.length) out.push(...diagram);
+  else if (tt && mr.train) {
     const s = trainEtaSeconds(mr.train, trains, now);
     out.push({ key: null, text: mr.targetBranch + ' ◀ ' + tt + (s !== null ? ' · ETA ' + hhmm(now + s * 1000) : ''), tone: 'wait' });
   }
@@ -520,6 +531,8 @@ export interface TreeCtx {
   agents?: Record<string, string>;
   /** Lane gates: y copies this (the play command) instead of the url. */
   copies?: Record<string, { text: string; label: string }>;
+  /** Failed jobs r may offer to retry (retry-key.ts), with the verdict the confirm line names. */
+  retry?: Record<string, { target: RetryTarget; verdict: string }>;
 }
 
 /** The newest attempt's REST id of each job name. */

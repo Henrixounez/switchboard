@@ -13,7 +13,12 @@ import type { Job } from '../gitlab/types.ts';
 import { formatAge } from '../render.ts';
 import type { GlAgent, JobRef, TreeCtx, TreeLine } from './gltab.ts';
 import { progressBar } from './glgraph.ts';
-import { clipW } from './text.ts';
+import { railRows } from './rail.ts';
+import type { RetryTarget } from '../gitlab/retry.ts';
+import type { MasterRun } from '../gitlab/release-watch.ts';
+import type { RailCommit } from '../gitlab/release.ts';
+import type { PipelineRef } from '../gitlab/types.ts';
+import { clipW, truncateVisible, visibleWidth } from './text.ts';
 
 export interface LaneView {
   project: string;
@@ -25,6 +30,10 @@ export interface LaneView {
   /** MR iid -> the session that owns it (link ledger). */
   owners: Record<number, GlAgent>;
   tags: TagLite[];
+  /** The release rail's commits (ReleaseData.rail), the watcher's master runs and lot 3's master pipeline list. */
+  rail?: RailCommit[];
+  runs?: MasterRun[];
+  pipelines?: PipelineRef[] | null;
 }
 
 /** A lane line: a TreeLine plus what its keys act on. */
@@ -33,6 +42,10 @@ export interface LaneRow extends TreeLine {
   agent?: GlAgent;
   /** y copies this instead of the url (a gate's play command). */
   copy?: { text: string; label: string };
+  /** r offers the manual retry of this failed job (the rail's head jobs). */
+  retry?: { target: RetryTarget; verdict: string };
+  /** Drawn with its spaces kept (the rail's columns). */
+  raw?: boolean;
 }
 
 /** Lines shown per commit list; the rest is "… n more". */
@@ -61,12 +74,12 @@ export function laneViews(pinned: string[], st: ReleaseState, beyond: Record<str
     if (!lane) continue;
     const w = st.watch[p] ?? {};
     const owners: Record<number, GlAgent> = {};
-    for (const c of [...lane.notOnStaging, ...(lane.candidate?.notOnProduction ?? [])]) {
+    for (const c of [...lane.notOnStaging, ...(lane.candidate?.notOnProduction ?? []), ...(st.lanes[p]?.rail ?? [])]) {
       if (c.mrIid === undefined || c.mrIid in owners) continue;
       const a = ownerOf(p, c.mrIid);
       if (a) owners[c.mrIid] = a;
     }
-    out[p] = { project: p, lane, master: w.master ?? null, tag: w.tag ?? null, base: webBase([w.master?.webUrl, w.tag?.webUrl, beyond[p]?.master?.pipelines[0]?.webUrl]), owners, tags: st.lanes[p]?.tags ?? [] };
+    out[p] = { project: p, lane, master: w.master ?? null, tag: w.tag ?? null, base: webBase([w.master?.webUrl, w.tag?.webUrl, beyond[p]?.master?.pipelines[0]?.webUrl]), owners, tags: st.lanes[p]?.tags ?? [], rail: st.lanes[p]?.rail, runs: w.runs, pipelines: beyond[p]?.master?.pipelines ?? null };
   }
   return out;
 }
@@ -120,6 +133,9 @@ export function laneRows(v: LaneView, now: number): LaneRow[] {
   const read = L.fetchedAt === null ? 'not read yet' : 'read ' + ago(now, L.fetchedAt) + (L.complete ? '' : ' (still reading)') + (L.stale ? ' · master moved since' : '');
   out.push({ key: null, text: short(v.project) + ' · release lane · ' + read, bold: true });
   for (const e of L.errors.slice(0, 2)) out.push({ key: null, text: '⚠ ' + clean(e), tone: 'wait' });
+  // the release rail first (rail.ts): what the lists below say, as one picture
+  const rail = railRows({ project: v.project, rail: v.rail, runs: v.runs, pipelines: v.pipelines, master: v.master, tag: v.tag, tags: v.tags, base: v.base, staging: L.staging, production: L.production, notOnStaging: L.notOnStaging, notOnStagingKnown: L.notOnStagingKnown, chainJobs: L.chainInFlight.map((j) => j.job), owners: v.owners }, now);
+  if (rail.length) out.push(...rail, { key: null, text: '' });
   // positions
   const m = v.master;
   const mStatus = L.master.pipelineStatus;
@@ -215,6 +231,7 @@ export function laneTreeCtx(v: LaneView, now: number): TreeCtx {
   const jobs: Record<string, JobRef> = {};
   const agents: Record<string, string> = {};
   const copies: Record<string, { text: string; label: string }> = {};
+  const retry: NonNullable<TreeCtx['retry']> = {};
   for (const r of rows) {
     if (!r.key) continue;
     keys.push(r.key);
@@ -222,10 +239,11 @@ export function laneTreeCtx(v: LaneView, now: number): TreeCtx {
     if (r.job) jobs[r.key] = r.job;
     if (r.agent) agents[r.key] = r.agent.id;
     if (r.copy) copies[r.key] = r.copy;
+    if (r.retry) retry[r.key] = r.retry;
   }
   // the cursor opens on what waits on you: a failed chain job, else a gate, else the first commit not on staging
-  const initial = keys.find((k) => k.startsWith('job:') && rows.find((r) => r.key === k)?.tone === 'bad') ?? keys.find((k) => k.startsWith('gate:') && copies[k]) ?? keys.find((k) => k.startsWith('c:')) ?? keys[0] ?? null;
-  return { keys, shards: [], parent: {}, initial, urls, mrKey: 'lane:' + v.project, jobs, lane: v.project, agents, copies };
+  const initial = keys.find((k) => (k.startsWith('job:') || k.startsWith('rj:')) && rows.find((r) => r.key === k)?.tone === 'bad') ?? keys.find((k) => k.startsWith('gate:') && copies[k]) ?? keys.find((k) => k.startsWith('c:')) ?? keys[0] ?? null;
+  return { keys, shards: [], parent: {}, initial, urls, mrKey: 'lane:' + v.project, jobs, lane: v.project, agents, copies, ...(Object.keys(retry).length ? { retry } : {}) };
 }
 
 type Paint = (code: string, s: string) => string;
@@ -237,7 +255,7 @@ export function laneDetail(v: LaneView, o: { w: number; h: number; cursor: strin
   const tw = Math.max(10, o.w - 3);
   const rows = laneRows(v, o.now);
   if (o.hint) rows.push({ key: null, text: '' }, { key: null, text: o.hint, dim: true });
-  const clip = (s: string) => clipW(s, tw);
+  const clip = (s: string, raw?: boolean) => (!raw ? clipW(s, tw) : visibleWidth(s) <= tw ? s : truncateVisible(s, tw - 1).replace(/\x1b\[0m$/, '') + '…');
   const paint = (r: LaneRow, t: string) => {
     const code = r.dim || o.stale ? '90' : [r.bold ? '1' : '', (r.tone && CODE[r.tone]) || ''].filter(Boolean).join(';');
     return code ? c(code, t) : t;
@@ -250,7 +268,7 @@ export function laneDetail(v: LaneView, o: { w: number; h: number; cursor: strin
   const keys: Array<string | null> = [];
   for (const r of rows.slice(start, start + room)) {
     const cur = !!r.key && r.key === o.cursor;
-    lines.push(' ' + (cur ? c('1;36', '▸') : ' ') + ' ' + paint(r, clip(r.text)));
+    lines.push(' ' + (cur ? c('1;36', '▸') : ' ') + ' ' + paint(r, clip(r.text, r.raw)));
     keys.push(r.key);
   }
   return { lines, keys };

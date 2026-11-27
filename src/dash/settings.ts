@@ -16,6 +16,8 @@ export interface DashSettings {
   /** 0..1: how much of the state colour is mixed into the tab's own background. */
   tintStrength: number;
   grouping: 'state' | 'project';
+  /** The tab the dashboard opens on. */
+  landingTab: 'agents' | 'board' | 'gitlab';
 }
 
 export const DASH_DEFAULTS: DashSettings = {
@@ -27,6 +29,7 @@ export const DASH_DEFAULTS: DashSettings = {
   tabTint: false,
   tintStrength: 0.18,
   grouping: 'state',
+  landingTab: 'agents',
 };
 
 export function dashSettings(cfg: Config | (Config & { dashboard?: Partial<DashSettings> }) | undefined): DashSettings {
@@ -37,5 +40,6 @@ export function dashSettings(cfg: Config | (Config & { dashboard?: Partial<DashS
     if (v !== undefined && typeof v === typeof DASH_DEFAULTS[k]) (out as unknown as Record<string, unknown>)[k] = v;
   }
   if (out.grouping !== 'state' && out.grouping !== 'project') out.grouping = 'state';
+  if (!['agents', 'board', 'gitlab'].includes(out.landingTab)) out.landingTab = 'agents';
   return out;
 }

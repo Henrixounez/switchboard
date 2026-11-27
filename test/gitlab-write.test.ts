@@ -71,13 +71,14 @@ test('writeRequest: a bad or missing argument is an error and writeAction makes 
   }
 });
 
-test('writeRefusal allows exactly three endpoints', () => {
+test('writeRefusal allows exactly four endpoints (the fourth: the manual retry of one job, owner decision 2026-11-27)', () => {
   assert.equal(writeRefusal('PUT', MR_PATH), null);
   assert.equal(writeRefusal('POST', MR_PATH + '/notes'), null);
   assert.equal(writeRefusal('PUT', MR_PATH + '/discussions/' + DISCUSSION), null);
+  assert.equal(writeRefusal('POST', 'projects/' + ENC + '/jobs/18434651140/retry'), null);
 });
 
-test('writeRefusal refuses merge, rebase, play, retry, cancel, trains, other methods and look-alikes', () => {
+test('writeRefusal refuses merge, rebase, play, a pipeline retry, cancel, trains, other methods and look-alikes of the job retry', () => {
   const p = 'projects/' + ENC + '/';
   const refused: Array<[string, string]> = [
     ['POST', p + 'merge_requests/219/merge'],
@@ -85,7 +86,16 @@ test('writeRefusal refuses merge, rebase, play, retry, cancel, trains, other met
     ['PUT', p + 'merge_requests/219/rebase'],
     ['POST', p + 'merge_requests/219/approve'],
     ['POST', p + 'jobs/1/play'],
-    ['POST', p + 'jobs/1/retry'],
+    ['PUT', p + 'jobs/1/retry'],
+    ['GET', p + 'jobs/1/retry'],
+    ['POST', p + 'jobs/1/retry/'],
+    ['POST', p + 'jobs/1/retry?force=true'],
+    ['POST', p + 'jobs/abc/retry'],
+    ['POST', p + 'jobs/1/cancel'],
+    ['POST', p + 'jobs/1/erase'],
+    ['POST', 'projects/group/project/jobs/1/retry'],
+    ['POST', p + 'jobs/1/retry/../play'],
+    ['post', p + 'jobs/1/retry'],
     ['POST', p + 'pipelines/1/cancel'],
     ['POST', p + 'pipelines/1/retry'],
     ['POST', p + 'merge_trains/merge_requests/219'],

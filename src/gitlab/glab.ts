@@ -178,14 +178,18 @@ export async function glabRest(path: string, deps: GlabDeps, method = 'GET', hea
 
 /**
  * The write fence, checked on top of refusal() even when gitlab.writeActions is true. This module must never be able
- * to merge, cancel, retry, rebase or play a job: only these three endpoints exist, matched whole (no query string,
- * no trailing slash), so /merge, /rebase, /approve, merge_trains, pipelines and jobs can never match.
+ * to merge, cancel, rebase or play a job: only these four endpoints exist, matched whole (no query string, no trailing
+ * slash), so /merge, /rebase, /approve, merge_trains, pipelines, jobs/:id/play and jobs/:id/cancel can never match.
+ * The one job write is the MANUAL retry of a failed job (owner decision 2026-11-27): POST jobs/:id/retry, reached only from
+ * sb dash's r key after a y confirmation (src/gitlab/retry.ts re-reads the job and refuses manual and shipping jobs).
+ * Auto-retry, cancel, merge and play stay forbidden.
  */
 const ENC = '[A-Za-z0-9._-]+(?:%2F[A-Za-z0-9._-]+)+';
 const WRITE_ALLOWED: Array<{ method: string; path: RegExp }> = [
   { method: 'PUT', path: new RegExp('^projects/' + ENC + '/merge_requests/\\d+$') },
   { method: 'POST', path: new RegExp('^projects/' + ENC + '/merge_requests/\\d+/notes$') },
   { method: 'PUT', path: new RegExp('^projects/' + ENC + '/merge_requests/\\d+/discussions/[0-9a-f]+$', 'i') },
+  { method: 'POST', path: new RegExp('^projects/' + ENC + '/jobs/\\d+/retry$') },
 ];
 
 export function writeRefusal(method: string, path: string): string | null {

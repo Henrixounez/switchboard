@@ -15,6 +15,7 @@ import {
 } from './rules.ts';
 import { commandLine, failedJobs, fmtDuration, type CiLine, type CiTone } from './session.ts';
 import { sanitize } from './sanitize.ts';
+import { splitJobHistory } from './parse.ts';
 import { headKey, type BranchHead, type Fleet, type FleetEvent, type Job, type Mr, type PipelineRef } from './types.ts';
 
 /** Lot 3 reads: train heads before the diff, then the rest after the fleet is saved. Bounded per tick like lot 2's. */
@@ -195,9 +196,9 @@ export async function afterFleetLot3(o: { glab: GlabDeps; now: number; prev: Fle
       if (budget.reads < 4 && (!b.jobHistory || now - b.jobHistory.fetchedAt > JOB_HISTORY_MAX_AGE)) {
         budget.reads++;
         const r = await fetchJobHistory(t.projectPath, glab);
-        if (r.value) patchBeyond(t.projectPath, { jobHistory: { fetchedAt: now, runs: r.value } });
+        if (r.value) patchBeyond(t.projectPath, { jobHistory: { fetchedAt: now, ...splitJobHistory(r.value) } });
         else if (stop(r.result)) return r.result;
-        else patchBeyond(t.projectPath, { jobHistory: { fetchedAt: now, runs: b.jobHistory?.runs ?? [] } });
+        else patchBeyond(t.projectPath, { jobHistory: { fetchedAt: now, runs: b.jobHistory?.runs ?? [], other: b.jobHistory?.other ?? [] } });
       }
     }
     // pinned projects first: they stay in the GitLab tab with no open MR, so their default branch is all they show
@@ -229,9 +230,9 @@ export async function afterFleetLot3(o: { glab: GlabDeps; now: number; prev: Fle
       if (budget.reads < 4 && (!b.jobHistory || now - b.jobHistory.fetchedAt > JOB_HISTORY_MAX_AGE)) {
         budget.reads++;
         const r = await fetchJobHistory(p.projectPath, glab);
-        if (r.value) patchBeyond(p.projectPath, { jobHistory: { fetchedAt: now, runs: r.value } });
+        if (r.value) patchBeyond(p.projectPath, { jobHistory: { fetchedAt: now, ...splitJobHistory(r.value) } });
         else if (stop(r.result)) return r.result;
-        else patchBeyond(p.projectPath, { jobHistory: { fetchedAt: now, runs: b.jobHistory?.runs ?? [] } });
+        else patchBeyond(p.projectPath, { jobHistory: { fetchedAt: now, runs: b.jobHistory?.runs ?? [], other: b.jobHistory?.other ?? [] } });
       }
     }
     // the failed jobs of each default branch's latest finished pipeline, when that pipeline changed (a green one needs no call)
