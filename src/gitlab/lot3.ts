@@ -379,7 +379,7 @@ export function loadLot3Context(): Lot3Context {
 /** The item behind a section line, for the dashboard's cursor: `kind:id` is unique per line. Information-only lines have none. */
 export interface SectionRef { kind: 'master' | 'manual' | 'mr' | 'todo' | 'todos' | 'project'; id: string }
 /** project: the project a line belongs to (default branch, manual jobs, deploys, warnings), for the GitLab tab's per-project groups. */
-export interface SectionLine { text: string; tone?: CiTone; dim?: boolean; url?: string; ref?: SectionRef; project?: string }
+export interface SectionLine { text: string; tone?: CiTone; dim?: boolean; url?: string; ref?: SectionRef; project?: string; /** A release chain job of the project failed (the release lane): the attention queue names it. */ releaseFailed?: string }
 
 const shortPath = (p: string) => p.split('/').pop() || p;
 const ago = (now: number, at: number | null) => (at === null ? '' : fmtDuration(Math.max(0, now - at) / 1000) + ' ago');

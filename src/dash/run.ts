@@ -40,6 +40,10 @@ import { configPathLabel, findSetting, fmtSetting, REMOVE, SETTINGS, settingDefs
 import { appendLinks, foldLinks, joinBranch, linkKey, manualLink, readLinks, rowLinks, type LinkIndex, type LinkRecord, type RowLink } from '../gitlab/links.ts';
 import { sessionGit } from '../gitlab/rows.ts';
 import { readMerged } from '../gitlab/lot3-cache.ts';
+import { readReleaseState } from '../gitlab/release-watch.ts';
+import { laneJobStatus, laneViews } from './lane.ts';
+import { keepShipping, shipOf, type Ship } from './ship.ts';
+import { parseTestProgress } from './testprogress.ts';
 import type { DashRow } from './view.ts';
 import { ciEntries, logTail, threadsOf, type CiEntry } from '../gitlab/rows.ts';
 import { ciAction } from '../gitlab/actions.ts';
@@ -170,8 +174,30 @@ export class Collector {
     }
   }
 
+  /** Each owned MR's way out (ship.ts), from the caches this refresh read. */
+  shipsOf(links: RowLink[], now: number, src: { fleet: Mr[]; merged: ReturnType<typeof readMerged>; beyond: ReturnType<typeof readBeyond> }): Ship[] {
+    try {
+      const { fleet, merged, beyond } = src;
+      const byKey = new Map(Object.values(merged).map((m) => [linkKey(m.projectPath, m.iid), m] as const));
+      const lanes = this.glTab?.lanes ?? {};
+      const laneOf = (p: string) => lanes[p] ?? Object.values(lanes).find((v) => v.project.toLowerCase() === p.toLowerCase()) ?? null;
+      const ships = links.map((l) => shipOf({ link: l, mr: fleet.find((m) => linkKey(m.projectPath, m.iid) === l.key) ?? null, merged: byKey.get(l.key) ?? null, lane: laneOf(l.projectPath), masterPipes: beyond[l.projectPath]?.master?.pipelines ?? null, now }));
+      return keepShipping(ships, now, this.writesShipped ? {} : { write: false });
+    } catch {
+      return [];
+    }
+  }
+
+  /** false (--once, tests of the whole path): the first-seen-on-production dates are not written. */
+  writesShipped = true;
+
   enrich(now = Date.now()): void {
     this.rows = enrichSessions(this.sessions, { idx: this.withCost ? this.idx : null, paths: this.paths, info: (id) => this.info.get(id), cfg: this.cfg, now, ci: (id) => this.ci.get(id) ?? null, eta: (id) => this.eta.get(id) ?? null, channel: (s) => channelFor(s, this.channels), links: (id) => this.rowLinks.get(id) ?? [] });
+    // the ship track of each row's MRs: only rows that own one, and none whose MRs all left it (a day on production)
+    if (!this.rows.some((r) => r.links?.length)) return;
+    let src: Parameters<Collector['shipsOf']>[2];
+    try { src = { fleet: readFleetCache()?.fleet?.mrs ?? [], merged: readMerged(), beyond: readBeyond() }; } catch { return; }
+    this.rows = this.rows.map((r) => (r.links?.length ? { ...r, ship: this.shipsOf(r.links, now, src) } : r));
   }
 
   /** The live channel of a session, read now (not from the last refresh). */
@@ -266,7 +292,16 @@ export function glTabData(cfg: Config, sessions: Session[], ci: Map<string, CiEn
     const todos = visibleTodos(readTodos()?.todos ?? [], cfg.gitlab?.todos ?? 'own', fc?.fleet?.username ?? '');
     const reviews = health?.reviews ?? reviewRequests(todos).length;
     const pinned = gitlabProjects(cfg).filter((p) => p.cfg.pinned === true).map((p) => p.projectPath);
-    return { mrs, lines, counts: { reviews, todos: Math.max(0, todos.length - reviewRequests(todos).length) }, history, masterReports, pinned };
+    // the release lanes of the pinned projects (the watcher's release.json); a commit's MR names its owning session
+    let lanes: GlTabData['lanes'] = {};
+    try {
+      lanes = laneViews(pinned, readReleaseState(), beyond, now, (project, iid) => {
+        const lk = links?.owner.get(linkKey(project, iid));
+        const s = lk ? sessions.find((x) => x.id === lk.session) : undefined;
+        return s ? { id: s.id, number: s.number, title: s.title } : null;
+      });
+    } catch { lanes = {}; }
+    return { mrs, lines, counts: { reviews, todos: Math.max(0, todos.length - reviewRequests(todos).length) }, history, masterReports, pinned, lanes };
   } catch {
     return null;
   }
@@ -331,6 +366,7 @@ export interface OnceGl {
 export async function renderOnce(adapter: TerminalAdapter, opts: { cols: number; rows: number; peek?: boolean; group?: 'state' | 'project'; color?: boolean; tab?: 'agents' | 'gitlab'; settings?: boolean; gl?: OnceGl }): Promise<string[]> {
   const col = new Collector();
   col.withCost = true;
+  col.writesShipped = false;
   await col.refresh(adapter, { tint: false, sweep: false, writeList: false });
   // let background project lookups settle for one tick so --once shows what the live view shows after a second
   await new Promise((r) => setTimeout(r, 30));
@@ -361,6 +397,13 @@ export async function renderOnce(adapter: TerminalAdapter, opts: { cols: number;
     }
     ({ av, ctx, glItems } = buildFrame(col.rows, col.gitlab, ui, now, null, col.glTab));
   }
+  // the test count a loaded log shows (94/231) in that job's cell, as the live dashboard does from its log cache
+  if (glLog && ui.glLog && col.glTab) {
+    const id = ui.glLog.jobId;
+    const tp = parseTestProgress(glLog.lines);
+    col.glTab = { ...col.glTab, testProgress: (j: number) => (j === id ? tp : null) };
+    ({ av, ctx, glItems } = buildFrame(col.rows, col.gitlab, ui, now, null, col.glTab));
+  }
   const row = av.order.find((r) => r.s.id === ui.selectedId) ?? null;
   const peek = row ? readPeek(col.paths.get(row.s.id) ?? row.s.transcriptPath) : [];
   const input = { items: av.items, quota: col.quota, warning: col.warning, quiet: col.quiet, now, peek, hiddenArchived: hiddenArchived(col.rows, ui), ciLog: logTail(row?.ci ?? null), gitlab: col.gitlab, glPeek: glOnce(ui, ctx, col), queue: ctx.queue, pending: av.pending, health: col.health, ctx, glTab: glItems && col.glTab ? { items: glItems, data: col.glTab } : null, glLog, glLogRunning: ui.glLog ? logJobRunning(col.glTab, ui.glLog) : false, glLogWaiting: ui.glLog ? logJobWaiting(col.glTab, ui.glLog) : false };
@@ -376,7 +419,8 @@ function logJobStatus(gl: GlTabData | null, p: LogPane): string | null {
     const r = jobRefs(m)[p.key];
     if (r && r.id === p.jobId) return r.status;
   }
-  return null;
+  // a job of a release lane (its chain, its gates)
+  return laneJobStatus(gl?.lanes, p.jobId);
 }
 
 /** Whether the job a log pane shows is running now. */
@@ -465,7 +509,9 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
 
   let snap: ListSnapshot | null = null;
   /** What the frame shows and what keys act on; `snap` (the last drawn order) keeps a frozen list frozen. */
-  const frameNow = () => buildFrame(col.rows, col.gitlab, ui, Date.now(), snap, col.glTab);
+  /** The GitLab tab's data as drawn: with the test counts read from the logs the log pane has loaded. */
+  const glShown = () => (col.glTab ? { ...col.glTab, testProgress: (id: number) => logReader.progress(id) } : null);
+  const frameNow = () => buildFrame(col.rows, col.gitlab, ui, Date.now(), snap, glShown());
   /** The ctx of the last draw(): keys reduce against what the user sees, not against a frame rebuilt with a later clock. */
   let drawnCtx: DashCtx | null = null;
   const ctxNow = (): DashCtx => keyContext(drawnCtx, () => frameNow().ctx);
@@ -526,7 +572,7 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
     // the settings screen shows what the config holds now (it was just written, or edited by hand)
     const shown: UiState = ui.settings ? { ...ui, settingDefs: col.defs, settingValues: settingValues(col.cfg, col.defs) } : ui;
     const frame = layoutFrame(
-      { items: av.items, quota: col.quota, warning: col.warning, quiet: col.quiet, now, peek: peekFor(row), hiddenArchived: hiddenArchived(col.rows, ui), ciLog: ui.focus === 'detail' ? logTail(row?.ci ?? null) : [], gitlab: col.gitlab, glPeek: glPeekFor(glIdx >= 0 ? ctx.gl[glIdx] : null), queue: ctx.queue, pending: av.pending, health: col.health, ctx, glTab: fr.glItems && col.glTab ? { items: fr.glItems, data: col.glTab } : null, glLog: ui.glLog ? logReader.data(ui.glLog.jobId) : null, glLogRunning: ui.glLog ? logJobRunning(col.glTab, ui.glLog) : false, glLogWaiting: ui.glLog ? logJobWaiting(col.glTab, ui.glLog) : false },
+      { items: av.items, quota: col.quota, warning: col.warning, quiet: col.quiet, now, peek: peekFor(row), hiddenArchived: hiddenArchived(col.rows, ui), ciLog: ui.focus === 'detail' ? logTail(row?.ci ?? null) : [], gitlab: col.gitlab, glPeek: glPeekFor(glIdx >= 0 ? ctx.gl[glIdx] : null), queue: ctx.queue, pending: av.pending, health: col.health, ctx, glTab: fr.glItems && col.glTab ? { items: fr.glItems, data: glShown()! } : null, glLog: ui.glLog ? logReader.data(ui.glLog.jobId) : null, glLogRunning: ui.glLog ? logJobRunning(col.glTab, ui.glLog) : false, glLogWaiting: ui.glLog ? logJobWaiting(col.glTab, ui.glLog) : false },
       shown,
       { cols: out.columns || 100, rows: out.rows || 30 },
     );
@@ -628,6 +674,10 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
           ui = { ...ui, flash: res.ok ? l.flash : 'could not ' + (a.kind === 'open' ? 'open' : 'copy') + ' the link: ' + res.detail };
         }
       }
+    } else if (a.t === 'copy') {
+      // a lane gate's play command: on the clipboard for you to run; switchboard never plays a job
+      const res = await runAction({ key: 'copy', label: 'copy', command: ['pbcopy'], stdin: a.text });
+      ui = { ...ui, flash: res.ok ? 'copied ' + a.label + ': paste it yourself, nothing ran' : 'could not copy to the clipboard: ' + res.detail };
     } else if (a.t === 'gl-link') {
       const l = glLink(a.kind, a.url, a.label);
       if (l.argv.length === 0) ui = { ...ui, flash: l.flash };

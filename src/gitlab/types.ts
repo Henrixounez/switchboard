@@ -172,4 +172,6 @@ export type FleetEventType =
   | 'new-unresolved-thread' | 'approval-changed' | 'draft-changed'
   | 'train-position-changed'
   | 'train-joined' | 'train-car-dropped' | 'train-pipeline-canceled' | 'target-moved-on-train' | 'mr-merge-confirmed'
-  | 'todo-new';
+  | 'todo-new'
+  /** Release lane (lot 4): a gated chain's deploy jobs all turned green; a chain job failed. mr is ''. */
+  | 'release-deployed' | 'release-job-failed';

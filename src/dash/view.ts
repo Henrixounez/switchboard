@@ -7,6 +7,7 @@ import type { DashSettings } from './settings.ts';
 import type { CiEntry } from '../gitlab/rows.ts';
 import type { ChannelInfo } from '../channel/state.ts';
 import type { RowLink } from '../gitlab/links.ts';
+import type { Ship } from './ship.ts';
 
 export type Tone = 'ok' | 'bad' | 'wait' | 'none';
 
@@ -37,6 +38,8 @@ export interface DashRow {
   channel?: ChannelInfo | null;
   /** Every MR the session owns (link ledger, then the live branch match), most urgent first. */
   links?: RowLink[];
+  /** The ship track of each owned MR (ship.ts), in the links' order; merged MRs leave it a day after reaching production. */
+  ship?: Ship[];
 }
 
 export interface RowInputs {
@@ -123,13 +126,18 @@ export function buildRow(s: Session, i: RowInputs): DashRow {
 }
 
 /** A fold is a collapsed group (IDLE with more than IDLE_FOLD_OVER rows): one selectable line, → / enter opens it. */
-export type Item = { kind: 'header'; label: string; count: number } | { kind: 'row'; row: DashRow } | { kind: 'fold'; label: string; count: number };
+export type Item = { kind: 'header'; label: string; count: number } | { kind: 'row'; row: DashRow } | { kind: 'fold'; label: string; count: number }
+  /** A pinned project's release line under the list (RELEASES); m / enter jump to its lane in the GitLab tab. */
+  | { kind: 'release'; project: string; text: string; short?: string; tone?: Tone };
+
+/** The Agents cursor id of a pinned project's release line. */
+export const RELEASE_PREFIX = 'rel:';
 
 export const IDLE_FOLD_OVER = 3;
 
 /** The identity of a list line across frames: the session id, or the group's label. */
 export function itemKey(it: Item): string {
-  return it.kind === 'row' ? it.row.s.id : it.kind === 'fold' ? 'fold:' + it.label : 'h:' + it.label;
+  return it.kind === 'row' ? it.row.s.id : it.kind === 'fold' ? 'fold:' + it.label : it.kind === 'release' ? RELEASE_PREFIX + it.project : 'h:' + it.label;
 }
 
 const STATE_GROUPS: Array<{ states: SessionState[]; label: string }> = [

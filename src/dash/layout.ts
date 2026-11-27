@@ -21,7 +21,13 @@ import { treeCursor } from './keys.ts';
 import { graphBlocks, graphView, GRAPH_MIN_W } from './glgraph.ts';
 import { logPaneLines, type LogData } from './logpane.ts';
 import { triageLines } from './gltab.ts';
-import { itemKey, selectableRows, type DashRow, type Item, type Tone } from './view.ts';
+import { itemKey, RELEASE_PREFIX, selectableRows, type DashRow, type Item, type Tone } from './view.ts';
+import { laneDetail, type LaneView } from './lane.ts';
+
+/** The lane of a GitLab tab line, when it is a pinned project's default-branch line (or its placeholder) with a release profile. */
+function laneOf(d: GlTabData, l: SectionLine): LaneView | null {
+  return l.ref && (l.ref.kind === 'master' || l.ref.kind === 'project') ? d.lanes?.[l.ref.id] ?? null : null;
+}
 import { CHANNEL_MARK, canReply, channelRequest } from './channel.ts';
 
 /** GitLab facts for the header; null when the module is off. */
@@ -100,7 +106,9 @@ export function listNeed(tab: 'agents' | 'gitlab', items: Item[], gitlab: Sectio
   }
   if (tab === 'gitlab') return 3 + gitlab.reduce((m, l) => Math.max(m, strWidth(l.text)), 0);
   const rows = items.flatMap((it) => (it.kind === 'row' ? [it.row] : []));
-  return rowFixed(rowCols(rows)) + rows.reduce((m, r) => Math.max(m, strWidth(listTitle(r))), 0);
+  // a pinned project's release line wants its short form whole
+  const rel = items.reduce((m, it) => (it.kind === 'release' ? Math.max(m, 4 + strWidth(it.short ?? it.text)) : m), 0);
+  return Math.max(rel, rowFixed(rowCols(rows)) + rows.reduce((m, r) => Math.max(m, strWidth(listTitle(r))), 0));
 }
 
 export function fmtTokens(n: number): string {
@@ -205,7 +213,20 @@ export function headerLine(h: HeaderInput, cols: number, c: Paint): string {
 export interface RowOpts { /** a detail pane sits beside the list: the title takes all the free width and the inline detail is dropped */ beside?: boolean; unseen?: boolean; attention?: boolean; stale?: boolean; now?: number; /** the frame's column widths (see rowCols); alone, the row sizes them to itself */ cols?: RowCols }
 
 /** The widths of a list row's columns, computed once per frame over the rows shown so the columns line up and no blank cell is reserved. */
-export interface RowCols { numW: number; glyphW: number; /** 0: phases are off, no cell and no separator */ phaseW: number; ageW: number; /** some row shown has a merge request */ mr: boolean; /** the MR cell's width: its glyph, then "!iid+N" for a session that owns MRs (1 when no row has a link) */ mrW?: number }
+export interface RowCols { numW: number; glyphW: number; /** 0: phases are off, no cell and no separator */ phaseW: number; ageW: number; /** some row shown has a merge request */ mr: boolean; /** the MR cell's width: its glyph, then "!iid+N" for a session that owns MRs (1 when no row has a link) */ mrW?: number; /** the ship track column (ci tr ma st): some row has one and the list is wide enough */ track?: boolean }
+
+/** The ship track cell: four glyphs, two spaces apart ("✓  ✓  ✓  ⏸"), under the header "ci tr ma st". */
+export const TRACK_W = 10;
+export const TRACK_LABEL = 'ci tr ma st';
+/** The title keeps at least this many columns: the track is dropped first when the list is narrow. */
+const TRACK_TITLE_MIN = 16;
+
+/** The row's track cell: its top MR's four stations, each measured into one column ("?" when wider). */
+export function trackCell(r: DashRow, c: Paint, stale: boolean): string {
+  const s = r.ship?.[0];
+  if (!s) return ' '.repeat(TRACK_W);
+  return s.track.map((x) => c(stale || x.tone === 'none' ? '90' : TONE_CODE[x.tone], cell(x.g, 1))).join('  ');
+}
 
 /** A glyph in a cell of `w` columns: measured, and one wider than its cell becomes "?". */
 function cell(g: string, w: number): string {
@@ -223,13 +244,14 @@ export function rowCols(rows: DashRow[], now?: number): RowCols {
     cols.ageW = Math.max(cols.ageW, visibleWidth(ageCell(r, plainPaint, { now })));
     if ((r.ci ? r.ci.view.tone : r.pr ? r.pr.tone : null) || r.links?.length) cols.mr = true;
     cols.mrW = Math.max(cols.mrW ?? 1, visibleWidth(mrCell(r, plainPaint, false)));
+    if (r.ship?.length) cols.track = true;
   }
   return cols;
 }
 
 /** The columns of a row that are not its title: dot, cursor, number, glyph, phase cell, age, MR column, one separator each and a right margin. */
 export function rowFixed(k: RowCols): number {
-  return 7 + k.numW + k.glyphW + k.ageW + (k.phaseW ? 1 + k.phaseW : 0) + (k.mr ? 1 + (k.mrW ?? 1) : 0);
+  return 7 + k.numW + k.glyphW + k.ageW + (k.phaseW ? 1 + k.phaseW : 0) + (k.mr ? 1 + (k.mrW ?? 1) : 0) + (k.track ? 1 + TRACK_W : 0);
 }
 
 /** The MR column: ✗ red · ● running or waiting · ✓ green · ⇡ on a merge train. */
@@ -295,7 +317,7 @@ export function rowLine(r: DashRow, selected: boolean, width: number, c: Paint, 
   const glyph = c(GLYPH_CODE[s.state] ?? '', cell(listGlyph(s), k.glyphW));
   // the lifecycle phase emoji, measured into its cell (no cell at all when phases are off)
   const phase = k.phaseW ? cell(s.phase?.emoji ?? '', k.phaseW) + ' ' : '';
-  const right = ' ' + padW(ageCell(r, c, o), k.ageW, true) + (k.mr ? ' ' + padW(mrCell(r, c, !!o.stale), k.mrW ?? 1) : '') + ' ';
+  const right = ' ' + padW(ageCell(r, c, o), k.ageW, true) + (k.mr ? ' ' + padW(mrCell(r, c, !!o.stale), k.mrW ?? 1) : '') + (k.track ? ' ' + trackCell(r, c, !!o.stale) : '') + ' ';
   const fixed = 3 + k.numW + 1 + k.glyphW + 1 + (k.phaseW ? k.phaseW + 1 : 0) + visibleWidth(right);
   const room = Math.max(4, width - fixed);
   let mid: string;
@@ -324,9 +346,25 @@ function listLines(items: Item[], ui: UiState, width: number, c: Paint, o: { kno
   const keys: Array<string | null> = [];
   let sel = 0;
   const cols = rowCols(items.flatMap((it) => (it.kind === 'row' ? [it.row] : [])), o.now);
+  // the track is the first column to go when the list is narrow
+  if (cols.track && width - rowFixed(cols) < TRACK_TITLE_MIN) cols.track = false;
+  let labelled = false;
   for (const it of items) {
     keys.push(it.kind === 'header' ? null : itemKey(it));
-    if (it.kind === 'header') lines.push(padW(' ' + c('1;90', clipW(it.label, width - 2)), width));
+    if (it.kind === 'header') {
+      const head = ' ' + c('1;90', clipW(it.label, width - 2));
+      // the first group heading carries the track's column names, over the track
+      if (cols.track && !labelled && it.label !== 'RELEASES (pinned)' && visibleWidth(head) + TRACK_LABEL.length + 2 <= width) {
+        labelled = true;
+        lines.push(padW(head, width - TRACK_LABEL.length) + c('90', TRACK_LABEL));
+      } else lines.push(padW(head, width));
+    } else if (it.kind === 'release') {
+      const isSel = ui.selectedId === itemKey(it);
+      if (isSel) sel = lines.length;
+      const code = o.stale ? '90' : it.tone ? TONE_CODE[it.tone] : '';
+      const text = clipW(strWidth(it.text) <= width - 4 || !it.short ? it.text : it.short, width - 4);
+      lines.push(padW(truncateVisible(' ' + (isSel ? c('1;36', '▸') : ' ') + ' ' + (code ? c(code, text) : text), width), width));
+    }
     else if (it.kind === 'fold') {
       const isSel = ui.selectedId === itemKey(it);
       if (isSel) sel = lines.length;
@@ -445,6 +483,29 @@ export function linkLines(r: DashRow, tw: number, c: Paint, focused: boolean, st
 }
 
 /**
+ * The SHIP block: one MR per entry, "!228 title (created by this session 15:41)" then its way out
+ * ("merged 16:02 ▸ train ✓ ▸ master f0caaff3 ✓ ▸ staging ⏸ approve:staging waiting"). Up to 3 MRs, 8 when focused.
+ */
+export function shipLines(r: DashRow, tw: number, c: Paint, focused: boolean, stale: boolean): string[] {
+  const ships = r.ship ?? [];
+  if (!ships.length) return [];
+  const links = new Map((r.links ?? []).map((l) => [l.key, l] as const));
+  const out = [c('1;90', 'SHIP') + c('90', ' · m jumps to the MR')];
+  const shown = ships.slice(0, focused ? 8 : 3);
+  for (const s of shown) {
+    const l = links.get(s.key);
+    const why = l ? ' (' + whyText(l.source, l.at) + ')' : '';
+    const head = '!' + s.iid + ' ';
+    const titleW = Math.max(4, tw - strWidth(head) - strWidth(why));
+    out.push(c('1', head) + clipW(sanitize(s.title).replace(/\s+/g, ' '), titleW) + c('90', why));
+    const tone = s.track.some((x) => x.tone === 'bad') ? 'bad' : s.onProduction ? 'ok' : null;
+    out.push('  ' + c(stale ? '90' : tone ? TONE_CODE[tone] : '', clipW(sanitize(s.text), tw - 2)));
+  }
+  if (ships.length > shown.length) out.push(c('90', '+' + (ships.length - shown.length) + ' more (→ shows up to 8)'));
+  return out.map((l) => truncateVisible(l, tw));
+}
+
+/**
  * The detail of a session, in a fixed order: state line (the phase emoji shows here only) · Wants (needs-you) · Last from
  * agent (takes the remaining height) · MR strip (2 lines; every CI line and the red log tail when the detail is focused) ·
  * meters · handoff next step (idle / done).
@@ -488,7 +549,8 @@ export function detailPane(r: DashRow | null, peek: PeekItem[], w: number, h: nu
       for (const l of o.ciLog.slice(-6)) tail.push(L(c('90', '│ ' + clipW(sanitize(l), tw - 2))));
     }
   }
-  tail.push(...linkLines(r, tw, c, !!o.focused, !!o.stale).map(L));
+  const ship = shipLines(r, tw, c, !!o.focused, !!o.stale);
+  tail.push(...(ship.length ? ship : linkLines(r, tw, c, !!o.focused, !!o.stale)).map(L));
   for (const l of infoLines(r).slice(0, o.focused ? 4 : 2)) tail.push(L(c('90', clipW(l, tw))));
   if ((s.state === 'idle' || s.state === 'done') && r.info?.handoff) {
     const hd = r.info.handoff;
@@ -851,6 +913,7 @@ export function layoutFrame(inp: LayoutInput, ui: UiState, size: Size, color = t
 
   const qset = new Set(queue.filter((e) => e.tab === 'agents').map((e) => e.id));
   const sel = ui.tab === 'agents' ? ctx.order.find((r) => r.s.id === ui.selectedId) ?? null : null;
+  const relLane = ui.tab === 'agents' && ui.selectedId?.startsWith(RELEASE_PREFIX) ? inp.glTab?.data.lanes?.[ui.selectedId.slice(RELEASE_PREFIX.length)] ?? null : null;
   const list = ui.tab === 'agents'
     ? (inp.items.length === 0 ? { lines: [c('90', ' no Claude Code sessions found')], sel: 0, keys: [null] as Array<string | null> } : listLines(inp.items, ui, lw, c, { known: ui.known, queue: qset, stale, now: inp.now, beside: split }))
     : glTab
@@ -872,6 +935,12 @@ export function layoutFrame(inp: LayoutInput, ui: UiState, size: Size, color = t
       graph = dd.graph;
       up = dd.lines;
     } else if (glItem?.kind === 'group' && glTab) up = glGroupDetail(glItem, glTab.data, w, upH, c);
+    else if (glItem?.kind === 'line' && glTab && laneOf(glTab.data, glItem.line)) {
+      const lv = laneOf(glTab.data, glItem.line)!;
+      const dd = laneDetail(lv, { w, h: upH, cursor: ui.focus === 'detail' && ctx.tree?.lane === lv.project ? treeCursor(ui, ctx) : null, c, now: inp.now, stale, hint: ui.focus === 'detail' ? undefined : '→ walks the lane · o opens the pipeline' });
+      detailKeys = dd.keys;
+      up = dd.lines;
+    }
     else up = glDetail(inp.glPeek, w, upH, c);
     if (!logH || !ui.glLog) return up;
     while (up.length < upH) up.push('');
@@ -886,7 +955,7 @@ export function layoutFrame(inp: LayoutInput, ui: UiState, size: Size, color = t
     ? pickerPane(ui, ctx, w, h, c)
     : ui.mrPick
     ? mrPickPane(ui, ctx, w, h, c)
-    : { lines: ui.tab === 'agents' ? detailPane(sel, inp.peek, w, h, c, { focused: ui.focus === 'detail', ciLog: inp.ciLog, stale }) : glDetailPane(w), entries: [] };
+    : { lines: ui.tab === 'agents' ? (relLane ? laneDetail(relLane, { w, h, cursor: null, c, now: inp.now, stale, hint: 'm / enter: this lane in the GitLab tab (o, y, m act there)' }).lines : detailPane(sel, inp.peek, w, h, c, { focused: ui.focus === 'detail', ciLog: inp.ciLog, stale })) : glDetailPane(w), entries: [] };
 
   const geo: Geometry = { cols, rows, tabRow: top.length - 1, tabs: tabPos, bodyY: top.length, bodyH: h, listW: null, detailX: null, listKeys: [], entries: [], overlay };
   let body: string[];

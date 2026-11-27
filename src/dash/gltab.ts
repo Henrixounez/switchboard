@@ -12,7 +12,9 @@ import { failedJobs, fmtDuration, isActive, median, type CiTone } from '../gitla
 import type { Job, Mr, Pipeline, PipelineNeeds, Stage } from '../gitlab/types.ts';
 import { formatAge } from '../render.ts';
 import { refKey, type GlTarget } from './gltarget.ts';
+import type { TestProgress } from './testprogress.ts';
 import { whyText, type LinkSource } from '../gitlab/links.ts';
+import type { LaneView } from './lane.ts';
 
 /** History needs this many samples before an ETA, a "vs usual" or a Δ is shown: fewer is noise. */
 export const MIN_SAMPLES = 5;
@@ -55,6 +57,10 @@ export interface GlTabData {
   masterReports: Record<string, boolean>;
   /** Project paths pinned in config (projects.<checkout>.gitlab.pinned): listed with 0 open MRs. */
   pinned?: string[];
+  /** The release lanes of the pinned projects that have a release profile (lane.ts), by project path. */
+  lanes?: Record<string, LaneView>;
+  /** Test-count progress of a job whose log is loaded (the log pane's cache), shown in its cell instead of the time-based %. */
+  testProgress?: (jobId: number) => TestProgress | null;
 }
 
 export const emptyHistory = (): GlHistory => ({ pipelines: {}, jobs: {}, trains: {} });
@@ -151,7 +157,12 @@ export function glItems(d: GlTabData, open: readonly string[] = []): GlItem[] {
   const pinned = new Set((d.pinned ?? []).map((p) => p.toLowerCase()));
   // a pinned project is listed even with no open MR and nothing read yet
   for (const p of [...mrs.map((m) => m.mr.projectPath), ...side.map(projectOf), ...(d.pinned ?? [])]) if (p && !projects.some((x) => x.toLowerCase() === p.toLowerCase())) projects.push(p);
-  const lineItem = (l: SectionLine): GlItem => ({ kind: 'line', key: l.ref ? refKey(l.ref) : null, line: l });
+  const lineItem = (l0: SectionLine): GlItem => {
+    // a failed job of a release chain turns the project's default-branch line red (the attention queue then lands on its lane)
+    const failed = l0.ref?.kind === 'master' ? d.lanes?.[l0.ref.id]?.lane.chainInFlight.find((j) => j.status === 'failed') : undefined;
+    const l: SectionLine = failed ? { ...l0, tone: 'bad', text: l0.text + '  ✗ ' + failed.job + ' failed', releaseFailed: failed.job } : l0;
+    return { kind: 'line', key: l.ref ? refKey(l.ref) : null, line: l };
+  };
   for (const p of projects) {
     const isPinned = pinned.has(p.toLowerCase());
     out.push({ kind: 'header', label: p.split('/').pop() || p, project: p, ...(isPinned ? { pinned: true } : {}) });
@@ -196,7 +207,7 @@ export function glTargets(items: GlItem[]): GlTarget[] {
     } else if (it.kind === 'group') {
       out.push({ key: it.key, ref: { kind: 'todos', id: it.key }, url: undefined, text: it.label + ' (' + it.count + ')', group: it.key });
     } else if (it.kind === 'line' && it.key && it.line.ref) {
-      out.push({ key: it.key, ref: it.line.ref, url: it.line.url, text: it.line.text, tone: it.line.tone, ...(it.parent ? { parent: it.parent } : {}) });
+      out.push({ key: it.key, ref: it.line.ref, url: it.line.url, text: it.line.text, tone: it.line.tone, ...(it.parent ? { parent: it.parent } : {}), ...(it.line.releaseFailed ? { releaseFailed: it.line.releaseFailed } : {}) });
     }
   }
   return out;
@@ -503,6 +514,12 @@ export interface TreeCtx {
   grid?: string[][][];
   /** Job keys ("job:<name>[@<child id>]") to what the log pane needs. */
   jobs?: Record<string, JobRef>;
+  /** A release lane (lane.ts), not an MR: its project. Enter / o on a line with a url opens it. */
+  lane?: string;
+  /** Lane lines whose MR a session owns: m jumps to it (session id). */
+  agents?: Record<string, string>;
+  /** Lane gates: y copies this (the play command) instead of the url. */
+  copies?: Record<string, { text: string; label: string }>;
 }
 
 /** The newest attempt's REST id of each job name. */

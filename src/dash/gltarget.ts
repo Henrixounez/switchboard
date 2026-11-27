@@ -16,6 +16,8 @@ export interface GlTarget {
   group?: string;
   /** A line inside an open group: the group's key (← folds it back). */
   parent?: string;
+  /** A pinned project's line whose release chain has a failed job (its name). */
+  releaseFailed?: string;
 }
 
 export const refKey = (r: SectionRef): string => r.kind + ':' + r.id;

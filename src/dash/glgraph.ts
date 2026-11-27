@@ -12,6 +12,7 @@ import { fmtDuration, type CiTone } from '../gitlab/session.ts';
 import type { Job, PipelineNeeds, Stage } from '../gitlab/types.ts';
 import { childStages, collapseShards, DONE, DOT, jobGlyph, jobSeconds, jobTone, shardOf, type GlMr, type GlTabData } from './gltab.ts';
 import { clipW, padW, strWidth, truncateVisible } from './text.ts';
+import { testProgressText, type TestProgress } from './testprogress.ts';
 
 /** A column is never narrower than this (room for "▸✓ test:unit:api…  ▰▰▱▱ 45%") nor wider than COL_MAX. */
 export const COL_MIN = 26;
@@ -55,10 +56,12 @@ export function progressBar(pct: number): string {
 
 /**
  * The right part of a running job's cell: "▰▰▱▱ 45%" against the median of its own green runs; "+3m" (amber) once past that
- * median; elapsed only ("3m") with fewer than PROGRESS_MIN_SAMPLES runs. Null when the job is not running.
+ * median; elapsed only ("3m") with fewer than PROGRESS_MIN_SAMPLES runs. Null when the job is not running. `tp`, the test count read
+ * from the job's log, wins over all of that: "▰▰▱▱ 94/231" (" ✘2" when some failed, tone bad).
  */
-export function progressCell(j: Pick<Job, 'name' | 'status' | 'startedAt'>, runs: JobRun[] | null | undefined, now: number): { text: string; tone: CellTone } | null {
+export function progressCell(j: Pick<Job, 'name' | 'status' | 'startedAt'>, runs: JobRun[] | null | undefined, now: number, tp?: TestProgress | null): { text: string; tone: CellTone } | null {
   if (j.status !== 'running') return null;
+  if (tp) return { text: progressBar(Math.round((tp.done / tp.total) * 100)) + ' ' + testProgressText(tp), tone: tp.failed ? 'bad' : 'wait' };
   const p = jobProgress(j, runs, now);
   if (p.elapsed === null) return null;
   if (p.overrun && p.median !== null) return { text: '+' + fmtDuration(p.elapsed - p.median), tone: 'amber' };
@@ -68,22 +71,22 @@ export function progressCell(j: Pick<Job, 'name' | 'status' | 'startedAt'>, runs
 
 const clean = (s: string) => sanitize(s).replace(/\s+/g, ' ').trim();
 
-function jobCell(j: Job, key: string, runs: JobRun[] | null, now: number): GCell {
-  const prog = progressCell(j, runs, now);
+function jobCell(j: Job, key: string, runs: JobRun[] | null, now: number, tp?: GlTabData['testProgress']): GCell {
+  const prog = progressCell(j, runs, now, j.status === 'running' && typeof j.id === 'number' ? tp?.(j.id) : null);
   const secs = jobSeconds(j, now);
   const right = prog ? prog.text : j.status === 'manual' ? 'manual' : j.status === 'skipped' ? 'skipped' : secs !== null ? fmtDuration(secs) : j.status;
   return { key, glyph: jobGlyph(j), name: clean(j.name), right, rightTone: prog?.tone, tone: jobTone(j), names: [j.name] };
 }
 
 /** One pipeline's stages as columns (retried attempts left out, empty stages skipped). */
-function columns(stages: Stage[], sfx: string, mrKey: string, open: readonly string[], runs: JobRun[] | null, now: number): GColumn[] {
+function columns(stages: Stage[], sfx: string, mrKey: string, open: readonly string[], runs: JobRun[] | null, now: number, tp?: GlTabData['testProgress']): GColumn[] {
   const out: GColumn[] = [];
   for (const s of stages) {
     const jobs = s.jobs.filter((j) => !j.retried);
     if (!jobs.length) continue;
     const cells: GCell[] = [];
     for (const x of collapseShards(jobs)) {
-      if (!('base' in x)) { cells.push(jobCell(x, 'job:' + x.name + sfx, runs, now)); continue; }
+      if (!('base' in x)) { cells.push(jobCell(x, 'job:' + x.name + sfx, runs, now, tp)); continue; }
       const key = 'shard:' + x.base + sfx;
       const bad = x.jobs.some((j) => j.status === 'failed' && !j.allowFailure);
       const glyph = bad ? '✗' : x.jobs.every((j) => j.status === 'success') ? '✓' : x.jobs.some((j) => j.status === 'running') ? '●' : '○';
@@ -91,7 +94,7 @@ function columns(stages: Stage[], sfx: string, mrKey: string, open: readonly str
       const dots = x.jobs.map((j) => DOT[j.status] ?? '○').join('') + '○'.repeat(Math.max(0, x.n - x.jobs.length));
       cells.push({ key, glyph, name: clean(x.base), right: fin + '/' + x.n, dots, tone: bad ? 'bad' : glyph === '✓' ? 'ok' : 'wait', names: x.jobs.map((j) => j.name) });
       if (open.includes(mrKey + ' ' + key)) {
-        for (const j of x.jobs) cells.push({ ...jobCell(j, 'job:' + j.name + sfx, runs, now), name: (shardOf(j.name)?.i ?? '?') + '/' + x.n, member: true });
+        for (const j of x.jobs) cells.push({ ...jobCell(j, 'job:' + j.name + sfx, runs, now, tp), name: (shardOf(j.name)?.i ?? '?') + '/' + x.n, member: true });
       }
     }
     out.push({ stage: clean(s.name), count: jobs.length, failed: jobs.some((j) => j.status === 'failed' && !j.allowFailure), cells });
@@ -104,13 +107,13 @@ export function graphBlocks(m: GlMr, d: GlTabData, open: readonly string[], now:
   const p = m.mr.pipeline;
   if (!p) return [];
   const runs = d.history.jobs[m.mr.projectPath] ?? null;
-  const blocks: GBlock[] = [{ title: null, columns: columns(p.stages, '', m.mr.key, open, runs, now), needs: m.needs && m.needs.pipelineId === p.id ? m.needs : null }];
+  const blocks: GBlock[] = [{ title: null, columns: columns(p.stages, '', m.mr.key, open, runs, now, d.testProgress), needs: m.needs && m.needs.pipelineId === p.id ? m.needs : null }];
   p.downstream.forEach((c, i) => {
     const jobs = typeof c.id === 'number' ? m.childJobs?.[c.id] ?? null : null;
     const text = clean('↳ child ' + (c.projectPath.split('/').pop() || c.projectPath) + (c.iid ? ' #' + c.iid : '') + ': ' + c.status + (jobs ? '' : ' (jobs not fetched)'));
     const tone: CiTone = c.status === 'failed' ? 'bad' : c.status === 'success' ? 'ok' : 'wait';
     const needs = typeof c.id === 'number' ? m.childNeeds?.[c.id] ?? null : null;
-    blocks.push({ title: { key: jobs ? null : 'child:' + i, text, tone }, columns: jobs ? columns(childStages(jobs), '@' + c.id, m.mr.key, open, d.history.jobs[c.projectPath] ?? runs, now) : [], needs: needs && needs.pipelineId === c.id ? needs : null });
+    blocks.push({ title: { key: jobs ? null : 'child:' + i, text, tone }, columns: jobs ? columns(childStages(jobs), '@' + c.id, m.mr.key, open, d.history.jobs[c.projectPath] ?? runs, now, d.testProgress) : [], needs: needs && needs.pipelineId === c.id ? needs : null });
   });
   return blocks;
 }

@@ -11,7 +11,7 @@ import { readFleetCache, readFleetEvents } from './cache.ts';
 import { readBeyond, readLot3Cursor, readSnoozes, takeOnce, updateDropped, writeLot3Cursor } from './lot3-cache.ts';
 import { gitlabProjects, projectFor, type GitlabProject } from './projects.ts';
 import { inQuietHours, inUtcWindow, isSnoozed, mergeCommandArgv, proofTokenDays, staleMrs, trainEtaSeconds } from './rules.ts';
-import { commandLine, fmtDuration } from './session.ts';
+import { commandLine, fmtDuration, heuristicVerdict } from './session.ts';
 import { refreshTabTitle } from './title-refresh.ts';
 import type { Fleet, FleetEvent, Mr } from './types.ts';
 
@@ -124,6 +124,17 @@ export async function processLot3Alerts(deps: Lot3Deps): Promise<Lot3Alert[]> {
         case 'todo-new': {
           const url = typeof e.url === 'string' ? e.url : undefined;
           await post({ event: e, kind: 'todo', mr: null, owner: null, open: url, title: 'GitLab: ' + String(e.action ?? 'todo').replace(/_/g, ' ') + (e.author ? ' by @' + String(e.author) : ''), message: (e.iid ? '!' + String(e.iid) + ' ' : '') + String(e.title ?? '') });
+          break;
+        }
+        case 'release-deployed':
+        case 'release-job-failed': {
+          // the release lane (lot 4): a gated chain reached its environment, or one of its jobs failed. Same quiet / snooze rules
+          const project = String(e.projectPath ?? '');
+          const name = project.split('/').pop() || project;
+          const url = typeof e.url === 'string' ? e.url : undefined;
+          const where = e.env === 'production' ? 'in production' : 'deployed to staging';
+          if (e.type === 'release-deployed') await post({ event: e, kind: 'release', mr: null, owner: null, open: url, snoozeKey: 'release:' + project, title: name + ' ' + String(e.version ?? '') + ' ' + where, message: String(e.job ?? 'deploy') + ' succeeded', sound: cfg.notifications.sounds.done });
+          else await post({ event: e, kind: 'release-failed', mr: null, owner: null, open: url, snoozeKey: 'release:' + project, title: name + ' ' + String(e.job ?? 'a release job') + ' failed', message: String(e.version ?? '') + ' → ' + String(e.env ?? '') + ' · ' + heuristicVerdict(typeof e.failureReason === 'string' ? e.failureReason : null).text, sound: cfg.notifications.sounds.failed });
           break;
         }
         case 'pipeline-started': {

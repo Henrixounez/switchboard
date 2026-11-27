@@ -1,0 +1,128 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { CAISSE, NOW, caisseGl, glData, traceLines } from './glgraph-fixture.ts';
+import { graphBlocks, progressCell } from '../src/dash/glgraph.ts';
+import { LogReader, type LogJob } from '../src/dash/logauto.ts';
+import { parseTestProgress, testProgressText } from '../src/dash/testprogress.ts';
+import type { TraceFollowResult } from '../src/gitlab/trace-follow.ts';
+
+// Test-count progress read from a job log (Playwright's list reporter, vitest's summary) and shown in the job's cell. The lines are
+// the real e2e log tail of fixtures/gitlab/trace-tail.real.txt (132 printed before 131, ✘ 164 and its retry 181), with the
+// header Playwright prints first, which that tail does not reach.
+
+const HEADER = 'Running 231 tests using 2 workers';
+const TAIL = traceLines('trace-tail.real.txt');
+const result = (n: number): string => TAIL.find((l) => new RegExp('\\s' + n + ' e2e/').test(l))!;
+const FAIL_164 = result(164);
+const FAIL_RETRY_181 = result(181);
+
+test('parse: done is the highest index seen, not a count, when two workers print out of order', () => {
+  const lines = [HEADER, result(130), result(132), result(131)];
+  assert.deepEqual(parseTestProgress(lines), { done: 132, total: 231, failed: 0 });
+  assert.deepEqual(parseTestProgress([HEADER, result(132)]), { done: 132, total: 231, failed: 0 }, 'a lone 132: 1 line, 132 done');
+  const whole = parseTestProgress([HEADER, ...TAIL])!;
+  assert.equal(whole.done, 194);
+  assert.ok(TAIL.filter((l) => /^\s*\S\s+\d+ e2e\//.test(l)).length < 194, 'the tail has fewer result lines than its top index');
+});
+
+test('parse: ✘ counts distinct indexes (a retry is a new index, a repeated line is not counted twice), and ✓ never counts', () => {
+  assert.match(FAIL_164, /✘/);
+  assert.match(FAIL_RETRY_181, /retry #1/);
+  assert.equal(parseTestProgress([HEADER, ...TAIL])!.failed, 2, 'the real tail: 164 and its retry 181');
+  assert.equal(parseTestProgress([HEADER, FAIL_164, FAIL_164, result(130)])!.failed, 1, 'the same index printed twice');
+  assert.equal(parseTestProgress([HEADER, result(130), result(131)])!.failed, 0);
+  assert.equal(parseTestProgress([HEADER, '  - 12 e2e/a.spec.ts:1:1 › skipped'])!.failed, 0, 'a skipped test is not a failure');
+  assert.equal(parseTestProgress([HEADER, '  × 12 e2e/a.spec.ts:1:1 › ascii failure'])!.failed, 1, 'the other failure mark');
+});
+
+test('parse: colour codes, erase codes, GitLab section markers and CR are stripped before reading', () => {
+  const lines = [
+    '\x1b[0K' + HEADER + '\x1b[0;m',
+    '\x1b[0K\x1b[31m' + FAIL_164 + '\x1b[39m\r',
+    'section_start:1795787741:step_script\r\x1b[0K\x1b[0K\x1b[36;1m' + result(173) + '\x1b[0;m',
+  ];
+  assert.deepEqual(parseTestProgress(lines), { done: 173, total: 231, failed: 1 });
+});
+
+test('parse: no total known (the log tail lost the header) or a total already passed gives null, so the cell keeps its time %', () => {
+  assert.equal(parseTestProgress(TAIL), null);
+  assert.equal(parseTestProgress([]), null);
+  assert.equal(parseTestProgress(['Running 100 tests using 2 workers', result(130)]), null, 'index 130 of 100');
+  assert.equal(parseTestProgress([HEADER, 'no test result yet']), null);
+});
+
+test('parse: a vitest summary gives done, total and failed; a vitest still running (no summary) gives null', () => {
+  const files = '\x1b[2m Test Files \x1b[22m \x1b[1m\x1b[32m3 passed\x1b[39m\x1b[22m\x1b[90m (5)\x1b[39m';
+  const tests = '\x1b[2m      Tests \x1b[22m \x1b[1m\x1b[31m12 failed\x1b[39m\x1b[22m\x1b[2m | \x1b[22m\x1b[1m\x1b[32m220 passed\x1b[39m\x1b[22m\x1b[90m (232)\x1b[39m';
+  assert.deepEqual(parseTestProgress([files, tests]), { done: 232, total: 232, failed: 12 });
+  assert.deepEqual(parseTestProgress([' Test Files  3 passed (5)']), { done: 3, total: 5, failed: 0 }, 'files alone');
+  assert.deepEqual(parseTestProgress(['      Tests  1 failed | 2 passed | 1 skipped (9)']), { done: 4, total: 9, failed: 1 });
+  assert.equal(parseTestProgress([' ✓ src/a.test.ts (12 tests) 80ms', ' ✓ src/b.test.ts (3 tests) 20ms']), null);
+});
+
+test('testProgressText: "94/231", then " ✘2" once something failed', () => {
+  assert.equal(testProgressText({ done: 94, total: 231, failed: 0 }), '94/231');
+  assert.equal(testProgressText({ done: 94, total: 231, failed: 2 }), '94/231 ✘2');
+});
+
+test('progressCell: the test count wins over the time %, red once a test failed; without it (or off a running job) the old cell', () => {
+  const j = { name: 'test:e2e 1/6', status: 'running' as const, startedAt: NOW - 125_000 };
+  assert.deepEqual(progressCell(j, null, NOW, { done: 94, total: 231, failed: 0 }), { text: '▰▰▱▱ 94/231', tone: 'wait' });
+  assert.deepEqual(progressCell(j, null, NOW, { done: 94, total: 231, failed: 2 }), { text: '▰▰▱▱ 94/231 ✘2', tone: 'bad' });
+  assert.equal(progressCell(j, null, NOW, { done: 231, total: 231, failed: 0 })!.text, '▰▰▰▰ 231/231');
+  assert.deepEqual(progressCell(j, null, NOW, null), { text: fmtElapsed(), tone: 'wait' }, 'null: elapsed time as before');
+  assert.deepEqual(progressCell(j, null, NOW), { text: fmtElapsed(), tone: 'wait' });
+  assert.equal(progressCell({ ...j, status: 'success' }, null, NOW, { done: 94, total: 231, failed: 0 }), null);
+});
+
+function fmtElapsed(): string { return progressCell({ name: 'x', status: 'running', startedAt: NOW - 125_000 }, null, NOW)!.text; }
+
+test('graph: a running job whose log is loaded shows its count in the cell; a finished job is not asked, and without the hook the old text', () => {
+  const asked: number[] = [];
+  const d = glData([caisseGl()], { testProgress: (id) => { asked.push(id); return { done: 94, total: 231, failed: 2 }; } });
+  const cells = graphBlocks(d.mrs[0], d, [], NOW)[0].columns.flatMap((c) => c.cells);
+  const cov = cells.find((c) => c.key === 'job:test:unit:desktop:coverage')!;
+  assert.equal(cov.right, '▰▰▱▱ 94/231 ✘2');
+  assert.equal(cov.rightTone, 'bad');
+  const done = cells.find((c) => c.key === 'job:gate:mr-proof')!;
+  assert.doesNotMatch(done.right!, /\//, 'a finished job shows no count');
+  assert.ok(asked.length > 0);
+  assert.equal(asked.length, cells.filter((c) => c.right?.includes('94/231')).length, 'asked once per running job, never for a finished one');
+  const old = graphBlocks(d.mrs[0], glData([caisseGl()]), [], NOW)[0].columns.flatMap((c) => c.cells).find((c) => c.key === 'job:test:unit:desktop:coverage')!;
+  assert.doesNotMatch(old.right!, /231/);
+});
+
+// --- LogReader.progress ------------------------------------------------------------------------------------------------------
+
+function reader() {
+  const calls: Array<(r: TraceFollowResult) => void> = [];
+  const clock = { now: 1_000_000 };
+  const r = new LogReader({ now: () => clock.now, fetch: () => new Promise<TraceFollowResult>((res) => { calls.push(res); }), changed: () => {} });
+  return { r, calls, clock };
+}
+const job = (id: number): LogJob => ({ jobId: id, projectPath: CAISSE });
+const ok = (lines: string[], total: number, changed = true): TraceFollowResult => ({ throttled: false, retryInMs: 0, result: null, value: { lines, totalBytes: total, changed, truncated: false } });
+const tick = () => new Promise<void>((res) => setImmediate(res));
+
+test('LogReader.progress: null before the read, the parsed value after, the same object while the lines are unchanged, a new one when they change', async () => {
+  const { r, calls, clock } = reader();
+  assert.equal(r.progress(7), null, 'never shown');
+  r.pump(job(7), true);
+  assert.equal(r.progress(7), null, 'loading');
+  calls[0](ok([HEADER, result(130), result(131)], 500));
+  await tick();
+  const first = r.progress(7);
+  assert.deepEqual(first, { done: 131, total: 231, failed: 0 });
+  assert.equal(r.progress(7), first, 'memoised: the same object, not a new parse');
+  clock.now += 60_000;
+  r.pump(job(7), true);
+  calls[1](ok([], 500, false)); // nothing new
+  await tick();
+  assert.equal(r.progress(7), first, 'an unchanged read keeps it');
+  clock.now += 60_000;
+  r.pump(job(7), true);
+  calls[2](ok([HEADER, result(130), result(131), FAIL_164], 700));
+  await tick();
+  assert.deepEqual(r.progress(7), { done: 164, total: 231, failed: 1 }, 'new lines, new value');
+  assert.equal(r.progress(8), null, 'another job');
+});

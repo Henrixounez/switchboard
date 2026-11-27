@@ -1,6 +1,7 @@
 import type { TraceFollowResult } from '../gitlab/trace-follow.ts';
 import { treeCursor, type DashCtx, type UiState } from './keys.ts';
 import { LOG_FOLLOW_MS, type LogData } from './logpane.ts';
+import { parseTestProgress, type TestProgress } from './testprogress.ts';
 
 /**
  * Auto-show of the job-log pane and the reads behind it, free of I/O and of timers: the caller passes the clock and the
@@ -58,6 +59,8 @@ interface Entry {
   inflight: boolean;
   /** Whether the job was running or pending when that read was sent: a job that finished since gets one last read. */
   live: boolean;
+  /** parseTestProgress of `lines`, kept while that same array is the one cached (a draw runs every second, the log has 1000 lines). */
+  tp?: { lines: readonly string[]; value: TestProgress | null };
 }
 
 const LOADING: LogData = { lines: [], totalBytes: 0, truncated: false, fetchedAt: null, error: null, loading: true };
@@ -77,6 +80,14 @@ export class LogReader {
 
   /** What the pane shows for a job (null before the first pump). */
   data(jobId: number): LogData | null { return this.cache.get(jobId)?.data ?? null; }
+
+  /** Test-count progress of a job whose log is cached (null before the first read, or when the log shows none). Parsed once per read that changed the lines. */
+  progress(jobId: number): TestProgress | null {
+    const e = this.cache.get(jobId);
+    if (!e) return null;
+    if (!e.tp || e.tp.lines !== e.data.lines) e.tp = { lines: e.data.lines, value: parseTestProgress(e.data.lines) };
+    return e.tp.value;
+  }
 
   get size(): number { return this.cache.size; }
 

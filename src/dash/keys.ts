@@ -10,7 +10,7 @@ import { landOn, landOnGl, nextInQueue, type AttentionEntry, type Tab } from './
 import type { TreeCtx } from './gltab.ts';
 import { gridMove } from './glgraph.ts';
 import { reduceLog, takeKeys, type LogKey, type LogPane } from './logpane.ts';
-import type { DashRow } from './view.ts';
+import { RELEASE_PREFIX, type DashRow } from './view.ts';
 import { canReply, channelRequest } from './channel.ts';
 
 /** A mouse report (SGR 1006): 0-based cell, `press` is the left button, `other` is any other button, motion or a modified click. */
@@ -175,6 +175,8 @@ export type Action =
   | { t: 'snooze'; id: string; mode: 'time' | 'change' }
   | { t: 'link'; id: string; kind: 'open' | 'copy-url' }
   | { t: 'gl-link'; kind: 'open' | 'copy-url'; url: string; label: string }
+  /** Put a text on the clipboard (a lane gate's play command): nothing runs it. */
+  | { t: 'copy'; text: string; label: string }
   | { t: 'write'; id: string; kind: WriteKind; arg: string | null }
   | { t: 'phase'; id: string; arg: string }
   | { t: 'rename'; id: string; name: string }
@@ -272,11 +274,21 @@ export function itemKeys(ui: UiState, ctx: DashCtx): Array<{ key: string; label:
   if (ui.tab === 'gitlab') {
     const t = ctx.gl.find((x) => x.key === ui.glSel);
     if (ui.glLog?.focus) return [{ key: 'f', label: ui.glLog.follow ? 'unfollow' : 'follow' }, { key: '/', label: 'search' }, { key: '←', label: 'close' }];
+    if (ui.focus === 'detail' && ctx.tree?.lane) {
+      const cur = treeCursor(ui, ctx) ?? '';
+      if (ctx.tree.copies?.[cur]) return [{ key: 'o', label: 'open job' }, { key: 'y', label: 'copy play command' }];
+      const keys: Array<{ key: string; label: string }> = [];
+      if (ctx.tree.jobs?.[cur]) keys.push({ key: 'v', label: 'log' });
+      if (ctx.tree.agents?.[cur]) keys.push({ key: 'm', label: agentLabel(ctx, ctx.tree.agents[cur]) });
+      if (ctx.tree.urls[cur]) keys.push({ key: 'o', label: 'open' });
+      return keys.slice(0, 3);
+    }
     if (t?.mr && ui.focus === 'detail') return [...(t.mr.red ? [{ key: 's', label: t.mr.agentId ? 'brief → agent' : 'copy brief' }] : []), { key: 'v', label: ui.glLog ? 'log keys' : 'log' }, { key: 'o', label: ctx.tree?.jobs?.[treeCursor(ui, ctx) ?? ''] ? 'open job' : 'open' }].slice(0, 3);
     if (t?.mr) return [...(t.mr.red ? [{ key: 's', label: t.mr.agentId ? 'brief → agent' : 'copy brief' }] : []), ...(t.mr.agentId ? [{ key: 'm', label: agentLabel(ctx, t.mr.agentId) }] : []), { key: 'y', label: 'copy url' }, { key: 'o', label: 'open' }].slice(0, 3);
     if (t?.group) return [{ key: '→', label: 'open' }];
     return t?.url ? [{ key: 'o', label: 'open' }, { key: 'y', label: 'copy url' }] : [];
   }
+  if (ui.selectedId?.startsWith(RELEASE_PREFIX)) return [{ key: 'm', label: 'release lane' }];
   const r = ctx.order.find((x) => x.s.id === ui.selectedId);
   // the focused Wants block of a session with a channel: its confirm keys, and nothing else
   if (ui.focus === 'detail' && canReply(r)) return channelRequest(r) ? [{ key: 'a', label: 'allow' }, { key: 'd', label: 'deny' }, { key: 'r', label: 'reply' }] : [{ key: 'r', label: 'reply' }];
@@ -452,6 +464,7 @@ export function reduceDash(ui0: UiState, key: Key, ctxIn: DashCtx | DashRow[], n
         if (t?.group) return { ui: { ...cleared, glOpen: toggle(ui.glOpen, t.group) }, action: null };
         return runCmd('focus', cleared, ctx, null);
       }
+      if (ui.selectedId?.startsWith(RELEASE_PREFIX)) return toLane(cleared, ctx, ui.selectedId.slice(RELEASE_PREFIX.length));
       return { ui: { ...cleared, known: landOn(ui.known, sel) }, action: sel ? { t: 'focus', id: sel.s.id } : null };
     case 'backspace':
     case 'clear': return { ui: cleared, action: null };
@@ -613,6 +626,14 @@ const goMr = (ui: UiState, t: GlTarget): UiState => ({ ...ui, tab: 'gitlab', foc
  * goes back, since each side points at the other.
  */
 function jump(ui: UiState, ctx: DashCtx): Reduced {
+  if (ui.tab === 'agents' && ui.selectedId?.startsWith(RELEASE_PREFIX)) return toLane(ui, ctx, ui.selectedId.slice(RELEASE_PREFIX.length));
+  if (ui.tab === 'gitlab' && ui.focus === 'detail' && ctx.tree?.lane) {
+    const cur = treeCursor(ui, ctx);
+    const sid = cur ? ctx.tree.agents?.[cur] : undefined;
+    if (!sid) return { ui: { ...ui, flash: 'm: on a commit whose MR a session owns, jumps to that session' }, action: null };
+    if (!ctx.order.some((r) => r.s.id === sid) && !ctx.visible.some((r) => r.s.id === sid)) return { ui: { ...ui, flash: 'm: that session is not listed (archived? show archived from the ? menu)' }, action: null };
+    return { ui: { ...reveal({ ...ui, glLog: null }, sid, ctx), flash: '→ ' + agentLabel(ctx, sid) }, action: null };
+  }
   if (ui.tab === 'gitlab') {
     const t = ctx.gl.find((x) => x.key === ui.glSel);
     if (!t?.mr) return { ui: { ...ui, flash: 'm: on an MR row (or one of its jobs), jumps to the session that owns it' }, action: null };
@@ -630,6 +651,14 @@ function jump(ui: UiState, ctx: DashCtx): Reduced {
   }
   if (targets.length === 1) return { ui: { ...goMr(ui, targets[0]), flash: '→ ' + glLabel(targets[0]) + ' (m goes back to ' + r.s.number + ')' }, action: null };
   return { ui: { ...ui, flash: null, mrPick: { id: r.s.id, keys: targets.map((t) => t.key), at: targets[0].key } }, action: null };
+}
+
+/** A pinned project's release line (Agents) -> its default-branch line in the GitLab tab, whose detail is the lane. */
+function toLane(ui: UiState, ctx: DashCtx, project: string): Reduced {
+  const p = project.toLowerCase();
+  const t = ctx.gl.find((x) => (x.ref.kind === 'master' || x.ref.kind === 'project') && x.ref.id.toLowerCase() === p);
+  if (!t) return { ui: { ...ui, flash: 'the GitLab tab has no line for ' + project + ' yet' }, action: null };
+  return { ui: { ...ui, tab: 'gitlab', focus: 'list', glSel: t.key, glTree: null, glLog: null, flash: '→ ' + glLabel(t) + ' release lane (→ walks it)', known: landOnGl(ui.known, t) }, action: null };
 }
 
 /** Every key while the MR picker is open: ↑↓ / j k move, a digit picks that line, enter goes, esc (or m) closes. */
@@ -683,10 +712,19 @@ export function runCmd(cmd: Cmd, ui: UiState, ctx: DashCtx, ch: string | null): 
     // in the job tree, o, y and enter act on the job under the cursor ("enter = go there": for a job, there is the job). A job
     // with no link yet says so rather than opening the MR; a shard line or the MR row (list focus) keeps the MR's behaviour.
     const cur = ui.focus === 'detail' && (cmd === 'open' || cmd === 'copy-url' || cmd === 'focus') ? treeCursor(ui, ctx) : null;
+    // a release lane's gate: y copies the play command (never runs it); its other lines open their commit, MR or job
+    if (cur && cmd === 'copy-url' && ctx.tree?.copies?.[cur]) {
+      const cp = ctx.tree.copies[cur];
+      return { ui, action: { t: 'copy', text: cp.text, label: cp.label } };
+    }
+    if (cur && ctx.tree?.lane && !ctx.tree.jobs?.[cur]) {
+      const url = ctx.tree.urls[cur];
+      return url ? { ui, action: { t: 'gl-link', kind: cmd === 'copy-url' ? 'copy-url' : 'open', url, label: cur.replace(/^c:[sp]:(.{8}).*/, 'commit $1').replace(/^pos:/, '') } } : { ui: { ...ui, flash: 'no link on this line' }, action: null };
+    }
     if (cur && ctx.tree?.jobs?.[cur]) {
       const jobUrl = ctx.tree.urls[cur];
       if (!jobUrl) return { ui: { ...ui, flash: 'no link for ' + cur.replace(/^job:/, 'job ') + ' yet (the watcher has not read this pipeline\'s jobs)' }, action: null };
-      return { ui, action: { t: 'gl-link', kind: cmd === 'copy-url' ? 'copy-url' : 'open', url: jobUrl, label: cur.replace(/^job:/, 'job ') } };
+      return { ui, action: { t: 'gl-link', kind: cmd === 'copy-url' ? 'copy-url' : 'open', url: jobUrl, label: ctx.tree.lane ? 'job ' + ctx.tree.jobs[cur].name : cur.replace(/^job:/, 'job ') } };
     }
     // enter on an MR: its agent's Terminal tab when a session is on its branch, else the browser
     if (cmd === 'focus' && t?.mr?.agentId) return { ui: { ...ui, known: landOnGl(ui.known, t) }, action: { t: 'focus', id: t.mr.agentId } };

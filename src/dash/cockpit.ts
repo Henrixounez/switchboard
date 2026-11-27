@@ -5,6 +5,7 @@
 import { glLabel, tabTargets, type GlTarget } from './gltarget.ts';
 import { glItems, glTargets, treeCtx, type GlItem, type GlTabData } from './gltab.ts';
 import { graphBlocks, graphGrid } from './glgraph.ts';
+import { laneTreeCtx, releaseLine } from './lane.ts';
 import type { DashCtx } from './keys.ts';
 import type { SectionLine } from '../gitlab/lot3.ts';
 import { IDLE_FOLD_OVER, itemKey, layoutItems, selectableRows, type DashRow, type Item } from './view.ts';
@@ -104,7 +105,7 @@ export function attentionQueue(rows: DashRow[], known: Record<string, string>, g
   push('unseen-failed', rows.filter((r) => (r.s.state === 'failed' || r.s.state === 'stuck') && isUnseen(known, r)).sort((a, b) => b.s.since - a.s.since), (r) => r.s.state + ': ' + plainTitle(r));
   push('unseen-done', rows.filter((r) => r.s.state === 'done' && isUnseen(known, r)).sort((a, b) => b.s.since - a.s.since), (r) => 'done: ' + plainTitle(r));
   push('cold', rows.filter((r) => (r.s.state === 'idle' || r.s.state === 'done') && !!r.info?.handoff?.nextStep && r.coldInMs != null && r.coldInMs <= COLD_SOON_MS).sort((a, b) => (a.coldInMs ?? 0) - (b.coldInMs ?? 0)), (r) => 'going cold: ' + plainTitle(r));
-  for (const t of gl) if (t.ref.kind === 'master' && t.tone === 'bad') out.push({ kind: 'red-master', tab: 'gitlab', id: t.key, label: 'red ' + (t.ref.id.split('/').pop() || t.ref.id) + ' master' });
+  for (const t of gl) if (t.ref.kind === 'master' && t.tone === 'bad') out.push({ kind: 'red-master', tab: 'gitlab', id: t.key, label: t.releaseFailed ? (t.ref.id.split('/').pop() || t.ref.id) + ' release: ' + t.releaseFailed + ' failed' : 'red ' + (t.ref.id.split('/').pop() || t.ref.id) + ' master' });
   return out;
 }
 
@@ -237,12 +238,22 @@ export function keyContext(drawn: DashCtx | null, rebuild: () => DashCtx): DashC
  * The "/" filter belongs to the Agents list: the GitLab tab's targets are all its lines.
  */
 export function buildFrame(rows: DashRow[], gitlab: SectionLine[] | undefined, ui: FrameState & { glOpen?: string[]; glSel?: string | null }, now: number, prev: ListSnapshot | null, glData?: GlTabData | null): { av: AgentsView; ctx: DashCtx; glItems: GlItem[] | null } {
-  const av = agentsView(rows, ui, now, prev);
+  let av = agentsView(rows, ui, now, prev);
+  // the pinned projects' release lines close the Agents list (not while a filter narrows it)
+  const lanes = glData?.lanes;
+  if (lanes && !ui.filter?.q.trim()) {
+    const rel = (glData?.pinned ?? Object.keys(lanes)).filter((p) => lanes[p]).map((p): Item => ({ kind: 'release', project: p, ...releaseLine(lanes[p], now) }));
+    if (rel.length) av = { ...av, items: [...av.items, { kind: 'header', label: 'RELEASES (pinned)', count: rel.length }, ...rel], nav: [...av.nav, ...rel.map(itemKey)] };
+  }
   // the GitLab tab: MR rows, master, collapsed groups (glData from the runner); the flat section lines without it
   const items = glData ? glItems(glData, ui.glOpen ?? []) : null;
   const all = items ? glTargets(items) : tabTargets(gitlab);
   const selMr = items && ui.glSel ? items.find((it) => it.kind === 'mr' && it.key === ui.glSel) : undefined;
-  const tree = selMr?.kind === 'mr' && glData ? { ...treeCtx(selMr.m, glData, ui.glOpen ?? [], now), grid: graphGrid(graphBlocks(selMr.m, glData, ui.glOpen ?? [], now)) } : null;
+  // a pinned project's default-branch line: its release lane is the detail, and the cursor walks its lines
+  const selLine = items && ui.glSel && !selMr ? items.find((it) => it.kind === 'line' && it.key === ui.glSel) : undefined;
+  const laneRef = selLine?.kind === 'line' && (selLine.line.ref?.kind === 'master' || selLine.line.ref?.kind === 'project') ? selLine.line.ref.id : null;
+  const lane = laneRef ? glData?.lanes?.[laneRef] : undefined;
+  const tree = selMr?.kind === 'mr' && glData ? { ...treeCtx(selMr.m, glData, ui.glOpen ?? [], now), grid: graphGrid(graphBlocks(selMr.m, glData, ui.glOpen ?? [], now)) } : lane ? laneTreeCtx(lane, now) : null;
   const queue = attentionQueue(av.visible, ui.known, all);
   const idleFoldable = ui.group === 'state' && !ui.filter?.q.trim() && av.visible.filter((r) => r.s.state === 'idle' && !r.pinned).length > IDLE_FOLD_OVER;
   return { av, ctx: { order: av.order, nav: av.nav, visible: av.visible, gl: all, queue, idleFoldable, tree }, glItems: items };

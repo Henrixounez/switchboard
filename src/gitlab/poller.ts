@@ -5,7 +5,8 @@ import { fetchFleet, fetchJob, fetchMrState, fetchPipelineJobs, fetchTestReport,
 import { appendFleetEvents, mergeReport, readDashAlive, readFleetCache, readFocus, readKick, setFocus, writeFleetCache, writeJobs, writeTrace, writeTraceLog, type FleetCache } from './cache.ts';
 import { afterFleet, type Lot2Deps } from './extras.ts';
 import { afterFleetLot3, readTrainHeads } from './lot3.ts';
-import { pendingMerge } from './lot3-cache.ts';
+import { pendingMerge, readBeyond } from './lot3-cache.ts';
+import { releaseBusy, releaseTick } from './release-watch.ts';
 import { carryForward, diffFleet } from './diff.ts';
 import type { ApiResult, GlabDeps } from './glab.ts';
 import type { CiStatus, Fleet, FleetEvent } from './types.ts';
@@ -64,7 +65,7 @@ export class GitlabPoller {
     if (c?.holdUntil && now < c.holdUntil && c.status === 'auth') return false;
     const kick = readKick();
     const dash = readDashAlive();
-    return fleetActive(c?.fleet ?? null) || pendingMerge(now) || readFocus() !== null || (kick !== null && now - kick < KICK_WINDOW_MS) || (dash !== null && now - dash < DASH_ALIVE_MS);
+    return fleetActive(c?.fleet ?? null) || pendingMerge(now) || releaseBusy(now) || readFocus() !== null || (kick !== null && now - kick < KICK_WINDOW_MS) || (dash !== null && now - dash < DASH_ALIVE_MS);
   }
 
   /** Does whatever is due. Never throws. */
@@ -147,7 +148,7 @@ export class GitlabPoller {
     const events = await this.enrich(diffFleet(prev, next), prev, next);
     appendFleetEvents(events, this.cfg.eventsKeep);
     const rateHold = got.result.rateLimitRemaining !== null && got.result.rateLimitRemaining < 10 ? got.result.holdUntil : null;
-    let interval = (fleetActive(next) || pendingMerge(now) ? this.cfg.activeSeconds : this.cfg.idleSeconds) * 1000;
+    let interval = (fleetActive(next) || pendingMerge(now) || releaseBusy(now) ? this.cfg.activeSeconds : this.cfg.idleSeconds) * 1000;
     if (kick !== null && now - kick < KICK_WINDOW_MS) interval = Math.min(interval, KICK_INTERVAL_MS);
     writeFleetCache({
       fetchedAt: now,
@@ -182,7 +183,21 @@ export class GitlabPoller {
       logError('gitlab-lot3', e);
       return null;
     });
-    if (stopped3) this.failed(readFleetCache(), stopped3, now);
+    if (stopped3) {
+      this.failed(readFleetCache(), stopped3, now);
+      return true;
+    }
+    // the release lanes of pinned projects (lots 2 and 4): their own small read budget, after everything else
+    try {
+      const pinned = projects.filter((p) => p.cfg.pinned === true).map((p) => p.projectPath);
+      if (pinned.length) {
+        const rel = await releaseTick({ glab: this.glab, now, pinned, beyond: readBeyond() });
+        appendFleetEvents(rel.events, this.cfg.eventsKeep);
+        if (rel.stopped) this.failed(readFleetCache(), rel.stopped, now);
+      }
+    } catch (e) {
+      logError('gitlab-release', e);
+    }
     return true;
   }
 
