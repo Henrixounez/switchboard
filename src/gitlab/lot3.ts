@@ -180,12 +180,25 @@ export async function afterFleetLot3(o: { glab: GlabDeps; now: number; prev: Fle
     const implicit = implicitMasters(next.mrs, projects);
     for (const t of implicit) {
       const b: BeyondEntry = beyond[t.projectPath] ?? {};
-      if (budget.reads >= 4 || (b.master && b.master.ref === t.ref && now - b.master.fetchedAt <= MASTER_MAX_AGE)) continue;
-      budget.reads++;
-      const r = await fetchMasterPipelines(t.projectPath, glab, t.ref);
-      if (r.value) patchBeyond(t.projectPath, { master: { fetchedAt: now, ref: t.ref, pipelines: r.value } });
-      else if (stop(r.result)) return r.result;
-      else patchBeyond(t.projectPath, { master: { fetchedAt: now, ref: t.ref, pipelines: b.master?.ref === t.ref ? b.master.pipelines : [] } });
+      if (budget.reads < 4 && !(b.master && b.master.ref === t.ref && now - b.master.fetchedAt <= MASTER_MAX_AGE)) {
+        budget.reads++;
+        const r = await fetchMasterPipelines(t.projectPath, glab, t.ref);
+        if (r.value) patchBeyond(t.projectPath, { master: { fetchedAt: now, ref: t.ref, pipelines: r.value } });
+        else if (stop(r.result)) return r.result;
+        else patchBeyond(t.projectPath, { master: { fetchedAt: now, ref: t.ref, pipelines: b.master?.ref === t.ref ? b.master.pipelines : [] } });
+      }
+    }
+    // the progress of a running job needs its green runs, whether or not the project has a gitlab block (it was read for configured
+    // ones only): after every master read, so the budget goes to the verdict first
+    for (const t of implicit) {
+      const b: BeyondEntry = beyond[t.projectPath] ?? {};
+      if (budget.reads < 4 && (!b.jobHistory || now - b.jobHistory.fetchedAt > JOB_HISTORY_MAX_AGE)) {
+        budget.reads++;
+        const r = await fetchJobHistory(t.projectPath, glab);
+        if (r.value) patchBeyond(t.projectPath, { jobHistory: { fetchedAt: now, runs: r.value } });
+        else if (stop(r.result)) return r.result;
+        else patchBeyond(t.projectPath, { jobHistory: { fetchedAt: now, runs: b.jobHistory?.runs ?? [] } });
+      }
     }
     for (const p of projects) {
       const b: BeyondEntry = beyond[p.projectPath] ?? {};

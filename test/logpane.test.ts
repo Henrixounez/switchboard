@@ -339,6 +339,18 @@ test('logPaneLines: empty and loading placeholders', () => {
   assert.equal(empty.length, 4);
 });
 
+test('logPaneLines: a job that has not started says "waiting for log…" (a 404 or an empty read is not a failure); once there are lines they show', () => {
+  const waiting = { running: false, waiting: true };
+  for (const d of [data([]), data([], { error: 'log read failed (HTTP 404)' }), data([], { loading: true, fetchedAt: null })]) {
+    const out = logPaneLines(pane(), d, 80, 4, 5000, plain, waiting);
+    assert.match(out[0], /waiting for log…/);
+    assert.ok(out[1].startsWith('waiting for log…'));
+    assert.doesNotMatch(out.join('\n'), /HTTP 404|reading|empty log/);
+  }
+  assert.doesNotMatch(logPaneLines(pane(), data(['started']), 80, 4, 5000, plain, waiting).join('\n'), /waiting for log/);
+  assert.match(logPaneLines(pane(), data([], { error: 'log read failed (HTTP 404)' }), 80, 4, 5000, plain, { running: false })[0], /HTTP 404/, 'a started job keeps its error');
+});
+
 test('reduceLog: typing scrolls to a first match that is off screen, wrapping to the top when none is below', () => {
   const lines = numbered().map((l, i) => (i === 12 ? l + ' uniq' : l));
   const p = typed(reduceLog(pane(), ch('/'), lines, 20).pane as LogPane, lines, 20, 'uniq');

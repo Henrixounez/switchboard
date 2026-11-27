@@ -8,7 +8,7 @@ export type CiStatus =
   | 'success' | 'failed' | 'canceled' | 'skipped' | 'manual' | 'scheduled' | 'unknown';
 
 export interface Job {
-  /** REST only: the GraphQL fleet query does not select job ids. */
+  /** Numeric build id (REST "id", GraphQL gid "gid://gitlab/Ci::Build/N"). Null in a fleet cached before the query selected it. */
   id: number | null;
   name: string;
   stage: string;
@@ -23,6 +23,7 @@ export interface Job {
   manual: boolean;
   /** REST only (failure_reason, e.g. "script_failure"). */
   failureReason: string | null;
+  /** REST web_url; GraphQL: the MR's instance origin + the job's webPath. */
   webUrl: string | null;
 }
 

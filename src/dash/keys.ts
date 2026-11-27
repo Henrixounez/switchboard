@@ -261,7 +261,7 @@ export function itemKeys(ui: UiState, ctx: DashCtx): Array<{ key: string; label:
   if (ui.tab === 'gitlab') {
     const t = ctx.gl.find((x) => x.key === ui.glSel);
     if (ui.glLog?.focus) return [{ key: 'f', label: ui.glLog.follow ? 'unfollow' : 'follow' }, { key: '/', label: 'search' }, { key: 'esc', label: 'close' }];
-    if (t?.mr && ui.focus === 'detail') return [...(t.mr.red ? [{ key: 's', label: t.mr.agentId ? 'brief → agent' : 'copy brief' }] : []), { key: 'v', label: ui.glLog ? 'log here' : 'log' }, { key: 'o', label: 'open' }].slice(0, 3);
+    if (t?.mr && ui.focus === 'detail') return [...(t.mr.red ? [{ key: 's', label: t.mr.agentId ? 'brief → agent' : 'copy brief' }] : []), { key: 'v', label: ui.glLog ? 'log here' : 'log' }, { key: 'o', label: ctx.tree?.jobs?.[treeCursor(ui, ctx) ?? ''] ? 'open job' : 'open' }].slice(0, 3);
     if (t?.mr) return [...(t.mr.red ? [{ key: 's', label: t.mr.agentId ? 'brief → agent' : 'copy brief' }] : []), { key: 'y', label: 'copy url' }, { key: 'o', label: 'open' }].slice(0, 3);
     if (t?.group) return [{ key: '→', label: 'open' }];
     return t?.url ? [{ key: 'o', label: 'open' }, { key: 'y', label: 'copy url' }] : [];
@@ -287,7 +287,11 @@ export function menuEntries(ui: UiState, ctx: DashCtx): MenuEntry[] {
     if (t?.mr) {
       const bang = glLabel(t);
       const agent = !!t.mr.agentId;
-      e(agent ? "go to its agent's Terminal tab" : 'open ' + bang + ' in the browser (no agent on its branch)', 'focus', 'enter');
+      // the cursor sits on a job of the detail: o, y and enter act on that job
+      const cur = ui.focus === 'detail' ? treeCursor(ui, ctx) : null;
+      const onJob = !!(cur && ctx.tree?.jobs?.[cur]);
+      if (onJob) e('open the job under the cursor in the browser', 'focus', 'enter');
+      else e(agent ? "go to its agent's Terminal tab" : 'open ' + bang + ' in the browser (no agent on its branch)', 'focus', 'enter');
       if (t.mr.red) e('copy the failure brief of ' + bang + (agent ? ' + go to its agent' : ''), 'ci:brief', 's');
       e('copy the unresolved review comments' + (agent ? ' + go to its agent' : ''), 'ci:comments', 'm');
       e('copy the ci-failures command', 'ci:classifier', 'c');
@@ -295,8 +299,8 @@ export function menuEntries(ui: UiState, ctx: DashCtx): MenuEntry[] {
       e('copy the merge command', 'ci:merge', 'M');
       e(t.mr.snoozed ? 'unsnooze its alerts' : 'snooze its alerts (gitlab.snoozeMinutes)', 'snooze:time', 'z');
       if (!t.mr.snoozed) e('snooze its alerts until it changes', 'snooze:change', 'Z');
-      e('open ' + bang + ' in the browser' + (ui.focus === 'detail' ? ' (the job under the cursor when it has a link)' : ''), 'open', 'o');
-      e('copy the url of ' + bang, 'copy-url', 'y');
+      e(onJob ? 'open the job under the cursor in the browser' : 'open ' + bang + ' in the browser', 'open', 'o');
+      e(onJob ? 'copy the url of the job under the cursor' : 'copy the url of ' + bang, 'copy-url', 'y');
       e(ui.glLog ? 'close the log pane (esc)' : 'view the log of the job under the cursor (pane: f follow · / search · n/N · esc close)', 'log', 'v');
       const off = ui.writeActions ? '' : '  (gitlab.writeActions off)';
       e('toggle draft' + off, 'write:draft');
@@ -558,14 +562,18 @@ export function runCmd(cmd: Cmd, ui: UiState, ctx: DashCtx, ch: string | null): 
   let mrId: string | null = null;
   if (ui.tab === 'gitlab') {
     const t = ctx.gl.find((x) => x.key === ui.glSel) ?? null;
+    // in the job tree, o, y and enter act on the job under the cursor ("enter = go there": for a job, there is the job). A job
+    // with no link yet says so rather than opening the MR; a shard line or the MR row (list focus) keeps the MR's behaviour.
+    const cur = ui.focus === 'detail' && (cmd === 'open' || cmd === 'copy-url' || cmd === 'focus') ? treeCursor(ui, ctx) : null;
+    if (cur && ctx.tree?.jobs?.[cur]) {
+      const jobUrl = ctx.tree.urls[cur];
+      if (!jobUrl) return { ui: { ...ui, flash: 'no link for ' + cur.replace(/^job:/, 'job ') + ' yet (the watcher has not read this pipeline\'s jobs)' }, action: null };
+      return { ui, action: { t: 'gl-link', kind: cmd === 'copy-url' ? 'copy-url' : 'open', url: jobUrl, label: cur.replace(/^job:/, 'job ') } };
+    }
     // enter on an MR: its agent's Terminal tab when a session is on its branch, else the browser
     if (cmd === 'focus' && t?.mr?.agentId) return { ui: { ...ui, known: landOnGl(ui.known, t) }, action: { t: 'focus', id: t.mr.agentId } };
     if (cmd === 'open' || cmd === 'copy-url' || cmd === 'focus') {
       const kind = cmd === 'copy-url' ? 'copy-url' : 'open';
-      // in the job tree, o and y act on the job under the cursor when the watcher has its link
-      const cur = ui.focus === 'detail' && cmd !== 'focus' ? treeCursor(ui, ctx) : null;
-      const jobUrl = cur ? ctx.tree?.urls[cur] : undefined;
-      if (jobUrl && cur) return { ui, action: { t: 'gl-link', kind, url: jobUrl, label: cur.replace(/^job:/, 'job ') } };
       return t?.url ? { ui: { ...ui, known: landOnGl(ui.known, t) }, action: { t: 'gl-link', kind, url: t.url, label: glLabel(t) } } : { ui: { ...ui, flash: 'no link on this line' }, action: null };
     }
     if (t?.mr && MR_CMDS.has(cmd)) mrId = 'mr:' + t.ref.id;

@@ -154,7 +154,7 @@ const HINT = 'f follow · / search · esc close';
  * with a line-number gutter, then the search prompt in the last row while it is being typed. Never wider than `w`: a log line
  * is untrusted and arbitrarily long, so every row is cut with truncateVisible.
  */
-export function logPaneLines(p: LogPane, d: LogData, w: number, h: number, now: number, c: LogPaint, o: { running: boolean }): string[] {
+export function logPaneLines(p: LogPane, d: LogData, w: number, h: number, now: number, c: LogPaint, o: { running: boolean; waiting?: boolean }): string[] {
   const width = Math.max(1, w);
   const rowsTotal = Math.max(1, h);
   const barColor = p.focus ? '36' : '90';
@@ -164,7 +164,10 @@ export function logPaneLines(p: LogPane, d: LogData, w: number, h: number, now: 
   // title bar: head (bar colour) + status (red when it is an error) + tail (bar colour)
   let status = '';
   let statusRed = false;
-  if (d.loading && d.fetchedAt === null) status = 'reading…';
+  // a job that has not started has no log yet: GitLab answers 404 or an empty body, neither is a failure
+  const waiting = !!o.waiting && d.lines.length === 0;
+  if (waiting) status = 'waiting for log…';
+  else if (d.loading && d.fetchedAt === null) status = 'reading…';
   else if (d.error) { status = d.error.replace(/\s+/g, ' ').trim(); statusRed = true; }
   else if (p.follow && o.running) status = 'following · ' + Math.round(LOG_FOLLOW_MS / 1000) + 's';
   else if (d.fetchedAt !== null) status = 'fetched ' + formatAge(now - d.fetchedAt) + ' ago';
@@ -188,7 +191,7 @@ export function logPaneLines(p: LogPane, d: LogData, w: number, h: number, now: 
   const rows = rowsTotal - 1 - (editing ? 1 : 0);
   if (rows > 0) {
     if (d.lines.length === 0) {
-      const msg = d.loading ? 'reading the log…' : d.error ? '' : '(empty log)';
+      const msg = waiting ? 'waiting for log…' : d.loading ? 'reading the log…' : d.error ? '' : '(empty log)';
       out.push(padW(truncateVisible(c('90', msg), width), width));
       while (out.length < 1 + rows) out.push(' '.repeat(width));
     } else {

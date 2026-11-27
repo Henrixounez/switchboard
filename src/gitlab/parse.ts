@@ -31,7 +31,12 @@ function time(v: unknown): number | null {
 }
 const names = (v: unknown, key: string): string[] => nodes(v).map((n) => str(obj(n)?.[key])).filter(Boolean);
 
-function gqlJob(n: unknown, stage: string): Job | null {
+/** "https://gitlab.com" from a web url; "" when it is not one. */
+function originOf(url: string): string {
+  try { return new URL(url).origin; } catch { return ''; }
+}
+
+function gqlJob(n: unknown, stage: string, origin: string): Job | null {
   const j = obj(n);
   if (!j) return null;
   return {
@@ -47,11 +52,12 @@ function gqlJob(n: unknown, stage: string): Job | null {
     allowFailure: bool(j.allowFailure),
     manual: bool(j.manualJob),
     failureReason: null,
-    webUrl: null,
+    // webPath is "/group/project/-/jobs/N": GraphQL gives the path only, the MR's own url gives the instance
+    webUrl: origin && /^\/[^\s]+$/.test(str(j.webPath)) ? origin + str(j.webPath) : null,
   };
 }
 
-function gqlPipeline(v: unknown): Pipeline | null {
+function gqlPipeline(v: unknown, origin: string): Pipeline | null {
   const p = obj(v);
   if (!p) return null;
   const stages: Stage[] = [];
@@ -59,7 +65,7 @@ function gqlPipeline(v: unknown): Pipeline | null {
     const s = obj(sn);
     if (!s) continue;
     const name = str(s.name);
-    stages.push({ name, status: ciStatus(s.status), jobs: nodes(s.jobs).map((j) => gqlJob(j, name)).filter((j): j is Job => j !== null) });
+    stages.push({ name, status: ciStatus(s.status), jobs: nodes(s.jobs).map((j) => gqlJob(j, name, origin)).filter((j): j is Job => j !== null) });
   }
   const downstream: Downstream[] = [];
   for (const dn of nodes(p.downstream)) {
@@ -110,7 +116,7 @@ function gqlMr(v: unknown): Mr | null {
     updatedAt: time(m.updatedAt),
     reviewers: names(m.reviewers, 'username'),
     labels: names(m.labels, 'title'),
-    pipeline: gqlPipeline(m.headPipeline),
+    pipeline: gqlPipeline(m.headPipeline, originOf(str(m.webUrl))),
   };
 }
 

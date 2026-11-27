@@ -63,6 +63,8 @@ export interface LayoutInput {
   glLog?: LogData | null;
   /** The job the log pane shows is still running. */
   glLogRunning?: boolean;
+  /** The job the log pane shows has not started (created, pending, preparing…): no log yet, read again until there is one. */
+  glLogWaiting?: boolean;
 }
 
 export interface Size { cols: number; rows: number }
@@ -807,7 +809,7 @@ export function layoutFrame(inp: LayoutInput, ui: UiState, size: Size, color = t
     while (up.length < upH) up.push('');
     while (detailKeys.length < upH) detailKeys.push(null);
     const data: LogData = inp.glLog ?? { lines: [], totalBytes: 0, truncated: false, fetchedAt: null, error: null, loading: true };
-    return [...up.slice(0, upH), ...logPaneLines(ui.glLog, data, w, logH, inp.now, c, { running: !!inp.glLogRunning })];
+    return [...up.slice(0, upH), ...logPaneLines(ui.glLog, data, w, logH, inp.now, c, { running: !!inp.glLogRunning, waiting: !!inp.glLogWaiting })];
   };
   const overlay: Geometry['overlay'] = ui.menu ? 'menu' : ui.picker ? 'picker' : ui.settings ? 'settings' : null;
   const detail = (w: number): Pane => ui.menu

@@ -1,0 +1,176 @@
+{
+  "data": {
+    "currentUser": {
+      "username": "Henrixounez",
+      "authoredMergeRequests": {
+        "nodes": [
+          {
+            "iid": "228",
+            "title": "feat(ci): run the whole-tree specs CI runs when a pre-push touches what they scan",
+            "webUrl": "https://gitlab.com/lokki-app/lokki-caisse/-/merge_requests/228",
+            "draft": false,
+            "sourceBranch": "feat/prepush-ci-only-checks",
+            "targetBranch": "master",
+            "diffHeadSha": "be0e5e08448bd3038e46b1fe632caaadc5aea350",
+            "detailedMergeStatus": "MERGEABLE",
+            "conflicts": false,
+            "shouldBeRebased": false,
+            "approved": true,
+            "approvedBy": {
+              "nodes": []
+            },
+            "approvalsRequired": 0,
+            "approvalsLeft": 0,
+            "userDiscussionsCount": 0,
+            "resolvableDiscussionsCount": 0,
+            "resolvedDiscussionsCount": 0,
+            "updatedAt": "2026-11-27T14:39:14Z",
+            "project": {
+              "fullPath": "lokki-app/lokki-caisse"
+            },
+            "reviewers": {
+              "nodes": []
+            },
+            "labels": {
+              "nodes": []
+            },
+            "headPipeline": {
+              "iid": "1379",
+              "id": "gid://gitlab/Ci::Pipeline/3123901820",
+              "status": "RUNNING",
+              "sha": "d84372d48f6e53ddc554b4776ce8813365c01c7f",
+              "mergeRequestEventType": "MERGED_RESULT",
+              "createdAt": "2026-11-27T14:39:12Z",
+              "startedAt": "2026-11-27T14:39:16Z",
+              "finishedAt": null,
+              "duration": null,
+              "queuedDuration": 3,
+              "stages": {
+                "nodes": [
+                  {
+                    "name": "test",
+                    "status": "running",
+                    "jobs": {
+                      "nodes": [
+                        {
+                          "id": "gid://gitlab/Ci::Build/18433922390",
+                          "webPath": "/lokki-app/lokki-caisse/-/jobs/18433922390",
+                          "name": "test:unit:desktop 1/4",
+                          "status": "RUNNING",
+                          "startedAt": "2026-11-27T14:39:46Z",
+                          "finishedAt": null,
+                          "queuedDuration": 9.022865,
+                          "duration": 290,
+                          "retried": false,
+                          "allowFailure": false,
+                          "manualJob": false
+                        },
+                        {
+                          "id": "gid://gitlab/Ci::Build/18433922391",
+                          "webPath": "/lokki-app/lokki-caisse/-/jobs/18433922391",
+                          "name": "test:unit:desktop 2/4",
+                          "status": "RUNNING",
+                          "startedAt": "2026-11-27T14:39:47Z",
+                          "finishedAt": null,
+                          "queuedDuration": 9.811747,
+                          "duration": 289,
+                          "retried": false,
+                          "allowFailure": false,
+                          "manualJob": false
+                        },
+                        {
+                          "id": "gid://gitlab/Ci::Build/18433922392",
+                          "webPath": "/lokki-app/lokki-caisse/-/jobs/18433922392",
+                          "name": "test:unit:desktop 3/4",
+                          "status": "RUNNING",
+                          "startedAt": "2026-11-27T14:39:48Z",
+                          "finishedAt": null,
+                          "queuedDuration": 10.60028,
+                          "duration": 288,
+                          "retried": false,
+                          "allowFailure": false,
+                          "manualJob": false
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "name": "test",
+                    "status": "running",
+                    "jobs": {
+                      "nodes": [
+                        {
+                          "id": "gid://gitlab/Ci::Build/18433922394",
+                          "webPath": "/lokki-app/lokki-caisse/-/jobs/18433922394",
+                          "name": "test:unit:desktop:coverage",
+                          "status": "CREATED",
+                          "startedAt": null,
+                          "finishedAt": null,
+                          "queuedDuration": null,
+                          "duration": null,
+                          "retried": false,
+                          "allowFailure": false,
+                          "manualJob": false
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "name": "lint",
+                    "status": "success",
+                    "jobs": {
+                      "nodes": [
+                        {
+                          "id": "gid://gitlab/Ci::Build/18433922382",
+                          "webPath": "/lokki-app/lokki-caisse/-/jobs/18433922382",
+                          "name": "gate:mr-proof",
+                          "status": "SUCCESS",
+                          "startedAt": "2026-11-27T14:39:15Z",
+                          "finishedAt": "2026-11-27T14:39:35Z",
+                          "queuedDuration": 3.071112,
+                          "duration": 19,
+                          "retried": false,
+                          "allowFailure": true,
+                          "manualJob": false
+                        },
+                        {
+                          "id": "gid://gitlab/Ci::Build/18433922384",
+                          "webPath": "/lokki-app/lokki-caisse/-/jobs/18433922384",
+                          "name": "guards",
+                          "status": "SUCCESS",
+                          "startedAt": "2026-11-27T14:39:40Z",
+                          "finishedAt": "2026-11-27T14:42:31Z",
+                          "queuedDuration": 3.742919,
+                          "duration": 171,
+                          "retried": false,
+                          "allowFailure": false,
+                          "manualJob": false
+                        },
+                        {
+                          "id": "gid://gitlab/Ci::Build/18433922383",
+                          "webPath": "/lokki-app/lokki-caisse/-/jobs/18433922383",
+                          "name": "lint",
+                          "status": "SUCCESS",
+                          "startedAt": "2026-11-27T14:39:39Z",
+                          "finishedAt": "2026-11-27T14:41:03Z",
+                          "queuedDuration": 3.004597,
+                          "duration": 83,
+                          "retried": false,
+                          "allowFailure": false,
+                          "manualJob": false
+                        }
+                      ]
+                    }
+                  }
+                ]
+              },
+              "downstream": {
+                "nodes": []
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+}

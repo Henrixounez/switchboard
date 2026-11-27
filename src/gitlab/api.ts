@@ -4,8 +4,8 @@ import { graphqlErrors, parseDurations, parseFleet, parseJobs, parseMasterPipeli
 import type { Thread } from './cache.ts';
 import type { BranchHead, Fleet, Job, MrState, PipelineRef, TestReport, Todo, TrainCar } from './types.ts';
 
-/** One request for every open MR the user authored, with the head pipeline down to its jobs. Verified against gitlab.com 2026-11-26. */
-export const FLEET_QUERY = 'query { currentUser { username authoredMergeRequests(state: opened, first: 20) { nodes { iid title webUrl draft sourceBranch targetBranch diffHeadSha detailedMergeStatus conflicts shouldBeRebased approved approvedBy { nodes { username } } approvalsRequired approvalsLeft userDiscussionsCount resolvableDiscussionsCount resolvedDiscussionsCount updatedAt project { fullPath } reviewers { nodes { username } } labels { nodes { title } } headPipeline { iid id status sha mergeRequestEventType createdAt startedAt finishedAt duration queuedDuration stages { nodes { name status jobs { nodes { name status startedAt finishedAt queuedDuration duration retried allowFailure manualJob } } } } downstream { nodes { iid id status project { fullPath } } } } } } } }';
+/** One request for every open MR the user authored, with the head pipeline down to its jobs. Verified against gitlab.com 2026-11-26; job id and webPath added (verified 2026-11-27: the id is "gid://gitlab/Ci::Build/N", webPath "/group/project/-/jobs/N"). */
+export const FLEET_QUERY = 'query { currentUser { username authoredMergeRequests(state: opened, first: 20) { nodes { iid title webUrl draft sourceBranch targetBranch diffHeadSha detailedMergeStatus conflicts shouldBeRebased approved approvedBy { nodes { username } } approvalsRequired approvalsLeft userDiscussionsCount resolvableDiscussionsCount resolvedDiscussionsCount updatedAt project { fullPath } reviewers { nodes { username } } labels { nodes { title } } headPipeline { iid id status sha mergeRequestEventType createdAt startedAt finishedAt duration queuedDuration stages { nodes { name status jobs { nodes { id webPath name status startedAt finishedAt queuedDuration duration retried allowFailure manualJob } } } } downstream { nodes { iid id status project { fullPath } } } } } } } }';
 
 export interface Fetched<T> { result: ApiResult; value: T | null }
 
@@ -133,9 +133,21 @@ export async function fetchManualJobs(projectPath: string, pipelineId: number, d
 }
 
 /** The project's last successful job runs (names and durations), for the shard duration history. */
+/** Pages of 100 green runs read for the history: one page holds only ~3-4 runs of each job name, and a progress figure wants 5+ (PROGRESS_MIN_SAMPLES). */
+export const JOB_HISTORY_PAGES = 3;
+
 export async function fetchJobHistory(projectPath: string, deps: GlabDeps): Promise<Fetched<JobRun[]>> {
-  const result = await glabRest('projects/' + proj(projectPath) + '/jobs?scope[]=success&per_page=100', deps);
-  return { result: { ...result, body: null }, value: result.status === 'ok' ? parseJobHistory(result.body) : null };
+  const runs: JobRun[] = [];
+  let first: ApiResult | null = null;
+  for (let page = 1; page <= JOB_HISTORY_PAGES; page++) {
+    const result = await glabRest('projects/' + proj(projectPath) + '/jobs?scope[]=success&per_page=100' + (page > 1 ? '&page=' + page : ''), deps);
+    first ??= result;
+    // a later page that fails keeps the runs already read (the failure shows on the next poll); the first one failing is a failed read
+    if (result.status !== 'ok') return page === 1 ? { result: { ...result, body: null }, value: null } : { result: { ...first, body: null }, value: runs };
+    runs.push(...parseJobHistory(result.body));
+    if (!Array.isArray(result.body) || result.body.length < 100) break;
+  }
+  return { result: { ...first!, body: null }, value: runs };
 }
 
 /** A job's text artifact by its path in the archive (the proof job's report). */

@@ -1,8 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { CAISSE, NOW, caisseGl, caisseMr, caissePipeline, glData, history, traceLines } from './glgraph-fixture.ts';
+import { readFileSync } from 'node:fs';
+import { CAISSE, FIX, NOW, caisseGl, caisseMr, caissePipeline, glData, history, traceLines } from './glgraph-fixture.ts';
+import { parseFleet } from '../src/gitlab/parse.ts';
+import { logJobRunning, logJobWaiting } from '../src/dash/run.ts';
 import { COL_GAP, COL_MIN, GRAPH_MIN_W, brightNames, colFit, colStart, graphBlocks, graphGrid, graphView, gridMove, progressBar, progressCell, type GBlock } from '../src/dash/glgraph.ts';
-import { initialUi, parseKeys, reduceDash, type DashCtx, type UiState } from '../src/dash/keys.ts';
+import { initialUi, itemKeys, menuEntries, parseKeys, reduceDash, type DashCtx, type UiState } from '../src/dash/keys.ts';
 import { reduceMouse } from '../src/dash/mouse.ts';
 import { layoutFrame, mrRowLine } from '../src/dash/layout.ts';
 import { buildFrame } from '../src/dash/cockpit.ts';
@@ -170,6 +173,84 @@ test('v opens the log pane on the job under the cursor (following while it runs)
   noIds.jobs = null;
   assert.match(v(glUi({ focus: 'detail', glTree: 'job:gate:mr-proof' }), glData([noIds])).flash!, /no job id for gate:mr-proof/);
   assert.match(v({ ...initialUi(), tab: 'agents' }).flash!, /GitLab tab/);
+});
+
+/** !228 of the recorded fleet answer (fixtures/gitlab/fleet-job-ids.real.json): a RUNNING pipeline, jobs from GraphQL alone, no REST job list read. */
+function liveGl(o: Partial<GlMr> = {}): GlMr {
+  const f = parseFleet(JSON.parse(readFileSync(FIX + 'fleet-job-ids.real.json', 'utf8')), NOW)!;
+  return { mr: f.mrs[0], ci: null, agent: null, ...o };
+}
+const JOB = (id: number) => 'https://gitlab.com/lokki-app/lokki-caisse/-/jobs/' + id;
+
+test('a running pipeline read from the fleet GraphQL alone: every job has its id and page (no REST read needed), v follows its log, waiting for a job not started', () => {
+  const m = liveGl();
+  const d = glData([m]);
+  const ui0 = glUi({ glSel: 'mr:' + m.mr.key, focus: 'detail' });
+  const ctx = (u: UiState) => buildFrame([], [], u, NOW, null, d).ctx;
+  assert.equal(m.jobs, undefined, 'no REST jobs: the ids come from the fleet itself');
+  assert.equal(ctx(ui0).tree!.urls['job:guards'], JOB(18433922384));
+  const run = (u: UiState, ch: string) => reduceDash(u, { t: 'char', ch }, ctx(u), NOW);
+  const guards = { ...ui0, glTree: 'job:guards' };
+  assert.equal(run(guards, 'v').ui.glLog!.jobId, 18433922384);
+  assert.equal(run({ ...ui0, glTree: 'job:test:unit:desktop:coverage' }, 'v').ui.glLog!.jobId, 18433922394, 'a created job too');
+});
+
+test('the pane\'s job is "waiting" while it has not started and "running" while it runs, from the pipeline the watcher read (what the pump re-reads on)', () => {
+  const m = liveGl();
+  const d = glData([m]);
+  const pane = (name: string, jobId: number) => ({ key: 'job:' + name, jobId, projectPath: CAISSE, label: name, follow: false, top: null, focus: true, search: null });
+  const created = pane('test:unit:desktop:coverage', 18433922394);
+  assert.deepEqual([logJobWaiting(d, created), logJobRunning(d, created)], [true, false]);
+  const running = pane('test:unit:desktop 1/4', 18433922390);
+  assert.deepEqual([logJobWaiting(d, running), logJobRunning(d, running)], [false, true]);
+  assert.deepEqual([logJobWaiting(d, pane('guards', 18433922384)), logJobRunning(d, pane('guards', 18433922384))], [false, false]);
+  assert.equal(logJobWaiting(d, pane('guards', 1)), false, 'a pane whose job id is not in the pipeline: not waiting');
+  m.mr.pipeline!.stages[1].jobs[0].status = 'pending';
+  assert.equal(logJobWaiting(d, created), true);
+});
+
+test('o, y and enter in the detail act on the job under the cursor (its page), never the MR; on the MR row (list focus) enter keeps going to the agent or the MR', () => {
+  const detail = (m: GlMr) => {
+    const d = glData([m]);
+    const ui0 = glUi({ glSel: 'mr:' + m.mr.key, focus: 'detail', glTree: 'job:guards' });
+    const f = (u: UiState, k: Parameters<typeof reduceDash>[1]) => reduceDash(u, k, buildFrame([], [], u, NOW, null, d).ctx, NOW);
+    return { ui0, f };
+  };
+  const m = liveGl();
+  const { ui0, f } = detail(m);
+  const job = (kind: 'open' | 'copy-url') => ({ t: 'gl-link', kind, url: JOB(18433922384), label: 'job guards' });
+  assert.deepEqual(f(ui0, { t: 'char', ch: 'o' }).action, job('open'));
+  assert.deepEqual(f(ui0, { t: 'enter' }).action, job('open'), 'enter on a job: there is the job');
+  assert.deepEqual(f(ui0, { t: 'char', ch: 'y' }).action, job('copy-url'));
+  const mrLink = f({ ...ui0, focus: 'list' }, { t: 'enter' }).action as any;
+  assert.deepEqual([mrLink.t, mrLink.url], ['gl-link', m.mr.webUrl], 'MR row, no agent: the browser on the MR');
+  assert.equal((f({ ...ui0, focus: 'list' }, { t: 'char', ch: 'o' }).action as any).url, m.mr.webUrl);
+  // an agent on the branch: enter on the MR row goes to it, enter on a job still opens the job
+  const withAgent = detail(liveGl({ agent: { id: 'sess-1', number: 1, title: 'x' } }));
+  assert.deepEqual(withAgent.f({ ...withAgent.ui0, focus: 'list' }, { t: 'enter' }).action, { t: 'focus', id: 'sess-1' });
+  assert.deepEqual(withAgent.f(withAgent.ui0, { t: 'enter' }).action, job('open'));
+  // a job whose link is unknown (a fleet cached before the query selected it): says so, never opens the MR
+  const bare = liveGl();
+  for (const j of bare.mr.pipeline!.stages.flatMap((s) => s.jobs)) j.webUrl = null;
+  const b = detail(bare);
+  for (const k of [{ t: 'enter' }, { t: 'char', ch: 'o' }] as const) {
+    const r = b.f(b.ui0, k);
+    assert.equal(r.action, null);
+    assert.match(r.ui.flash!, /no link for job guards/);
+  }
+});
+
+test('the ? menu and the footer name the job when the cursor is on one', () => {
+  const m = liveGl();
+  const d = glData([m]);
+  const at = (focus: 'list' | 'detail') => { const u = glUi({ glSel: 'mr:' + m.mr.key, focus, glTree: 'job:guards' }); return { u, ctx: buildFrame([], [], u, NOW, null, d).ctx }; };
+  const onJob = at('detail');
+  const labels = menuEntries(onJob.u, onJob.ctx).filter((e) => ['focus', 'open', 'copy-url'].includes(e.cmd)).map((e) => e.label);
+  assert.deepEqual(labels, ['open the job under the cursor in the browser', 'open the job under the cursor in the browser', 'copy the url of the job under the cursor']);
+  assert.ok(itemKeys(onJob.u, onJob.ctx).some((k) => k.key === 'o' && k.label === 'open job'));
+  const onMr = at('list');
+  assert.ok(menuEntries(onMr.u, onMr.ctx).filter((e) => e.cmd === 'focus')[0].label.includes('in the browser'));
+  assert.ok(itemKeys(onMr.u, onMr.ctx).some((k) => k.key === 'o' && k.label === 'open'));
 });
 
 test('log pane keys: with the focus, n / f / "/" go to the pane (not rename); esc closes the pane before leaving the detail; tab closes it; PgUp/PgDn parse', () => {

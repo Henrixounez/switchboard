@@ -294,20 +294,33 @@ export async function renderOnce(adapter: TerminalAdapter, opts: { cols: number;
   }
   const row = av.order.find((r) => r.s.id === ui.selectedId) ?? null;
   const peek = row ? readPeek(col.paths.get(row.s.id) ?? row.s.transcriptPath) : [];
-  const input = { items: av.items, quota: col.quota, warning: col.warning, quiet: col.quiet, now, peek, hiddenArchived: hiddenArchived(col.rows, ui), ciLog: logTail(row?.ci ?? null), gitlab: col.gitlab, glPeek: glOnce(ui, ctx, col), queue: ctx.queue, pending: av.pending, health: col.health, ctx, glTab: glItems && col.glTab ? { items: glItems, data: col.glTab } : null, glLog, glLogRunning: ui.glLog ? logJobRunning(col.glTab, ui.glLog) : false };
+  const input = { items: av.items, quota: col.quota, warning: col.warning, quiet: col.quiet, now, peek, hiddenArchived: hiddenArchived(col.rows, ui), ciLog: logTail(row?.ci ?? null), gitlab: col.gitlab, glPeek: glOnce(ui, ctx, col), queue: ctx.queue, pending: av.pending, health: col.health, ctx, glTab: glItems && col.glTab ? { items: glItems, data: col.glTab } : null, glLog, glLogRunning: ui.glLog ? logJobRunning(col.glTab, ui.glLog) : false, glLogWaiting: ui.glLog ? logJobWaiting(col.glTab, ui.glLog) : false };
   // the columns-or-tree decision is the frame's: draw once to learn it, then again with it (the cursor's keys read it)
   const probe = layoutFrame(input, ui, { cols: opts.cols, rows: opts.rows }, false);
   ui = { ...ui, glGraph: !!probe.geo.graph };
   return renderDashboard(input, ui, { cols: opts.cols, rows: opts.rows }, opts.color ?? false);
 }
 
-/** Whether the job a log pane shows is running now (its MR's pipeline as the watcher last read it). */
-export function logJobRunning(gl: GlTabData | null, p: LogPane): boolean {
+/** The status of the job a log pane shows (its MR's pipeline as the watcher last read it); null when it is not in a pipeline read. */
+function logJobStatus(gl: GlTabData | null, p: LogPane): string | null {
   for (const m of gl?.mrs ?? []) {
     const r = jobRefs(m)[p.key];
-    if (r && r.id === p.jobId) return r.status === 'running';
+    if (r && r.id === p.jobId) return r.status;
   }
-  return false;
+  return null;
+}
+
+/** Whether the job a log pane shows is running now. */
+export function logJobRunning(gl: GlTabData | null, p: LogPane): boolean {
+  return logJobStatus(gl, p) === 'running';
+}
+
+const NOT_STARTED = new Set(['created', 'pending', 'preparing', 'waiting_for_resource', 'scheduled']);
+
+/** Whether the job a log pane shows has not started: it has no log yet, so the pane says "waiting for log…" and reads again. */
+export function logJobWaiting(gl: GlTabData | null, p: LogPane): boolean {
+  const s = logJobStatus(gl, p);
+  return s !== null && NOT_STARTED.has(s);
 }
 
 /** One read of a job's log for --once (the live dashboard reads it in the background, see pumpLog). */
@@ -379,7 +392,7 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
     if (!logState || logState.jobId !== lg.jobId) logState = { jobId: lg.jobId, data: { lines: [], totalBytes: 0, truncated: false, fetchedAt: null, error: null, loading: true }, sentAt: 0, inflight: false };
     const st = logState;
     if (st.inflight) return;
-    const due = st.sentAt === 0 || ((lg.follow || logJobRunning(col.glTab, lg)) && Date.now() - st.sentAt >= LOG_FOLLOW_MS);
+    const due = st.sentAt === 0 || ((lg.follow || logJobRunning(col.glTab, lg) || logJobWaiting(col.glTab, lg)) && Date.now() - st.sentAt >= LOG_FOLLOW_MS);
     if (!due) return;
     st.inflight = true;
     st.sentAt = Date.now();
@@ -458,7 +471,7 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
     // the settings screen shows what the config holds now (it was just written, or edited by hand)
     const shown: UiState = ui.settings ? { ...ui, settingValues: settingValues(col.cfg) } : ui;
     const frame = layoutFrame(
-      { items: av.items, quota: col.quota, warning: col.warning, quiet: col.quiet, now, peek: peekFor(row), hiddenArchived: hiddenArchived(col.rows, ui), ciLog: ui.focus === 'detail' ? logTail(row?.ci ?? null) : [], gitlab: col.gitlab, glPeek: glPeekFor(glIdx >= 0 ? ctx.gl[glIdx] : null), queue: ctx.queue, pending: av.pending, health: col.health, ctx, glTab: fr.glItems && col.glTab ? { items: fr.glItems, data: col.glTab } : null, glLog: logState?.data ?? null, glLogRunning: ui.glLog ? logJobRunning(col.glTab, ui.glLog) : false },
+      { items: av.items, quota: col.quota, warning: col.warning, quiet: col.quiet, now, peek: peekFor(row), hiddenArchived: hiddenArchived(col.rows, ui), ciLog: ui.focus === 'detail' ? logTail(row?.ci ?? null) : [], gitlab: col.gitlab, glPeek: glPeekFor(glIdx >= 0 ? ctx.gl[glIdx] : null), queue: ctx.queue, pending: av.pending, health: col.health, ctx, glTab: fr.glItems && col.glTab ? { items: fr.glItems, data: col.glTab } : null, glLog: logState?.data ?? null, glLogRunning: ui.glLog ? logJobRunning(col.glTab, ui.glLog) : false, glLogWaiting: ui.glLog ? logJobWaiting(col.glTab, ui.glLog) : false },
       shown,
       { cols: out.columns || 100, rows: out.rows || 30 },
     );

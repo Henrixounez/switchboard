@@ -1,11 +1,30 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { FLEET_QUERY } from '../src/gitlab/api.ts';
 import { parseFleet, parseJobs, parseMasterPipelines, parseMrState, parseTestReport, parseTodos, parseTrains, traceTail, ciStatus } from '../src/gitlab/parse.ts';
 
 const FIX = new URL('./fixtures/gitlab/', import.meta.url).pathname;
 const json = (f: string) => JSON.parse(readFileSync(FIX + f, 'utf8'));
 const T = 1_795_700_000_000;
+
+test('fleet jobs carry their build id and page: the query selects id and webPath, the parser turns the gid into the number and webPath into a url on the MR\'s instance', () => {
+  assert.match(FLEET_QUERY, /jobs \{ nodes \{ id webPath name status/);
+  const body = json('fleet-job-ids.real.json');
+  const raw = body.data.currentUser.authoredMergeRequests.nodes[0].headPipeline.stages.nodes[0].jobs.nodes[0];
+  assert.deepEqual([raw.id, raw.webPath], ['gid://gitlab/Ci::Build/18433922390', '/lokki-app/lokki-caisse/-/jobs/18433922390'], 'the recorded node');
+  const f = parseFleet(body, T)!;
+  const jobs = f.mrs[0].pipeline!.stages.flatMap((s) => s.jobs);
+  assert.equal(jobs.length, 7);
+  assert.deepEqual([jobs[0].id, jobs[0].webUrl], [18433922390, 'https://gitlab.com/lokki-app/lokki-caisse/-/jobs/18433922390']);
+  for (const j of jobs) assert.ok(typeof j.id === 'number' && j.webUrl === 'https://gitlab.com/lokki-app/lokki-caisse/-/jobs/' + j.id, j.name);
+  // a node with no webPath (an older answer), or an MR with no usable url: no url, never a guess
+  delete raw.webPath;
+  assert.equal(parseFleet(body, T)!.mrs[0].pipeline!.stages[0].jobs[0].webUrl, null);
+  body.data.currentUser.authoredMergeRequests.nodes[0].headPipeline.stages.nodes[0].jobs.nodes[1].webPath = '/x/-/jobs/1';
+  body.data.currentUser.authoredMergeRequests.nodes[0].webUrl = '';
+  assert.equal(parseFleet(body, T)!.mrs[0].pipeline!.stages[0].jobs[1].webUrl, null);
+});
 
 test('parseFleet reads the real GraphQL answer: ids to numbers, statuses lowercased', () => {
   const f = parseFleet(json('fleet.real.json'), T);
