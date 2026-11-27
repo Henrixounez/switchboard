@@ -1,6 +1,6 @@
 import { glabGraphql, glabRest, type ApiResult, type GlabDeps } from './glab.ts';
 import { parseBranchHead, parseCommitBranches, parseDeployments, parseJobHistory, parseProofText, parseTrainCars, parseTrainDurations, type Deployment, type JobRun, type ProofReport } from './parse.ts';
-import { graphqlErrors, parseDurations, parseFleet, parseJobs, parseMasterPipelines, parseMrState, parseTestReport, parseThreads, parseTodos, parseTrains, traceTail, type TraceTail } from './parse.ts';
+import { graphqlErrors, parseDurations, parseFleet, parseJobs, parseMasterPipelines, splitBranchPipelines, parseMrState, parseTestReport, parseThreads, parseTodos, parseTrains, traceTail, type TraceTail } from './parse.ts';
 import type { Thread } from './cache.ts';
 import type { BranchHead, Fleet, Job, MrState, PipelineRef, TestReport, Todo, TrainCar, TrainCarInfo } from './types.ts';
 
@@ -70,9 +70,16 @@ export async function fetchTodos(deps: GlabDeps): Promise<Fetched<Todo[]>> {
   return { result, value: result.status === 'ok' ? parseTodos(result.body) : null };
 }
 
-export async function fetchMasterPipelines(projectPath: string, deps: GlabDeps, ref = 'master', status: string | null = null): Promise<Fetched<PipelineRef[]>> {
-  const result = await glabRest('projects/' + proj(projectPath) + '/pipelines?ref=' + encodeURIComponent(ref) + (status ? '&status=' + encodeURIComponent(status) : '') + '&per_page=5', deps);
-  return { result, value: result.status === 'ok' ? parseMasterPipelines(result.body) : null };
+/**
+ * The branch's own pipelines, newest first (at most 5): scheduled, child and downstream ones are left out (they say nothing of the
+ * branch's health: a green hourly schedule hid a red master). 20 are listed so 5 remain behind a run of schedules. `schedule`: the
+ * newest scheduled pipeline of the same read, shown apart only when it failed.
+ */
+export async function fetchMasterPipelines(projectPath: string, deps: GlabDeps, ref = 'master', status: string | null = null): Promise<Fetched<PipelineRef[]> & { schedule: PipelineRef | null }> {
+  const result = await glabRest('projects/' + proj(projectPath) + '/pipelines?ref=' + encodeURIComponent(ref) + (status ? '&status=' + encodeURIComponent(status) : '') + '&per_page=20', deps);
+  if (result.status !== 'ok') return { result, value: null, schedule: null };
+  const s = splitBranchPipelines(parseMasterPipelines(result.body));
+  return { result, value: s.pipelines, schedule: s.schedule };
 }
 
 /** Seconds of the last green pipelines: merge-request pipelines, and each target ref's. One GraphQL call per project. Verified against gitlab.com 2026-11-26. */

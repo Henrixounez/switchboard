@@ -11,7 +11,7 @@ let evCache: { key: string; events: ReportEvent[] } | null = null;
 let dataCache: { key: string; data: TimelineData } | null = null;
 
 /** Never throws: a missing or unreadable file is an empty lane. `seq` (the dashboard's refresh count) keeps one build per refresh. */
-export function readTimeline(i: { now: number; seq: number; sessions: Array<{ id: string; number: number; title: string }>; links: LinkIndex }): TimelineData {
+export function readTimeline(i: { now: number; seq: number; sessions: Array<{ id: string; number: number; title: string; name?: string | null }>; links: LinkIndex }): TimelineData {
   let key = 'none';
   try { const st = statSync(eventsFile()); key = st.mtimeMs + ':' + st.size; } catch { /* no events yet */ }
   if (evCache?.key !== key) evCache = { key, events: key === 'none' ? [] : readEvents() };

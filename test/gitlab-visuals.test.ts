@@ -36,26 +36,27 @@ async function caisseLane(master?: any, masterStatus?: string) {
   return laneViews([CAISSE], r.state, w.beyond, NOW, ownerOf)[CAISSE];
 }
 
-test('rail (real reads): ● head waiting on the gate, ↷ the commits riding with it, ◆ the tagged staging commit with ◀ STAGING ◀ PROD and its package / deploy cells; no extra read', async () => {
+test('rail (real reads): ● head waiting on the gate, ↷ the commits riding with it, ◆ the tagged staging commit with [on staging] [on production] chips and its builds / deploy counts; no extra read', async () => {
   const w = caisseWorld();
   const r = await settle(w, [CAISSE]);
   const v = laneViews([CAISSE], r.state, w.beyond, NOW, ownerOf)[CAISSE];
   assert.equal(v.rail?.length, 15, 'the 15 newest first-parent commits of the commits page the lane reads anyway');
   const rows = laneRows(v, NOW);
   const rail = rows.filter((x) => x.key?.startsWith('r:'));
-  assert.ok(rows.some((x) => x.text === 'RAIL  master ━▶ staging ━▶ production'));
+  assert.ok(rows.some((x) => x.text === 'RAIL  master → staging → production  ([on staging] / [on production] mark where each stands)'));
   // the conventional-commit type in its own column, the title after it
   assert.match(rail[0].text, /^● f0caaff3 feat  run the whole-tree specs CI runs … !228 {3}\d+m +✓ \S+ +‖ approve:staging waiting +6 CI whole-tree specs$/);
   assert.equal(rail[0].url, 'https://gitlab.com/lokki-app/lokki-caisse/-/merge_requests/228');
   assert.equal(rail[0].agent?.id, 'id-6', 'm jumps to the owning session from the rail too');
   for (const x of rail.slice(1, 6)) assert.match(x.text, /↷ rides with f0caaff3$/, x.text);
   const staging = rail.find((x) => x.key === 'r:d06534a8ee89d06ed1b5b31dd8ef5ea0ab6d2d4b' || x.text.includes('d06534a8'))!;
-  // the ◀ STAGING marker says it: no "✓ on staging" beside it
-  assert.match(staging.text, /^◆ d06534a8 .*· +v1\.107\.0 ◀ STAGING ◀ PROD {2}pkg ✓+ deploy ✓+$/);
-  assert.doesNotMatch(staging.text, /on staging/);
+  // the chips say it in words: no "✓ on staging" gate text beside them, no arrow glyphs
+  assert.match(staging.text, /^◆ d06534a8 .*· +v1\.107\.0 {2}\[on staging\] \[on production\] {2}builds \d+\/\d+ ✓ · deploy \d+\/\d+ ✓$/);
+  assert.doesNotMatch(staging.text, /✓ on staging|◀|pkg /);
   assert.match(rail.find((x) => x.text.includes('bb3689da'))!.text, /^◆ bb3689da .* v1\.106\.0$/);
   // the rail IS the not-on-staging list: no second list of the same commits, its count in the summary line
   assert.ok(!rows.some((x) => x.key?.startsWith('c:')));
+  assert.ok(rows.some((x) => /^. = passed, waiting on a manual gate you play \(healthy\)$/.test(x.text)), 'the shortened legend');
   assert.equal(rows[1].text, '6 not on staging · nothing waiting for production (production = staging)');
   assert.equal(laneTreeCtx(v, NOW).initial, 'gate:staging', 'nothing failed: the cursor still opens on the gate');
 });

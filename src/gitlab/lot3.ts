@@ -184,7 +184,7 @@ export async function afterFleetLot3(o: { glab: GlabDeps; now: number; prev: Fle
       if (budget.reads < 4 && !(b.master && b.master.ref === t.ref && now - b.master.fetchedAt <= MASTER_MAX_AGE)) {
         budget.reads++;
         const r = await fetchMasterPipelines(t.projectPath, glab, t.ref);
-        if (r.value) patchBeyond(t.projectPath, { master: { fetchedAt: now, ref: t.ref, pipelines: r.value } });
+        if (r.value) patchBeyond(t.projectPath, { master: { fetchedAt: now, ref: t.ref, pipelines: r.value, schedule: r.schedule } });
         else if (stop(r.result)) return r.result;
         else patchBeyond(t.projectPath, { master: { fetchedAt: now, ref: t.ref, pipelines: b.master?.ref === t.ref ? b.master.pipelines : [] } });
       }
@@ -209,7 +209,7 @@ export async function afterFleetLot3(o: { glab: GlabDeps; now: number; prev: Fle
         budget.reads++;
         const r = await fetchMasterPipelines(p.projectPath, glab, ref);
         if (r.value) {
-          patchBeyond(p.projectPath, { master: { fetchedAt: now, ref, pipelines: r.value } });
+          patchBeyond(p.projectPath, { master: { fetchedAt: now, ref, pipelines: r.value, schedule: r.schedule } });
           const top = r.value[0];
           // manual jobs are a reminder only: they are listed, never played
           if (top && top.status === 'manual' && b.manual?.pipelineId !== top.id) {
@@ -413,6 +413,9 @@ export function gitlabSection(cfg: Pick<Config, 'projects' | 'gitlab'>, now: num
         const gates = b.manual && b.manual.pipelineId === top.id ? b.manual.jobs.filter((j) => !j.allowFailure).map((j) => j.name) : [];
         out.push({ text: name + ' ' + b.master.ref + ' ' + h.glyphs + (h.manual ? '  (' + PAUSE + ' = green, waiting on a manual step)' : ''), tone: h.tone, url: top.webUrl || undefined, ref: { kind: 'master', id: p.projectPath }, master: { ref: b.master.ref, glyphs: h.glyphs.replace(/\s+/g, ''), head: top.status ?? null, at: top.createdAt ?? null, gates } });
       }
+      const sched = b.master?.schedule;
+      // a scheduled run (a purge, a nightly) is not the branch's health: shown apart, dim, and only when it failed
+      if (sched && sched.status === 'failed') out.push({ text: '  schedule #' + (sched.iid ?? sched.id) + ' on ' + b.master!.ref + ' ✗ failed' + (sched.createdAt !== null ? ' · ' + ago(now, sched.createdAt) : '') + ' (a scheduled run, not ' + b.master!.ref + "'s health)", dim: true, url: sched.webUrl || undefined });
       if (b.manual?.jobs.length) {
         const list = b.manual.jobs.map((j) => j.name + (j.allowFailure ? ' (optional)' : '')).join(', ');
         out.push({ text: '  manual waiting on ' + (b.master?.ref ?? 'master') + ' #' + (b.manual.pipelineIid ?? b.manual.pipelineId) + ': ' + list + ' — play it yourself in GitLab', tone: 'wait', url: b.master?.pipelines[0]?.webUrl || undefined, ref: { kind: 'manual', id: p.projectPath }, detailOnly: true });

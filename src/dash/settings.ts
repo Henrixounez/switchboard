@@ -18,6 +18,8 @@ export interface DashSettings {
   grouping: 'state' | 'project';
   /** The tab the dashboard opens on. */
   landingTab: 'agents' | 'board' | 'gitlab';
+  /** The ACTIONS panel under the list (every action for the selection, clickable). */
+  actionsPanel: boolean;
 }
 
 export const DASH_DEFAULTS: DashSettings = {
@@ -30,6 +32,7 @@ export const DASH_DEFAULTS: DashSettings = {
   tintStrength: 0.18,
   grouping: 'state',
   landingTab: 'agents',
+  actionsPanel: true,
 };
 
 export function dashSettings(cfg: Config | (Config & { dashboard?: Partial<DashSettings> }) | undefined): DashSettings {

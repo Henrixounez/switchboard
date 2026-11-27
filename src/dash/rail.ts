@@ -1,8 +1,8 @@
 /**
  * The release rail (owner-approved mock 2026-11-27): the top of a pinned project's release lane. The default branch's newest commits as a
  * rail — ● the head, │ a commit, ◆ a tagged one with its tag — and per commit: short sha · title · !MR · age · its pipeline (glyph and
- * CI time) · where it stands at the staging gate (‖ waiting / ↷ rides with <head> / ✓ approved hh:mm) · the package / deploy cells of
- * a pipeline whose chain started · ◀ STAGING / ◀ PROD markers. Data: the lane's own commits read (ReleaseData.rail), the tags, the
+ * CI time) · where it stands at the staging gate (‖ waiting / ↷ rides with <head> / ✓ approved hh:mm) · the build / deploy counts of
+ * a pipeline whose chain started · [on staging] / [on production] chips; the chain's counts ("builds 6/6 ✓ · deploy 2/2 ✓", a failed job named). Data: the lane's own commits read (ReleaseData.rail), the tags, the
  * positions, the watcher's master runs (release.json) and lot 3's master pipeline list, matched by sha. No call of its own.
  * Under the head, its pipeline's failed jobs (not the chain's): v reads the log, r offers the manual retry.
  */
@@ -14,7 +14,7 @@ import type { CiStatus, Job, PipelineRef } from '../gitlab/types.ts';
 import { formatAge } from '../render.ts';
 import type { RetryTarget } from '../gitlab/retry.ts';
 import type { JobRef } from './gltab.ts';
-import { clipW, padW } from './text.ts';
+import { clipW, padW, strWidth } from './text.ts';
 import { ccSplit, GLYPH_CODE } from './glrow.ts';
 import { readableTitle } from '../gitlab/release-read.ts';
 
@@ -71,13 +71,24 @@ const clean = (s: string) => sanitize(s).replace(/\s+/g, ' ').trim();
 const G: Record<string, string> = { success: '✓', failed: '✗', canceled: '⊘', skipped: '⊘', manual: '✓', running: '●', pending: '○', created: '○', preparing: '○', scheduled: '○', waiting_for_resource: '○' };
 const glyph = (s: string | null | undefined) => (s ? G[s] ?? '?' : '·');
 
-/** Package and deploy cells of a pipeline whose chain started ("pkg ✓✓✓✓ deploy ✓●"); '' while they all wait. */
+/** One group's count in words: "builds 6/6 ✓", "builds 4/6 ●", "builds 5/6 ✗ (build:ios)" (failed jobs named, two at most). Skipped jobs are not counted. */
+function countCell(label: string, jobs: Job[]): string {
+  const jobsIn = jobs.filter((j) => j.status !== 'skipped');
+  if (!jobsIn.length) return '';
+  const done = jobsIn.filter((j) => j.status === 'success').length;
+  const failed = jobsIn.filter((j) => j.status === 'failed');
+  const state = failed.length ? '✗ (' + failed.slice(0, 2).map((j) => j.name).join(', ') + (failed.length > 2 ? ' +' + (failed.length - 2) : '') + ')'
+    : jobsIn.some((j) => j.status === 'running') ? '●' : done === jobsIn.length ? '✓' : jobsIn.some((j) => j.status === 'manual') ? '⏸' : '○';
+  return label + ' ' + done + '/' + jobsIn.length + ' ' + state;
+}
+
+/** Build and deploy counts of a pipeline whose chain started ("builds 6/6 ✓ · deploy 2/2 ✓"); '' while they all wait. */
 export function chainCells(jobs: Job[] | null | undefined): string {
   const latest = latestJobs(jobs);
   const pkg = latest.filter((j) => (j.stage === 'package' || /^build:(ios|android|macos|windows)\b/.test(j.name)) && !/preview/.test(j.name));
   const dep = latest.filter((j) => j.stage === 'deploy' || /^deploy:/.test(j.name));
   if (![...pkg, ...dep].some((j) => j.status !== 'created' && j.status !== 'manual' && j.status !== 'skipped')) return '';
-  return [pkg.length ? 'pkg ' + pkg.map((j) => glyph(j.status)).join('') : '', dep.length ? 'deploy ' + dep.map((j) => glyph(j.status)).join('') : ''].filter(Boolean).join(' ');
+  return [countCell('builds', pkg), countCell('deploy', dep)].filter(Boolean).join(' · ');
 }
 
 /** The verdict a master job's retry line names, from the earlier master runs of the same job. */
@@ -90,7 +101,7 @@ export function masterVerdict(name: string, runs: MasterRun[] | undefined, pipel
 
 /** Pure: the rail's lines (header, one per commit, the head's failed jobs). Keys "r:<sha>" and "rj:<job name>". */
 export function railRows(v: RailView, now: number, w?: number): RailRow[] {
-  // a pane under RAIL_WIDE columns drops the sha and type columns and narrows the title, so the gate and ◀ markers stay in view
+  // a pane under RAIL_WIDE columns drops the sha and type columns and narrows the title, so the gate and the [on staging] chips stay in view
   const narrow = w !== undefined && w < RAIL_WIDE;
   const titleW = narrow ? Math.max(12, Math.min(RAIL_TITLE_W, w - 40)) : RAIL_TITLE_W;
   const rail = v.rail ?? [];
@@ -98,7 +109,7 @@ export function railRows(v: RailView, now: number, w?: number): RailRow[] {
   const profile = releaseProfile(v.project);
   const gate = profile?.stagingGate;
   const out: RailRow[] = [];
-  out.push({ key: null, text: 'RAIL  ' + (profile?.defaultBranch ?? 'master') + ' ━▶ staging ━▶ production', bold: true });
+  out.push({ key: null, text: 'RAIL  ' + (profile?.defaultBranch ?? 'master') + ' → staging → production  ([on staging] / [on production] mark where each stands)', bold: true });
   const head = rail[0];
   const sIdx = v.staging.sha ? rail.findIndex((c) => c.sha === v.staging.sha) : -1;
   const pIdx = v.production.sha ? rail.findIndex((c) => c.sha === v.production.sha) : -1;
@@ -123,12 +134,12 @@ export function railRows(v: RailView, now: number, w?: number): RailRow[] {
         else if (g.status === 'success') { gateText = '✓ approved' + (g.finishedAt ? ' ' + hhmm(g.finishedAt) : '') + ' · deploying'; tone = 'wait'; }
         else gateText = glyph(g.status) + ' ' + gate + ' ' + g.status;
       } else if (notOnStaging) gateText = '↷ rides with ' + sha8(head.sha);
-      else if (i === sIdx) tone = 'ok'; // the ◀ STAGING marker says it
+      else if (i === sIdx) tone = 'ok'; // the [on staging] chip says it
       else if (sIdx >= 0 && i > sIdx) gateText = status === 'manual' ? '↷ not approved' : status === 'success' ? '✓ approved' : '—';
     } else if (i === sIdx) tone = 'ok';
     // the package / deploy cells of a pipeline we hold the jobs of
     const cells = headSnap && headSnap.sha === c.sha ? chainCells(headSnap.jobs) : v.tag && v.tag.sha === c.sha ? chainCells(v.tag.jobs) : '';
-    const marks = [i === sIdx ? '◀ STAGING' + (gate && v.staging.at ? ' since ' + hhmm(v.staging.at) : '') : '', i === pIdx ? '◀ PROD' : ''].filter(Boolean).join(' ');
+    const marks = [i === sIdx ? '[on staging' + (gate && v.staging.at ? ' since ' + hhmm(v.staging.at) : '') + ']' : '', i === pIdx ? '[on production]' : ''].filter(Boolean).join(' ');
     const rail0 = i === 0 ? '●' : tags.length ? '◆' : '│';
     const mr = c.mrIid !== undefined ? '!' + c.mrIid : '';
     const age = c.at !== null ? formatAge(Math.max(0, now - c.at)) : '';
@@ -142,16 +153,25 @@ export function railRows(v: RailView, now: number, w?: number): RailRow[] {
     const spans: Array<[string, string]> = [
       [rail0 + ' ', rail0 === '│' ? '90' : ''], ...(narrow ? [] : [[sha8(c.sha) + ' ', '90'], [padW(type, 5) + ' ', '90']] as Array<[string, string]>), [padW(clipW(narrow ? cc.rest : rest, titleW), titleW) + ' ', ''],
       [padW(mr, 6) + ' ', '90'], [padW(age, 4) + ' ', '90'], [ciGlyph, GLYPH_CODE[ciGlyph] ?? ''], [padW(ci.slice(ciGlyph.length), 6) + ' ', '90'],
-      ...gateSpans(narrow ? gateText : padW(gateText, 26)),
-      ...(tags.length ? [[' ' + tags.join(' '), ''] as [string, string]] : []), ...(marks ? [[' ' + marks, '1'] as [string, string]] : []),
+      ...gateSpans(narrow ? gateText : padW(gateText, !gateText && (tags.length || marks) ? 0 : 26)), // a tagged / chipped row with no gate text pulls its chips next to the CI cell: they are what matters, and a pane clips from the right
+      ...(tags.length ? [[' ' + tags.join(' '), ''] as [string, string]] : []), ...(marks ? [[(tags.length ? '  ' : ' ') + marks, '1'] as [string, string]] : []),
       ...(cells ? [['  ' + cells, '90'] as [string, string]] : []), ...(a ? [['  ' + a.number + ' ' + clean(a.title), '36'] as [string, string]] : []),
     ];
+    // a row too wide for the pane (tag, chips and the builds count): the builds count goes on its own line under the chips
+    let wrapped: { at: number; cells: string } | null = null;
+    const cellAt = cells ? spans.findIndex((s) => s[0] === '  ' + cells) : -1;
+    if (cellAt > 0 && !narrow && w !== undefined && strWidth(spans.map(([t]) => t).join('')) > w) {
+      spans.splice(cellAt, 1);
+      const first = spans.findIndex((s) => (tags.length && s[0] === ' ' + tags.join(' ')) || (!!marks && s[0].endsWith(marks)));
+      wrapped = { at: strWidth(spans.slice(0, Math.max(0, first)).map(([t]) => t).join('')) + 1, cells };
+    }
     while (spans.length && !spans[spans.length - 1][0].trim()) spans.pop();
     const last = spans[spans.length - 1];
     if (last) last[0] = last[0].replace(/\s+$/, '');
     const text = spans.map(([t]) => t).join('');
     const url = v.base ? (c.mrIid !== undefined ? v.base + '/-/merge_requests/' + c.mrIid : v.base + '/-/commit/' + c.sha) : null;
     out.push({ key: 'r:' + c.sha, raw: true, text, spans, tone: status === 'failed' ? 'bad' : tone, url, ...(a ? { agent: a } : {}) });
+    if (wrapped) { const t = '│' + ' '.repeat(Math.max(1, wrapped.at - 1)) + wrapped.cells; out.push({ key: null, raw: true, text: t, spans: [['│', '90'], [t.slice(1), '90']] }); }
     // the head's failed jobs (the chain's own show in RELEASE IN FLIGHT)
     if (i === 0 && headSnap) {
       for (const j of latestJobs(headSnap.jobs)) {

@@ -28,6 +28,7 @@ import { jobGridLines } from './jobgrid.ts';
 import { boardLines } from './board.ts';
 import { boardAs } from './board-keys.ts';
 import { timelineLines, type TimelineData } from './timeline.ts';
+import { PANEL_MAX_ROWS, PANEL_MIN_ROWS, panelEntries, type PanelEntry } from './actions-panel.ts';
 
 /** The lane of a GitLab tab line, when it is a pinned project's default-branch line (or its placeholder) with a release profile. */
 function laneOf(d: GlTabData, l: SectionLine): LaneView | null {
@@ -82,6 +83,8 @@ export interface LayoutInput {
   glLogWaiting?: boolean;
   /** The day timeline's data (T), read by the runner while it is open. */
   timeline?: TimelineData | null;
+  /** dashboard.actionsPanel: the ACTIONS panel under the list when it leaves room (default on). */
+  actionsPanel?: boolean;
 }
 
 export interface Size { cols: number; rows: number }
@@ -894,6 +897,94 @@ function footerLine(ui: UiState, ctx: DashCtx, cols: number, c: Paint): string {
   return gap >= 2 ? left + ' '.repeat(gap) + right : left;
 }
 
+// ---------- the actions panel ----------
+
+/** A clickable spot of the panel: its row inside the box, its column span on screen, what it runs. */
+interface PanelSpot { y: number; x0: number; x1: number; value: string }
+
+/**
+ * The ACTIONS box for the bottom of the left column (`room` free rows at most): a dim rounded border titled "actions", the entries
+ * that have a key ("e  set phase", short words: the ? menu keeps the explanations), two columns when the width allows, each group
+ * under a dim heading when there is room, and one dim line of global keys ("T timeline · space next · tab switch · ? all").
+ * At most PANEL_MAX_ROWS tall; entries that do not fit end in "… N more · ? all". Empty below PANEL_MIN_ROWS.
+ */
+export function actionsPanelLines(list: PanelEntry[], w: number, room: number, c: Paint): { lines: string[]; spots: PanelSpot[] } {
+  const max = Math.min(room, PANEL_MAX_ROWS);
+  if (max < PANEL_MIN_ROWS || w < 24) return { lines: [], spots: [] };
+  const bw = Math.min(w - 1, 96); // box width, from column 1
+  const iw = bw - 4; // inside, one space of padding each side
+  const keyed = list.filter((e) => e.key && e.group !== 'Keys');
+  const globals = list.filter((e) => e.group === 'Keys');
+  const kw = Math.min(5, Math.max(1, ...keyed.map((e) => strWidth(e.key))));
+  const cols = iw >= 2 * 26 + 2 ? 2 : 1;
+  const cw = cols === 2 ? Math.floor((iw - 2) / 2) : iw;
+  const body = max - 2 - 1; // the borders and the global keys line
+  type Cell = { e: PanelEntry } | { head: string };
+  const build = (heads: boolean): Cell[][] => {
+    const rows: Cell[][] = [];
+    let g = '';
+    let cur: Cell[] = [];
+    for (const e of keyed) {
+      if (e.group !== g) {
+        g = e.group;
+        if (cur.length) { rows.push(cur); cur = []; }
+        if (heads) rows.push([{ head: g }]);
+      }
+      cur.push({ e });
+      if (cur.length === cols) { rows.push(cur); cur = []; }
+    }
+    if (cur.length) rows.push(cur);
+    return rows;
+  };
+  let rows = build(true);
+  if (rows.length > body) rows = build(false);
+  let more = 0;
+  if (rows.length > body) {
+    const kept = rows.slice(0, body - 1);
+    more = keyed.length - kept.flat().filter((x) => 'e' in x).length;
+    rows = kept;
+  }
+  const x0 = 3; // screen column of the box's inside: " │ "
+  const spots: PanelSpot[] = [];
+  const dim = (s: string) => c('90', s);
+  const line = (inner: string) => ' ' + dim('│') + ' ' + padW(inner, iw) + ' ' + dim('│');
+  const title = ' actions ';
+  const out: string[] = [' ' + dim('╭─' + title + '─'.repeat(Math.max(0, bw - 3 - strWidth(title))) + '╮')];
+  const cellText = (e: PanelEntry) => {
+    const why = e.disabled ? ' (off)' : '';
+    const t = padW(e.key, kw) + '  ' + clipW(e.short, Math.max(3, cw - kw - 2 - strWidth(why))) + why;
+    return e.disabled ? dim(t) : c('36', padW(e.key, kw)) + '  ' + clipW(e.short, Math.max(3, cw - kw - 2));
+  };
+  for (const r of rows) {
+    const y = out.length;
+    if ('head' in r[0]) { out.push(line(dim(r[0].head))); continue; }
+    const parts = r.map((cell, i) => {
+      const e = (cell as { e: PanelEntry }).e;
+      spots.push({ y, x0: x0 + i * (cw + 2), x1: x0 + i * (cw + 2) + cw, value: e.value });
+      return padW(cellText(e), cw);
+    });
+    out.push(line(parts.join('  ')));
+  }
+  if (more) { spots.push({ y: out.length, x0, x1: x0 + iw, value: 'key:?' }); out.push(line(dim('… ' + more + ' more · ? all'))); }
+  // the global keys: one dim line, each "key word" clickable
+  // too narrow for them all: the first ones go, "? all" stays
+  let shown = globals;
+  const width = (l: PanelEntry[]) => l.reduce((n, e) => n + strWidth(e.key + ' ' + e.short), 0) + 3 * Math.max(0, l.length - 1);
+  while (shown.length > 1 && width(shown) > iw) shown = shown.slice(1);
+  let gx = x0;
+  const segs: string[] = [];
+  for (const e of shown) {
+    const s = e.key + ' ' + e.short;
+    if (gx - x0 + strWidth(s) > iw) break;
+    spots.push({ y: out.length, x0: gx, x1: gx + strWidth(s), value: e.value });
+    segs.push(s);
+    gx += strWidth(s) + 3;
+  }
+  out.push(line(dim(segs.join(' · '))));
+  out.push(' ' + dim('╰' + '─'.repeat(bw - 2) + '╯'));
+  return { lines: out, spots };
+}
+
 // ---------- the frame ----------
 
 /** Pure: one frame, exactly `size.rows` lines or fewer, none wider than `size.cols`. */
@@ -993,6 +1084,18 @@ export function layoutFrame(inp: LayoutInput, ui: UiState, size: Size, color = t
     : { lines: ui.tab === 'agents' ? (relLane ? laneDetail(relLane, { w, h, cursor: null, c, now: inp.now, stale, hint: 'm / enter: this lane in the GitLab tab (o, y, m act there)' }).lines : detailPane(sel, inp.peek, w, h, c, { focused: ui.focus === 'detail', ciLog: inp.ciLog, stale })) : glDetailPane(w), entries: [] };
 
   const geo: Geometry = { cols, rows, tabRow: top.length - 1, tabs: tabPos, bodyY: top.length, bodyH: h, listW: null, detailX: null, listKeys: [], entries: [], overlay };
+  // the ACTIONS box sits at the bottom of the left column, blank rows between it and the list (not over the timeline, nor
+  // while the settings screen is up)
+  const panelOn = inp.actionsPanel !== false && !ui.timeline && overlay !== 'settings';
+  const withPanel = (v: { lines: string[]; keys: Array<string | null>; start: number }, w: number) => {
+    if (!panelOn || v.lines.length >= h) return v;
+    const p = actionsPanelLines(panelEntries(ui, ctx), w, h - v.lines.length - 1, c);
+    if (!p.lines.length) return v;
+    const y0 = h - p.lines.length;
+    const gap = y0 - v.lines.length;
+    geo.panel = p.spots.map((e) => ({ ...e, y: y0 + e.y }));
+    return { ...v, lines: [...v.lines, ...Array<string>(gap).fill(''), ...p.lines], keys: [...v.keys, ...Array<string | null>(gap + p.lines.length).fill(null)] };
+  };
   let body: string[];
   let listOff = ui.listOff ?? 0;
   if (overlay === 'settings') {
@@ -1011,14 +1114,14 @@ export function layoutFrame(inp: LayoutInput, ui: UiState, size: Size, color = t
       geo.graph = !overlay && graph;
       geo.log = !overlay && logH ? { y0: upH, h: logH } : null;
     } else {
-      const v = scrollTo(list.lines, list.keys, list.sel, h, listOff);
+      const v = withPanel(scrollTo(list.lines, list.keys, list.sel, h, listOff), cols);
       listOff = v.start;
       body = v.lines;
       geo.listW = cols;
       geo.listKeys = v.keys;
     }
   } else {
-    const left = scrollTo(list.lines, list.keys, list.sel, h, listOff);
+    const left = withPanel(scrollTo(list.lines, list.keys, list.sel, h, listOff), lw);
     listOff = left.start;
     const right = detail(dw);
     const bar = c(ui.focus === 'detail' || overlay ? '36' : '90', '│');

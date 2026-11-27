@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { readJson, writeJsonAtomic } from '../state/store.ts';
 import { withFileLock } from '../state/lock.ts';
 import { gitlabDir } from './cache.ts';
-import type { Deployment, JobRun, ProofReport } from './parse.ts';
+import { isBranchHealthPipeline, type Deployment, type JobRun, type ProofReport } from './parse.ts';
 import type { PipelineRef, Todo } from './types.ts';
 
 /** Lot 3 caches, all under gitlab/: what the watcher read beyond the fleet, and the alert bookkeeping. */
@@ -20,7 +20,8 @@ export interface ManualJob { id: number | null; name: string; stage: string; all
 
 /** One project's reads beyond its MRs, each with its own age. */
 export interface BeyondEntry {
-  master?: { fetchedAt: number; ref: string; pipelines: PipelineRef[] };
+  /** pipelines: the branch's own (no scheduled / child ones), newest first; schedule: the newest scheduled pipeline, shown apart when red. */
+  master?: { fetchedAt: number; ref: string; pipelines: PipelineRef[]; schedule?: PipelineRef | null };
   manual?: { fetchedAt: number; pipelineId: number; pipelineIid: number | null; jobs: ManualJob[] };
   deploys?: { fetchedAt: number; list: Deployment[] };
   /** runs: green runs only (every median reads them); other: the failed / canceled runs of the same read (the job grid). */
@@ -30,7 +31,12 @@ export interface BeyondEntry {
   masterJobs?: { fetchedAt: number; pipelineId: number; ref: string; failed: string[] };
 }
 export function beyondFile(): string { return join(gitlabDir(), 'beyond.json'); }
-export function readBeyond(): Record<string, BeyondEntry> { return readJson<Record<string, BeyondEntry>>(beyondFile()) ?? {}; }
+export function readBeyond(): Record<string, BeyondEntry> {
+  const all = readJson<Record<string, BeyondEntry>>(beyondFile()) ?? {};
+  // a branch's health is its own pipelines' only, whoever wrote the cache (a scheduled run is kept apart, see fetchMasterPipelines)
+  for (const e of Object.values(all)) if (e?.master && Array.isArray(e.master.pipelines)) e.master.pipelines = e.master.pipelines.filter(isBranchHealthPipeline);
+  return all;
+}
 export function patchBeyond(projectPath: string, patch: Partial<BeyondEntry>): void {
   locked<Record<string, BeyondEntry>>(beyondFile(), (cur) => ({ ...(cur ?? {}), [projectPath]: { ...(cur?.[projectPath] ?? {}), ...patch } }));
 }

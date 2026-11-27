@@ -1,0 +1,80 @@
+[
+ {
+  "id": 3124249666,
+  "iid": 12871,
+  "project_id": 75951082,
+  "sha": "d714de485671ecbd43fefcb37e74fa09baf106dc",
+  "ref": "master",
+  "status": "success",
+  "source": "schedule",
+  "created_at": "2026-11-27T16:08:10.720Z",
+  "updated_at": "2026-11-27T16:10:12.808Z",
+  "web_url": "https://gitlab.com/lokki-app/LokkiApp/-/pipelines/3124249666",
+  "name": null
+ },
+ {
+  "id": 3124024812,
+  "iid": 12865,
+  "project_id": 75951082,
+  "sha": "d714de485671ecbd43fefcb37e74fa09baf106dc",
+  "ref": "master",
+  "status": "success",
+  "source": "schedule",
+  "created_at": "2026-11-27T15:08:21.293Z",
+  "updated_at": "2026-11-27T15:10:21.343Z",
+  "web_url": "https://gitlab.com/lokki-app/LokkiApp/-/pipelines/3124024812",
+  "name": null
+ },
+ {
+  "id": 3123839202,
+  "iid": 12864,
+  "project_id": 75951082,
+  "sha": "d714de485671ecbd43fefcb37e74fa09baf106dc",
+  "ref": "master",
+  "status": "failed",
+  "source": "push",
+  "created_at": "2026-11-27T14:24:00.139Z",
+  "updated_at": "2026-11-27T16:06:23.197Z",
+  "web_url": "https://gitlab.com/lokki-app/LokkiApp/-/pipelines/3123839202",
+  "name": null
+ },
+ {
+  "id": 3123810599,
+  "iid": 12862,
+  "project_id": 75951082,
+  "sha": "47c3bc441fb6e4478e4b3ef8f986983b858327b6",
+  "ref": "master",
+  "status": "manual",
+  "source": "push",
+  "created_at": "2026-11-27T14:17:09.666Z",
+  "updated_at": "2026-11-27T14:18:04.163Z",
+  "web_url": "https://gitlab.com/lokki-app/LokkiApp/-/pipelines/3123810599",
+  "name": null
+ },
+ {
+  "id": 3123790565,
+  "iid": 12860,
+  "project_id": 75951082,
+  "sha": "5f68f7731cf1dbb5f61172113c9d01e3ef407b4d",
+  "ref": "master",
+  "status": "manual",
+  "source": "push",
+  "created_at": "2026-11-27T14:12:20.204Z",
+  "updated_at": "2026-11-27T14:12:54.519Z",
+  "web_url": "https://gitlab.com/lokki-app/LokkiApp/-/pipelines/3123790565",
+  "name": null
+ },
+ {
+  "id": 3123789527,
+  "iid": 12859,
+  "project_id": 75951082,
+  "sha": "028fc7e18990638ca39d0a3ecd9bbbb82329e1a7",
+  "ref": "master",
+  "status": "manual",
+  "source": "push",
+  "created_at": "2026-11-27T14:12:04.831Z",
+  "updated_at": "2026-11-27T14:12:39.812Z",
+  "web_url": "https://gitlab.com/lokki-app/LokkiApp/-/pipelines/3123789527",
+  "name": null
+ }
+]

@@ -6,6 +6,7 @@
 import { landOn, landOnGl, type Tab } from './cockpit.ts';
 import { reduceDash, treeCursor, type DashCtx, type MouseKey, type Reduced, type UiState } from './keys.ts';
 import { reduceLog, takeKeys } from './logpane.ts';
+import { runPanelEntry } from './actions-panel.ts';
 
 /** Where everything of one frame sits. Columns and rows are 0-based screen cells. */
 export interface Geometry {
@@ -32,6 +33,8 @@ export interface Geometry {
   detailCells?: Array<{ y: number; x0: number; x1: number; key: string }>;
   /** The GitLab detail was drawn as stage columns (the runner copies it into UiState.glGraph). */
   graph?: boolean;
+  /** The ACTIONS box at the bottom of the list column: each clickable entry's body row, its column span, what it runs (actions-panel.ts). */
+  panel?: Array<{ y: number; x0: number; x1: number; value: string }>;
   /** The log pane: its first body row and its height (title bar included); null when closed. */
   log?: { y0: number; h: number } | null;
 }
@@ -86,6 +89,9 @@ export function reduceMouse(ui0: UiState, k: MouseKey, ctx: DashCtx, geo: Geomet
     const t = geo.tabs.find((x) => k.x >= x.x0 && k.x < x.x1);
     return t ? { ui: { ...ui, tab: t.tab, focus: 'list', timeline: null }, action: null } : none;
   }
+  // a click on an ACTIONS panel entry runs it, as the ? menu's entry would
+  const act = inList ? geo.panel?.find((e) => e.y === by && k.x >= e.x0 && k.x < e.x1) : undefined;
+  if (act) return runPanelEntry(ui0, act.value, ctx, now);
   if (inDetail) {
     const onGl = ui0.tab === 'gitlab';
     // a click in the log pane gives it the keys; anywhere else in the detail gives them back to the job cursor

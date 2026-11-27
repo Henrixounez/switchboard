@@ -227,7 +227,7 @@ export function laneRows(v: LaneView, now: number, w?: number): LaneRow[] {
   out.push({ key: 'pos:staging', text: 'staging     ' + (L.staging.sha ? '✓ ' + sha8(L.staging.sha) + (L.staging.tag ? ' ' + L.staging.tag : '') + (sAt ? ' · ' + ago(now, sAt) : '') + behind : '? not read yet'), tone: L.staging.sha && onStaging ? 'ok' : undefined, dim: !L.staging.sha, url: L.staging.sha && v.base ? v.base + '/-/commit/' + L.staging.sha : null });
   const pAt = deployedAt(v, 'production');
   out.push({ key: 'pos:production', text: 'production  ' + (L.production.sha ? '✓ ' + (L.production.tag ?? sha8(L.production.sha)) + (L.production.tag ? ' ' + sha8(L.production.sha) : '') + (pAt ? ' · ' + ago(now, pAt) : '') : '? not read yet'), dim: !L.production.sha, url: L.production.tag && v.base ? v.base + '/-/tags/' + L.production.tag : L.production.sha && v.base ? v.base + '/-/commit/' + L.production.sha : null });
-  if (mStatus === 'manual') out.push({ key: null, text: PAUSE + ' = the pipeline passed and stops on a manual job (a gate you play): healthy', dim: true });
+  if (mStatus === 'manual') out.push({ key: null, text: PAUSE + ' = passed, waiting on a manual gate you play (healthy)', dim: true });
 
   // no rail read yet: the two lists, as before it existed
   if (!rail.length) {

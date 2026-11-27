@@ -264,7 +264,7 @@ test('layout: under 100 columns the list is alone and the detail replaces it whe
   const inp = { items, quota: { five: null, seven: null }, warning: null, quiet: false, now: NOW, peek: [], hiddenArchived: 0 };
   const sel = ensureSelection(initialUi(), selectableRows(items), 0);
   const list = renderDashboard(inp, sel, { cols: 80, rows: 20 }, false);
-  assert.ok(list.every((l) => !l.includes('│') || l === list[0]), 'no detail column');
+  assert.ok(list.every((l) => !l.includes('│') || l === list[0] || /^ │ .* │$/.test(l)), 'no detail column (the actions box draws its own sides)');
   assert.ok(list.some((l) => l.startsWith(' NEEDS YOU')));
   assert.ok(!list.some((l) => l.includes('Wants')));
   const detail = renderDashboard(inp, { ...sel, focus: 'detail' }, { cols: 80, rows: 20 }, false);

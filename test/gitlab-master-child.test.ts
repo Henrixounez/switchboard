@@ -58,7 +58,7 @@ function redFleet(): Fleet {
 }
 /** The recorded master pipelines of the project, the newest ones' statuses and ids replaced. */
 const masterList = (rows: Array<[number, string]>): string => JSON.stringify(rows.map(([id, status], i) => ({ ...json('pipelines-master5.real.json')[i], id, status })));
-const MASTER_LIST = /pipelines\?ref=master&per_page=5$/;
+const MASTER_LIST = /pipelines\?ref=master&per_page=20$/;
 const JOB_HISTORY = /\/jobs\?scope\[\]=success&scope\[\]=failed&scope\[\]=canceled&per_page=100$/;
 const MASTER_FAILED_JOBS = (id: number) => new RegExp('/pipelines/' + id + '/jobs\\?include_retried=true');
 
@@ -104,7 +104,7 @@ test('watcher: a project with no gitlab block gets its master pipelines and, whe
   const g = fakeGlab([[MASTER_LIST, () => list], [MASTER_FAILED_JOBS(3119900002), () => raw('jobs-failed.real.json')], [JOB_HISTORY, () => raw('project-jobs-success.real.json')], [/todos/, () => '[]']]);
   const tick = (now: number) => afterFleetLot3({ glab: g.deps, now, prev: f, next: f, events: [], cfg: DEFAULT_GITLAB, projects: [] });
   await tick(T);
-  assert.deepEqual(g.calls.filter((c) => !/todos/.test(c)).map((c) => c.replace(/^.*?projects\/[^/]*\//, '')), ['pipelines?ref=master&per_page=5', 'jobs?scope[]=success&scope[]=failed&scope[]=canceled&per_page=100', 'jobs?scope[]=success&scope[]=failed&scope[]=canceled&per_page=100&page=2' /* a full first page: the next is asked (404 here, the first page is kept) */, 'pipelines/3119900002/jobs?include_retried=true&per_page=100']);
+  assert.deepEqual(g.calls.filter((c) => !/todos/.test(c)).map((c) => c.replace(/^.*?projects\/[^/]*\//, '')), ['pipelines?ref=master&per_page=20', 'jobs?scope[]=success&scope[]=failed&scope[]=canceled&per_page=100', 'jobs?scope[]=success&scope[]=failed&scope[]=canceled&per_page=100&page=2' /* a full first page: the next is asked (404 here, the first page is kept) */, 'pipelines/3119900002/jobs?include_retried=true&per_page=100']);
   const b = readBeyond()[CAISSE];
   // the success history of the project's jobs (what a running job's progress is measured against) is read for it too, once per 30 minutes
   assert.ok((b.jobHistory?.runs.length ?? 0) > 0, 'job history cached for a project with no gitlab block');
@@ -122,7 +122,7 @@ test('watcher: a project with no gitlab block gets its master pipelines and, whe
   list = masterList([[3119900003, 'success'], [3119900002, 'failed'], [3119900001, 'success'], [3119865297, 'manual'], [3118966491, 'manual']]);
   const m = g.calls.length;
   await tick(T + 12 * 60_000);
-  assert.deepEqual(g.calls.slice(m).filter((c) => !/todos/.test(c)).map((c) => c.replace(/^.*?projects\/[^/]*\//, '')), ['pipelines?ref=master&per_page=5'], 'a green latest pipeline costs no jobs call');
+  assert.deepEqual(g.calls.slice(m).filter((c) => !/todos/.test(c)).map((c) => c.replace(/^.*?projects\/[^/]*\//, '')), ['pipelines?ref=master&per_page=20'], 'a green latest pipeline costs no jobs call');
   assert.deepEqual(readBeyond()[CAISSE].masterJobs?.failed, []);
   assert.equal(readBeyond()[CAISSE].masterJobs?.pipelineId, 3119900003);
   for (const c of g.calls) assert.doesNotMatch(c, /mutation|POST|\/retry|\/cancel|\/play/);

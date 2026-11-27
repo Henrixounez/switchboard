@@ -39,7 +39,7 @@ const esc = (p: string) => p.split('/').pop()!;
 function pipeRoutes(project: string, m: any, mStatus: string, t: any | null, tStatus: string, createdAt: { m: number; t: number }): { routes: Route[]; entry: any } {
   const entry = pipelineEntry({ ...m.pipeline, status: mStatus }, createdAt.m, project);
   const routes: Route[] = [
-    [new RegExp(esc(project) + '/pipelines\\?ref=master&per_page=5$'), { body: [entry] }],
+    [new RegExp(esc(project) + '/pipelines\\?ref=master&per_page=20$'), { body: [entry] }],
     [new RegExp(esc(project) + '/pipelines\\?scope=tags&per_page=1$'), { body: t ? [pipelineEntry({ ...t.pipeline, status: tStatus }, createdAt.t, project)] : [] }],
     [new RegExp(esc(project) + '/pipelines/' + m.pipeline.id + '/jobs'), { body: m.jobs }],
   ];

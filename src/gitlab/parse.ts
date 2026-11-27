@@ -328,9 +328,26 @@ export function parseMasterPipelines(body: unknown): PipelineRef[] {
     const p = obj(v);
     const id = intOf(p?.id);
     if (!p || id === null) continue;
-    out.push({ id, iid: intOf(p.iid), status: ciStatus(p.status), sha: str(p.sha), ref: str(p.ref), createdAt: time(p.created_at), webUrl: str(p.web_url) });
+    out.push({ id, iid: intOf(p.iid), status: ciStatus(p.status), sha: str(p.sha), ref: str(p.ref), createdAt: time(p.created_at), webUrl: str(p.web_url), ...(typeof p.source === 'string' && p.source ? { source: p.source } : {}) });
   }
   return out;
+}
+
+/**
+ * Sources whose pipeline does not say whether the branch is healthy: a scheduled job (LokkiApp's hourly "La Purge", 2 jobs, runs on
+ * master's head and passes while the real master pipeline of that same commit failed), a child or downstream pipeline, an on-demand
+ * scan or a policy run. Verified on gitlab.com 2026-11-27: REST /projects/:id/pipelines?ref=master carries "source".
+ */
+const NOT_BRANCH_HEALTH = new Set(['schedule', 'parent_pipeline', 'pipeline', 'ondemand_dast_scan', 'ondemand_dast_validation', 'security_orchestration_policy', 'container_registry_push', 'duo_workflow']);
+
+/** A pipeline that says whether its branch is healthy (push, web, merge train, api…). A pipeline with no source (old cache) counts. */
+export function isBranchHealthPipeline(p: PipelineRef): boolean {
+  return !p.source || !NOT_BRANCH_HEALTH.has(p.source);
+}
+
+/** Newest first in, newest first out: the branch's own pipelines (at most `keep`), and the newest scheduled one apart. */
+export function splitBranchPipelines(list: PipelineRef[], keep = 5): { pipelines: PipelineRef[]; schedule: PipelineRef | null } {
+  return { pipelines: list.filter(isBranchHealthPipeline).slice(0, keep), schedule: list.find((p) => p.source === 'schedule') ?? null };
 }
 
 /** GraphQL durations query (aliases "mr" and "r0".."rN" for the refs, in order) -> seconds of recent green pipelines. */

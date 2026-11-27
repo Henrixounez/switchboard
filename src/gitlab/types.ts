@@ -164,7 +164,11 @@ export interface TestReport {
   failedCases: FailedCase[];
 }
 
-export interface PipelineRef { id: number; iid: number | null; status: CiStatus; sha: string; ref: string; createdAt: number | null; webUrl: string }
+export interface PipelineRef {
+  id: number; iid: number | null; status: CiStatus; sha: string; ref: string; createdAt: number | null; webUrl: string;
+  /** GitLab's pipeline source ("push", "web", "schedule", "parent_pipeline", …); absent in caches written before it was read. */
+  source?: string;
+}
 
 export interface Todo { id: number; action: string; targetType: string; targetIid: number | null; projectPath: string; title: string; url: string; state: string; createdAt: number | null; author: string; /** Username of whoever wrote the merge request the todo is about ('' when unknown or not an MR). */ targetAuthor: string; /** The todo's own text (GitLab's `body`), clipped; absent in caches written before the dashboard showed it. */ body?: string }
 

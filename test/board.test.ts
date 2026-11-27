@@ -4,10 +4,11 @@ import { boardCols, boardLines, boardView, stationsOf, trackText, type BoardView
 import { boardAs } from '../src/dash/board-keys.ts';
 import { initialUi, itemKeys, menuEntries, reduceDash, type DashCtx, type UiState } from '../src/dash/keys.ts';
 import { reduceMouse } from '../src/dash/mouse.ts';
+import { panelEntries, runPanelEntry } from '../src/dash/actions-panel.ts';
 import { buildFrame } from '../src/dash/cockpit.ts';
 import { emptyHistory, type GlMr, type GlTabData } from '../src/dash/gltab.ts';
 import { laneViews, releaseLine, type LaneView } from '../src/dash/lane.ts';
-import { layoutFrame } from '../src/dash/layout.ts';
+import { actionsPanelLines, layoutFrame } from '../src/dash/layout.ts';
 import { keepShipping, shipOf } from '../src/dash/ship.ts';
 import { DASH_DEFAULTS, dashSettings } from '../src/dash/settings.ts';
 import { SETTINGS } from '../src/dash/config-edit.ts';
@@ -181,4 +182,83 @@ test('landing tab: dashboard.landingTab picks the first tab (agents by default, 
   assert.equal(dashSettings({ dashboard: { landingTab: 'board' } } as never).landingTab, 'board');
   assert.equal(dashSettings({ dashboard: { landingTab: 'nope' } } as never).landingTab, 'agents');
   assert.deepEqual(SETTINGS.find((s) => s.id === 'dashboard.landingTab')?.options, ['agents', 'board', 'gitlab']);
+});
+
+/* ---------- the ACTIONS panel (actions-panel.ts) ---------- */
+
+const cmdsOf = (list: Array<{ cmd?: string; value?: string }>) => list.map((e) => e.cmd ?? e.value!.replace(/^cmd:/, '')).sort();
+const panelCmds = (ui: UiState, ctx: DashCtx) => cmdsOf(panelEntries(ui, ctx).filter((e) => e.value.startsWith('cmd:')));
+
+test('actions panel: its entries are the ? menu\'s for the same selection, on every tab; a write action is dim with why', async () => {
+  const w = await world();
+  const agents: UiState = { ...initialUi(), tab: 'agents', selectedId: 'id-1' };
+  const ca = frame(w, agents);
+  assert.deepEqual(panelCmds(agents, ca), cmdsOf(menuEntries(agents, ca)));
+  assert.ok(panelEntries(agents, ca).some((e) => e.key === 'n' && /^rename/.test(e.label) && e.group === 'Session'));
+  assert.ok(panelEntries(agents, ca).some((e) => e.key === 'm' && e.group === 'Go'), 'id-1 owns !219: m jumps to it');
+  const board: UiState = { ...initialUi(), tab: 'board', boardSel: 'b:id-6' };
+  const cb = frame(w, board);
+  assert.deepEqual(panelCmds(board, cb), cmdsOf(menuEntries(boardAs(board, cb), cb)));
+  const glKey = cb.gl.find((t) => t.ref.kind === 'mr' && t.ref.id === linkKey(CAISSE, 219).toLowerCase())!.key;
+  const gl: UiState = { ...initialUi(), tab: 'gitlab', glSel: glKey };
+  const cg = frame(w, gl);
+  assert.deepEqual(panelCmds(gl, cg), cmdsOf(menuEntries(gl, cg)));
+  const rev = panelEntries(gl, cg).find((e) => e.value === 'cmd:write:reviewer')!;
+  assert.equal(rev.disabled, 'writeActions off');
+  assert.equal(rev.label, 'add a reviewer');
+  assert.equal(panelEntries({ ...gl, writeActions: true }, cg).find((e) => e.value === 'cmd:write:reviewer')!.disabled, undefined);
+  assert.ok(!panelEntries(gl, cg).some((e) => e.key === 'T'), 'T says "not here" on the GitLab tab: not offered there');
+  assert.deepEqual(panelEntries(agents, ca).filter((e) => e.group === 'Keys').map((e) => e.key), ['T', 'space', 'tab', '?']);
+});
+
+test('actions panel: a box at the bottom of the left column, keyed entries in short words, a click runs the entry as the menu would; collapses when short or turned off', async () => {
+  const w = await world();
+  const ui: UiState = { ...initialUi(), tab: 'agents', selectedId: 'id-1' };
+  const ctx = frame(w, ui);
+  const inp = { items: [], quota: { five: null, seven: null }, warning: null, quiet: false, now: NOW, peek: [], hiddenArchived: 0, ctx };
+  const f = layoutFrame(inp, ui, { cols: 160, rows: 44 }, false);
+  const left = f.lines.map((l) => l.slice(0, f.geo.listW!));
+  const at = (re: RegExp) => left.findIndex((l) => re.test(l));
+  const top = at(/^ ╭─ actions ─+╮/);
+  const bottom = at(/^ ╰─+╯/);
+  assert.ok(top > 0 && bottom > top, 'a titled, rounded box');
+  assert.equal(bottom, f.geo.bodyY + f.geo.bodyH - 1, 'anchored to the bottom of the body');
+  assert.equal(left[top - 1].trim(), '', 'blank rows between the list and the box');
+  assert.ok(bottom - top + 1 <= 12, 'capped height');
+  const box = left.slice(top, bottom + 1);
+  assert.ok(box.some((l) => /│ e +set phase +│/.test(l) || /│ e +set phase {2}/.test(l)), 'short words, no explanation');
+  assert.ok(!box.some((l) => /\(|archive|link an MR/.test(l)), 'no parenthetical, no keyless entry (they stay in ?)');
+  assert.match(box[box.length - 2], /│ .*\? all +│/, 'a narrow list keeps "? all" on the keys line');
+  const y = at(/│ n +rename/);
+  const spot = f.geo.panel!.find((e) => e.y === y - f.geo.bodyY && e.value === 'cmd:rename')!;
+  assert.ok(spot, 'rename is a clickable spot');
+  const click = (yy: number, x: number) => reduceMouse(ui, { t: 'mouse', kind: 'press', x, y: yy }, ctx, f.geo, NOW);
+  const viaMenu = reduceDash({ ...ui, menu: { q: '', cmd: 'rename' } }, { t: 'enter' }, ctx, NOW);
+  assert.equal(click(y, spot.x0).ui.prompt?.kind, 'rename');
+  assert.deepEqual(click(y, spot.x0).ui.prompt, viaMenu.ui.prompt);
+  const keysY = top + box.length - 2;
+  assert.ok(click(keysY, left[keysY].indexOf('? all')).ui.menu, '? opens the menu');
+  assert.deepEqual(runPanelEntry(ui, 'tab', ctx, NOW).ui.tab, reduceDash(ui, { t: 'tab' }, ctx, NOW).ui.tab);
+  const short = layoutFrame(inp, ui, { cols: 160, rows: 10 }, false); // 7 body rows, the list's 1 and a blank: 5 free
+  assert.ok(!short.lines.some((l) => /╭─ actions/.test(l)), 'fewer than 6 free rows: the footer alone');
+  assert.equal(short.geo.panel, undefined);
+  const off = layoutFrame({ ...inp, actionsPanel: false }, ui, { cols: 160, rows: 44 }, false);
+  assert.ok(!off.lines.some((l) => /╭─ actions/.test(l)), 'dashboard.actionsPanel false');
+  assert.equal(dashSettings(undefined).actionsPanel, true);
+  assert.ok(SETTINGS.some((d) => d.id === 'dashboard.actionsPanel'));
+  // the Board draws it too; the GitLab tab dims a write action that has a key, with (off)
+  const bUi: UiState = { ...initialUi(), tab: 'board', boardSel: 'b:id-6' };
+  const b = layoutFrame(inp, bUi, { cols: 160, rows: 44 }, false);
+  const ky = b.lines.findIndex((l) => /│ T timeline · space next · tab switch · \? all +│/.test(l));
+  assert.ok(ky > 0, 'wide enough: every global key on one dim line');
+  const bclick = (x: number) => reduceMouse(bUi, { t: 'mouse', kind: 'press', x, y: ky }, frame(w, bUi), b.geo, NOW);
+  assert.ok(bclick(b.lines[ky].indexOf('T timeline')).ui.timeline, 'a global key runs as if pressed');
+  assert.equal(bclick(b.lines[ky].indexOf(' · tab') + 1).ui.timeline ?? null, null, 'between two keys: nothing');
+  assert.ok(b.lines.some((l) => /│ (Go|Session) +│/.test(l)) || b.lines.some((l) => /enter +go to its tab {2,}m +jump/.test(l)), 'two columns or group headings');
+  const glUi: UiState = { ...initialUi(), tab: 'gitlab', glSel: ctx.gl.find((t) => t.ref.kind === 'mr' && t.ref.id === linkKey(CAISSE, 219).toLowerCase())!.key };
+  const g = layoutFrame({ ...inp, ctx: frame(w, glUi) }, glUi, { cols: 160, rows: 60 }, false);
+  assert.ok(g.lines.some((l) => /╭─ actions/.test(l)));
+  const wide = actionsPanelLines(panelEntries(glUi, frame(w, glUi)), 120, 30, (_c, s) => s);
+  assert.ok(wide.lines.some((l) => /R +add reviewer \(off\)/.test(l)), 'disabled, says why');
+  assert.ok(wide.lines.length <= 12);
 });
