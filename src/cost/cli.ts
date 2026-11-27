@@ -1,6 +1,6 @@
 import { basename } from 'node:path';
 import { loadConfig } from '../config.ts';
-import { formatAge } from '../render.ts';
+import { formatDuration } from '../render.ts';
 import { CostIndex, leaderboard, type Leaderboard, type SessionCost } from './index.ts';
 import { ESTIMATE_NOTE } from './prices.ts';
 import { computeReport, dayBounds, readEvents, type SessionDay } from './report.ts';
@@ -8,7 +8,7 @@ import { localDay } from './transcript.ts';
 
 const usd = (n: number) => '$' + n.toFixed(2);
 const hm = (ms: number) => new Date(ms).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
-const dur = (ms: number) => (ms < 60_000 ? '0m' : formatAge(ms));
+const dur = formatDuration;
 
 function titleOf(r: Pick<SessionCost, 'title' | 'cwd' | 'id'>): string {
   return r.title ?? (r.cwd ? basename(r.cwd) : r.id.slice(0, 8));

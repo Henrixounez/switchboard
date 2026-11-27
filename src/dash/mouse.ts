@@ -22,9 +22,9 @@ export interface Geometry {
   detailX: number | null;
   /** The key of each drawn list row, by body row: a session id, "fold:…" or a GitLab line key; null on a header or a blank. */
   listKeys: Array<string | null>;
-  /** The menu or picker entries drawn in the detail area, by body row; value is a Cmd (menu) or a phase argument (picker). */
+  /** The menu, picker or settings entries drawn in the detail area, by body row; value is a Cmd (menu), a phase argument (picker) or a setting id (settings). */
   entries: Array<{ y: number; value: string }>;
-  overlay: 'menu' | 'picker' | null;
+  overlay: 'menu' | 'picker' | 'settings' | null;
   /** GitLab tab: the job-tree line key of each drawn detail row, by body row (null on a heading, the triage block, a blank). */
   detailKeys?: Array<string | null>;
 }
@@ -33,7 +33,7 @@ export interface Geometry {
 export function reduceMouse(ui0: UiState, k: MouseKey, ctx: DashCtx, geo: Geometry, now: number): Reduced {
   const none: Reduced = { ui: ui0, action: null };
   if (k.kind === 'release' || k.kind === 'other') return none;
-  if (ui0.prompt || ui0.filter?.editing) return none;
+  if (ui0.prompt || ui0.confirm || ui0.filter?.editing) return none;
   const by = k.y - geo.bodyY;
   const inBody = by >= 0 && by < geo.bodyH;
   const inList = inBody && geo.listW !== null && k.x < geo.listW;
@@ -41,6 +41,15 @@ export function reduceMouse(ui0: UiState, k: MouseKey, ctx: DashCtx, geo: Geomet
   const ui: UiState = { ...ui0, flash: null, digitBuf: '', lastKeyAt: now };
   const key = (t: 'up' | 'down' | 'enter') => reduceDash(ui0, { t }, ctx, now);
 
+  if (geo.overlay === 'settings') {
+    // the settings screen is full width: a click selects a setting, a click on the selected one changes it (as enter would)
+    if (!ui0.settings || !inBody) return none;
+    if (k.kind === 'wheel-up') return key('up');
+    if (k.kind === 'wheel-down') return key('down');
+    const hit = geo.entries.find((e) => e.y === by);
+    if (!hit) return none;
+    return ui0.settings.at === hit.value ? key('enter') : { ui: { ...ui, settings: { at: hit.value } }, action: null };
+  }
   if (geo.overlay) {
     if (!inDetail || (geo.overlay === 'menu' ? !ui0.menu : !ui0.picker)) return none;
     if (k.kind === 'wheel-up') return key('up');

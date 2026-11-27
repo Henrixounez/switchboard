@@ -547,14 +547,14 @@ test('columns: ✋ and ● rows share one glyph column, titles and ages line up,
 
 test('columns: the MR column exists only when a shown row has an MR, 2-digit numbers right-align, the age cell is as wide as the widest age', () => {
   const a = row(sess(9, 'alpha', 'working'));
-  const b = row(sess(10, 'bravo', 'working', { ageMs: 3 * 3600_000 + 5 * 60_000 }), { ci: ci(7, 'bad', { red: true }) });
+  const b = row(sess(10, 'bravo', 'working', { ageMs: 22 * 3600_000 + 11 * 60_000 }), { ci: ci(7, 'bad', { red: true }) });
   assert.equal(rowCols([a]).mr, false);
   const k = rowCols([a, b]);
-  assert.deepEqual(k, { numW: 2, glyphW: 1, phaseW: 0, ageW: 4, mr: true });
+  assert.deepEqual(k, { numW: 2, glyphW: 1, phaseW: 0, ageW: 3, mr: true });
   const la = rowLine(a, false, 50, plain, { cols: k, beside: true });
   const lb = rowLine(b, false, 50, plain, { cols: k, beside: true });
-  assert.match(la, /^ {3} 9 ● alpha {2,}4m {3}$/, 'the age right-aligns in its 4-wide cell and the empty MR cell stays: ' + la);
-  assert.match(lb, /^ {3}10 ● bravo {2,}3h05 ✗ $/, lb);
+  assert.match(la, /^ {3} 9 ● alpha {2,} 4m {3}$/, 'the age right-aligns in its 3-wide cell and the empty MR cell stays: ' + la);
+  assert.match(lb, /^ {3}10 ● bravo {2,}22h ✗ $/, lb);
   assert.equal(visibleWidth(la), 50);
   assert.equal(visibleWidth(lb), 50);
   assert.ok(!rowLine(a, false, 50, plain, { beside: true }).includes('✗'));

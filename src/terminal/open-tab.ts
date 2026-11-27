@@ -74,7 +74,8 @@ end run`;
 
 function osascript(script: string, args: string[]): Promise<{ code: number | null; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
-    const child = spawn('osascript', ['-', ...args], { stdio: ['pipe', 'pipe', 'pipe'] });
+    // detached = its own session, so it is never the foreground process of the caller's terminal tab (see terminal-app.ts)
+    const child = spawn('osascript', ['-', ...args], { stdio: ['pipe', 'pipe', 'pipe'], detached: true });
     let stdout = '';
     let stderr = '';
     const timer = setTimeout(() => child.kill('SIGKILL'), 10_000);

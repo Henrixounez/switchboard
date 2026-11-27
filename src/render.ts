@@ -38,13 +38,21 @@ export function displayTitle(s: Pick<Session, 'title' | 'phase'>): string {
   return s.phase ? s.phase.emoji + ' ' + stripLeadingEmoji(s.title) : s.title;
 }
 
+/** An age: "45s", "4m", "22h", "2d" (one unit, rounded down: nobody needs "22h11" to know a session is old). */
 export function formatAge(ms: number): string {
   const s = Math.floor(ms / 1000);
   if (s < 60) return s + 's';
   const m = Math.floor(s / 60);
   if (m < 60) return m + 'm';
   const h = Math.floor(m / 60);
-  return h + 'h' + String(m % 60).padStart(2, '0');
+  if (h < 24) return h + 'h';
+  return Math.floor(h / 24) + 'd';
+}
+
+/** A length of time (working / waiting totals): "0m", "4m", "2h13", never days. */
+export function formatDuration(ms: number): string {
+  const m = Math.floor(ms / 60_000);
+  return m < 60 ? m + 'm' : Math.floor(m / 60) + 'h' + String(m % 60).padStart(2, '0');
 }
 
 function clipTo(s: string, n: number): string {

@@ -26,12 +26,13 @@ import { cachedTabs } from './tabcache.ts';
 import { readTailLines } from './peek.ts';
 import { ciEntryFor, loadCiContext } from '../gitlab/rows.ts';
 import { readJobs, readMasterHistory } from '../gitlab/cache.ts';
-import { TRACE_LINES } from './gltab.ts';
+import { TRACE_KEEP } from './gltab.ts';
 import { readPeek, type PeekItem } from './peek.ts';
 import { glLink, type GlTarget } from './gltarget.ts';
 import { glPeek, type GlPeek } from './glpeek.ts';
 import { ENTER_ALL, LEAVE_ALL, diffFrame } from './screen.ts';
 import { dashSettings } from './settings.ts';
+import { findSetting, fmtSetting, REMOVE, SETTINGS, settingValues, writeConfigValue } from './config-edit.ts';
 import type { DashRow } from './view.ts';
 import { ciEntries, logTail, threadsOf, type CiEntry } from '../gitlab/rows.ts';
 import { ciAction } from '../gitlab/actions.ts';
@@ -165,7 +166,7 @@ export function glTabData(cfg: Config, sessions: Session[], ci: Map<string, CiEn
       }
       const red = entry?.view.red ?? null;
       let trace: string[] | null = null;
-      if (red && entry?.logPath) { try { trace = readTailLines(entry.logPath, 64_000).slice(-TRACE_LINES); } catch { trace = null; } }
+      if (red && entry?.logPath) { try { trace = readTailLines(entry.logPath, 64_000).slice(-TRACE_KEEP); } catch { trace = null; } }
       const pid = mr.pipeline?.id ?? null;
       return { mr, ci: entry, agent: s ? { id: s.id, number: s.number, title: s.title } : null, trace, jobs: pid !== null ? readJobs(pid)?.jobs ?? null : null };
     });
@@ -224,7 +225,7 @@ export function threadChoice(threads: Thread[], buf: string): { id: string } | {
 }
 
 /** One frame of the dashboard as plain lines, for `sb dash --once` and for tests of the whole path. `peek` is accepted and ignored: the detail always shows. */
-export async function renderOnce(adapter: TerminalAdapter, opts: { cols: number; rows: number; peek?: boolean; group?: 'state' | 'project'; color?: boolean; tab?: 'agents' | 'gitlab' }): Promise<string[]> {
+export async function renderOnce(adapter: TerminalAdapter, opts: { cols: number; rows: number; peek?: boolean; group?: 'state' | 'project'; color?: boolean; tab?: 'agents' | 'gitlab'; settings?: boolean }): Promise<string[]> {
   const col = new Collector();
   col.withCost = true;
   await col.refresh(adapter, { tint: false, sweep: false, writeList: false });
@@ -232,7 +233,7 @@ export async function renderOnce(adapter: TerminalAdapter, opts: { cols: number;
   await new Promise((r) => setTimeout(r, 30));
   col.enrich();
   const now = Date.now();
-  let ui: UiState = { ...initialUi(opts.group ?? dashSettings(col.cfg).grouping), tab: opts.tab ?? 'agents' };
+  let ui: UiState = { ...initialUi(opts.group ?? dashSettings(col.cfg).grouping), tab: opts.tab ?? 'agents', ...(opts.settings ? { settings: { at: SETTINGS[0].id }, settingValues: settingValues(col.cfg) } : {}) };
   const first = buildFrame(col.rows, col.gitlab, ui, now, null, col.glTab);
   ui = ensureSelection({ ...ui, known: observeGl(observeRows(ui.known, first.av.visible), first.ctx.gl) }, first.av.order, 0, first.ctx.gl, 0, first.av.nav);
   // the GitLab selection decides the job tree: build again with it
@@ -341,9 +342,11 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
       focusAsked = red.jobId;
       try { setFocus({ jobId: red.jobId, projectPath: focusCi!.mr.projectPath }); } catch { /* the brief says "not fetched yet" */ }
     }
+    // the settings screen shows what the config holds now (it was just written, or edited by hand)
+    const shown: UiState = ui.settings ? { ...ui, settingValues: settingValues(col.cfg) } : ui;
     const frame = layoutFrame(
       { items: av.items, quota: col.quota, warning: col.warning, quiet: col.quiet, now, peek: peekFor(row), hiddenArchived: hiddenArchived(col.rows, ui), ciLog: ui.focus === 'detail' ? logTail(row?.ci ?? null) : [], gitlab: col.gitlab, glPeek: glPeekFor(glIdx >= 0 ? ctx.gl[glIdx] : null), queue: ctx.queue, pending: av.pending, health: col.health, ctx, glTab: fr.glItems && col.glTab ? { items: fr.glItems, data: col.glTab } : null },
-      ui,
+      shown,
       { cols: out.columns || 100, rows: out.rows || 30 },
     );
     drawnGeo = frame.geo;
@@ -457,6 +460,20 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
       // stored on the hook record (the tab retitles now); Claude Code gets the name at the session's next prompt
       const r = await renameSession(a.id, a.name, { adapter, sessions: async () => col.sessions }).catch((err: Error) => ({ code: 1, message: 'could not rename: ' + err.message }));
       ui = { ...ui, flash: r.message };
+    } else if (a.t === 'setting') {
+      const d = findSetting(a.id);
+      if (!d) return;
+      const res = writeConfigValue(d.path, a.reset ? REMOVE : a.value);
+      if (!res.ok) ui = { ...ui, flash: res.error };
+      else {
+        col.cfg = loadConfig();
+        const set = dashSettings(col.cfg);
+        // what the dashboard itself runs on takes the new value now, not at the next start
+        if (d.id === 'dashboard.refreshMs') { if (timer) clearInterval(timer); timer = setInterval(() => { void tick(); }, set.refreshMs); }
+        if (d.id === 'dashboard.grouping') ui = { ...ui, group: set.grouping };
+        const shownNow = fmtSetting(settingValues(col.cfg)[d.id]);
+        ui = { ...ui, flash: a.reset ? (res.changed ? d.id + ' reset to the default (' + shownNow + ')' : d.id + ' is already the default (' + shownNow + ')') : d.id + ' = ' + shownNow + (d.id === 'autoName' && a.value === 'haiku' ? ' (one Haiku call per new session)' : '') };
+      }
     } else if (a.t === 'quiet') {
       const rt = readRuntime();
       rt.quiet = !rt.quiet;
@@ -473,7 +490,7 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
     // a held ESC that nothing follows is the Esc key: let it through after a moment
     if (carry) escTimer = setTimeout(() => { escTimer = null; if (!finished) void onKeys('', true); }, ESC_FLUSH_MS);
     for (const k of parseKeys(split.whole)) {
-      const base: UiState = { ...ui, writeActions: col.cfg.gitlab?.writeActions === true, phases: phaseChoices(phaseConfigFor(col.cfg, null).emoji) };
+      const base: UiState = { ...ui, writeActions: col.cfg.gitlab?.writeActions === true, phases: phaseChoices(phaseConfigFor(col.cfg, null).emoji), settingValues: settingValues(col.cfg) };
       const r = k.t === 'mouse' ? (drawnGeo ? reduceMouse(base, k, ctxNow(), drawnGeo, Date.now()) : { ui, action: null }) : reduceDash(base, k, ctxNow(), Date.now());
       ui = r.ui;
       await perform(r.action);

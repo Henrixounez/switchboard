@@ -59,7 +59,7 @@ async function liveList(adapter: TerminalAdapter, cfg: Config): Promise<Session[
   return (await liveSessions(adapter, cfg)).filter((s) => s.state !== 'ended');
 }
 
-const ago = (ms: number) => (ms >= 48 * 3600_000 ? Math.floor(ms / 86_400_000) + 'd' : formatAge(ms)) + ' ago';
+const ago = (ms: number) => formatAge(ms) + ' ago';
 
 export function formatInfo(s: Pick<Session, 'title' | 'state' | 'cwd'>, p: ProjectInfo | null, now: number = Date.now()): string {
   const L: string[] = [s.title + '  (' + s.state + ')  ' + s.cwd];

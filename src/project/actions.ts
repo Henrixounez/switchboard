@@ -64,7 +64,8 @@ export function pickAction(actions: QuickAction[], ref: string): QuickAction | n
 export function runAction(a: QuickAction): Promise<{ ok: boolean; detail: string }> {
   return new Promise((resolve) => {
     try {
-      const child = spawn(a.command[0], a.command.slice(1), { stdio: [a.stdin !== undefined ? 'pipe' : 'ignore', 'ignore', 'pipe'] });
+      // detached = its own session: pbcopy / open never become the tab's foreground process (Terminal.app titles the tab after it)
+      const child = spawn(a.command[0], a.command.slice(1), { stdio: [a.stdin !== undefined ? 'pipe' : 'ignore', 'ignore', 'pipe'], detached: true });
       let err = '';
       child.stderr?.on('data', (d) => (err += d));
       child.on('error', (e) => resolve({ ok: false, detail: e.message }));

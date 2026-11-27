@@ -252,8 +252,25 @@ export function triageVerdict(cases: Array<{ masterFails: number; known: 'known'
 }
 
 export const TRACE_LINES = 30;
+/** What the runner keeps of a failing job's saved log: the window below picks its 30 lines from these. */
+export const TRACE_KEEP = 200;
 
-/** Under the failing job: failure_reason · verdict · failing JUnit cases (≤5) · the last 30 log lines. */
+/** A line that starts the interesting part of a failing log. */
+export const TRACE_MARKER = /error|failed|fail:|✗|×|assert|exception|threshold|ERR!/i;
+const TRACE_CONTEXT = 3;
+
+/**
+ * The log lines worth showing under a failing job: from 3 lines before the first error marker, at most `max` lines; the tail when
+ * nothing matches (a long coverage table at the end of a log would otherwise push the failure out of the last 30 lines).
+ */
+export function traceWindow(lines: readonly string[], max = TRACE_LINES): { lines: string[]; around: boolean } {
+  const at = lines.findIndex((l) => TRACE_MARKER.test(l));
+  if (at < 0) return { lines: lines.slice(-max), around: false };
+  const from = Math.max(0, at - TRACE_CONTEXT);
+  return { lines: lines.slice(from, from + max), around: true };
+}
+
+/** Under the failing job: failure_reason · verdict · failing JUnit cases (≤5) · 30 log lines (from the first error, else the last). */
 export function triageLines(m: GlMr, masterChecked: boolean): TreeLine[] {
   const red = m.ci?.view.red;
   if (!red) return [];
@@ -265,8 +282,9 @@ export function triageLines(m: GlMr, masterChecked: boolean): TreeLine[] {
   if (!red.cases.length) out.push({ key: null, text: bar + 'no failing test in the saved report', dim: true });
   if (m.trace == null) out.push({ key: null, text: bar + 'log not fetched yet (the watcher reads it on its next poll)', dim: true });
   else {
-    out.push({ key: null, text: bar + 'last ' + Math.min(TRACE_LINES, m.trace.length) + ' log lines' + (red.jobId ? ' (o opens the job)' : '') + ':', dim: true });
-    for (const l of m.trace.slice(-TRACE_LINES)) out.push({ key: null, text: bar + '│ ' + l, dim: true });
+    const w = traceWindow(m.trace);
+    out.push({ key: null, text: bar + (w.around ? w.lines.length + ' log lines from the first error' : 'last ' + w.lines.length + ' log lines') + (red.jobId ? ' (o opens the job)' : '') + ':', dim: true });
+    for (const l of w.lines) out.push({ key: null, text: bar + '│ ' + l, dim: true });
   }
   return out;
 }
@@ -354,9 +372,10 @@ export function pipelineHeader(p: Pipeline | null, samples: number[] | null | un
         const secs = jobSeconds(j, now);
         if (med !== null && secs !== null) lag = Math.max(lag, secs - med);
       }
-      const eta = Math.max(expected + lag * 1000, now);
-      const over = (eta - expected) / 1000;
-      text += ' · ETA ' + hhmm(eta) + (over >= 60 ? ' (+' + fmtDuration(over) + ' vs usual)' : '');
+      const due = expected + lag * 1000;
+      // past its ETA the pipeline is late: a time that slides with the clock (or one already behind us) would promise a finish that is not coming
+      if (due <= now) text += ' · ETA late (+' + fmtDuration((now - due) / 1000) + ')';
+      else text += ' · ETA ' + hhmm(due) + (lag >= 60 ? ' (+' + fmtDuration(lag) + ' vs usual)' : '');
     }
     return { key: null, text, tone: failedJobs(p).length ? 'bad' : 'wait' };
   }

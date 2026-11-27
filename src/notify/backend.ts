@@ -97,11 +97,17 @@ export class OsascriptBackend implements NotifyBackend {
     // node --test sets NODE_TEST_CONTEXT: a test that reaches the real backend must never put a banner on the user's screen.
     if (process.env.NODE_TEST_CONTEXT) return {};
     if (!a.persistent) {
-      const c = spawn('osascript', ['-', a.message || ' ', a.title], { stdio: ['pipe', 'ignore', 'ignore'] });
+      // detached = its own session: never the foreground process of a terminal tab (Terminal.app titles the tab after it)
+      const c = spawn('osascript', ['-', a.message || ' ', a.title], { stdio: ['pipe', 'ignore', 'ignore'], detached: true });
+      c.on('error', () => {});
+      c.stdin.on('error', () => {});
       c.stdin.end(NOTIFICATION_SCRIPT);
+      c.unref();
       return {};
     }
-    const c = spawn('osascript', ['-', a.message || ' ', a.title], { stdio: ['pipe', 'pipe', 'ignore'] });
+    const c = spawn('osascript', ['-', a.message || ' ', a.title], { stdio: ['pipe', 'pipe', 'ignore'], detached: true });
+    c.on('error', () => {});
+    c.stdin.on('error', () => {});
     let out = '';
     c.stdout.on('data', (d) => (out += d));
     c.stdin.end(ALERT_SCRIPT);

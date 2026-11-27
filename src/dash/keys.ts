@@ -5,6 +5,7 @@ import { WRITES_OFF } from '../gitlab/write.ts';
 import type { CiKey } from '../gitlab/actions.ts';
 import { glLabel, type GlTarget } from './gltarget.ts';
 import { renamePrefill } from '../rename.ts';
+import { findSetting, fmtSetting, nextValue, parseSetting, SETTINGS, type SettingDef } from './config-edit.ts';
 import { landOn, landOnGl, nextInQueue, type AttentionEntry, type Tab } from './cockpit.ts';
 import type { TreeCtx } from './gltab.ts';
 import type { DashRow } from './view.ts';
@@ -114,9 +115,16 @@ export interface UiState {
   glOpen?: string[];
   /** GitLab tab: the job-tree cursor of the selected MR (a tree line key); null = where the tree opens (the failing job). */
   glTree?: string | null;
+  /** The settings screen (,): the highlighted setting. It replaces the list and the detail until esc. */
+  settings?: { at: string } | null;
+  /** The effective value of every curated setting, set by the runner before each key and each draw (the reducer cycles from it). */
+  settingValues?: Record<string, unknown>;
+  /** A yes / no question on the footer line: y runs its action, any other key drops it. */
+  confirm?: { text: string; action: NonNullable<Action> } | null;
 }
 
-export interface Prompt { kind: Exclude<WriteKind, 'draft'> | 'rename'; id: string; label: string; buf: string }
+/** `id` of a 'setting' prompt is the setting's id. */
+export interface Prompt { kind: Exclude<WriteKind, 'draft'> | 'rename' | 'setting'; id: string; label: string; buf: string }
 
 export interface PhaseChoice {
   /** What `sb phase` is given: a phase name or "auto". */
@@ -153,6 +161,8 @@ export type Action =
   | { t: 'write'; id: string; kind: WriteKind; arg: string | null }
   | { t: 'phase'; id: string; arg: string }
   | { t: 'rename'; id: string; name: string }
+  /** Write one curated setting to config.json (`reset`: remove the key, back to the default). */
+  | { t: 'setting'; id: string; value: unknown; reset?: boolean }
   | null;
 
 export const DIGIT_WAIT_MS = 700;
@@ -176,7 +186,7 @@ export interface DashCtx {
 
 /** One command, reached by a key or a menu entry. */
 export type Cmd =
-  | 'focus' | 'phase' | 'rename' | 'pin' | 'archive' | 'show-archived' | 'group' | 'quiet'
+  | 'focus' | 'phase' | 'rename' | 'pin' | 'archive' | 'show-archived' | 'group' | 'quiet' | 'settings'
   | 'ci:brief' | 'ci:comments' | 'ci:classifier' | 'ci:retry' | 'ci:merge'
   | 'snooze:time' | 'snooze:change' | 'open' | 'copy-url'
   | 'write:draft' | 'write:reviewer' | 'write:label-add' | 'write:label-remove' | 'write:resolve';
@@ -305,6 +315,7 @@ export function menuEntries(ui: UiState, ctx: DashCtx): MenuEntry[] {
   e(ui.showArchived ? 'hide archived sessions' : 'show archived sessions', 'show-archived');
   e('group by ' + (ui.group === 'state' ? 'project' : 'state'), 'group', 'g');
   e('quiet mode on / off (only needs-you alerts)', 'quiet');
+  e('settings… (config values, written to config.json)', 'settings', ',');
   return out;
 }
 
@@ -327,8 +338,10 @@ export function reduceDash(ui0: UiState, key: Key, ctxIn: DashCtx | DashRow[], n
   const ui: UiState = { ...ui0, lastKeyAt: now };
   if (ui.prompt) return promptKey(ui, ui.prompt, key);
   if (key.t === 'cancel') return { ui, action: { t: 'quit' } };
+  if (ui.confirm) return confirmKey(ui, ui.confirm, key);
   if (ui.menu) return menuKey(ui, ui.menu, key, ctx, now);
   if (ui.picker) return pickerKey(ui, ui.picker, key);
+  if (ui.settings) return settingsKey(ui, ui.settings, key);
   if (ui.filter?.editing) {
     const f = ui.filter;
     const set = (q: string): Reduced => ({ ui: { ...ui, flash: null, filter: { q, editing: true } }, action: null });
@@ -391,6 +404,7 @@ export function reduceDash(ui0: UiState, key: Key, ctxIn: DashCtx | DashRow[], n
       if (ch === 'h') return onGl ? glLeft(cleared, ctx) : left(cleared, sel, ctx);
       if (ch === 'q') return { ui, action: { t: 'quit' } };
       if (ch === ' ') return nextAttention(cleared, ctx);
+      if (ch === ',') return openSettings(cleared);
       if (ch === '?') return { ui: { ...cleared, menu: { q: '', cmd: menuEntries(cleared, ctx)[0]?.cmd ?? null } }, action: null };
       if (ch === '/' && onGl) return { ui: { ...cleared, flash: '/: filters the Agents list only' }, action: null };
       if (ch === '/') return { ui: { ...cleared, filter: { q: ui.filter?.q ?? '', editing: true } }, action: null };
@@ -502,6 +516,7 @@ export function runCmd(cmd: Cmd, ui: UiState, ctx: DashCtx, ch: string | null): 
     case 'group': return { ui: { ...ui, group: ui.group === 'state' ? 'project' : 'state' }, action: null };
     case 'show-archived': return { ui: { ...ui, showArchived: !ui.showArchived }, action: null };
     case 'quiet': return { ui, action: { t: 'quiet' } };
+    case 'settings': return openSettings(ui);
     case 'focus': return { ui: { ...ui, known: landOn(ui.known, sel) }, action: sel ? { t: 'focus', id: sel.s.id } : null };
     case 'phase': {
       if (!sel) return { ui: { ...ui, flash: 'no session selected' }, action: null };
@@ -597,13 +612,66 @@ function promptKey(ui: UiState, p: Prompt, key: Key): Reduced {
     case 'cancel':
     case 'esc': return { ui: { ...ui, prompt: null, flash: null }, action: null };
     case 'enter':
+      if (p.kind === 'setting') {
+        const d = findSetting(p.id);
+        const v = d ? parseSetting(d, p.buf) : null;
+        // a refused value keeps the prompt open and says why on its line
+        if (!d || !v || !v.ok) return { ui: { ...ui, flash: v && !v.ok ? v.error : 'unknown setting' }, action: null };
+        return { ui: { ...ui, prompt: null, flash: null }, action: { t: 'setting', id: d.id, value: v.value } };
+      }
       if (p.kind === 'rename') return { ui: { ...ui, prompt: null, flash: null }, action: { t: 'rename', id: p.id, name: p.buf } };
-      return { ui: { ...ui, prompt: null, flash: null }, action: { t: 'write', id: p.id, kind: p.kind, arg: p.buf } };
+      return { ui: { ...ui, prompt: null, flash: null }, action: { t: 'write', id: p.id, kind: p.kind as Exclude<WriteKind, 'draft'>, arg: p.buf } };
     case 'backspace': return set(p.buf.slice(0, -1));
     case 'clear': return set('');
     case 'char': return printable(key.ch) ? set(p.buf + key.ch) : { ui, action: null };
     default: return { ui, action: null };
   }
+}
+
+/** Open the settings screen on its first setting. */
+function openSettings(ui: UiState): Reduced {
+  return { ui: { ...ui, flash: null, settings: { at: SETTINGS[0].id } }, action: null };
+}
+
+/** The value in effect for a setting, as the runner last mirrored it. */
+const settingNow = (ui: UiState, d: SettingDef): unknown => ui.settingValues?.[d.id] ?? d.def;
+
+/** Enter / space on a setting: a bool or an enum goes to its next value, a number opens the prompt. A value that needs a confirmation asks first. */
+function activateSetting(ui: UiState, d: SettingDef): Reduced {
+  if (d.kind === 'int' || d.kind === 'number') return { ui: { ...ui, flash: null, prompt: { kind: 'setting', id: d.id, label: d.id, buf: fmtSetting(settingNow(ui, d)) } }, action: null };
+  const value = nextValue(d, settingNow(ui, d));
+  const action = { t: 'setting', id: d.id, value } as const;
+  if (d.confirmOn !== undefined && value === d.confirmOn) return { ui: { ...ui, flash: null, confirm: { text: d.confirm ?? 'change ' + d.id + '?', action } }, action: null };
+  return { ui: { ...ui, flash: null }, action };
+}
+
+/** Every key while the settings screen is open: ↑↓ / j k move, enter / space / l change, r resets to the default, esc / h / , go back. */
+function settingsKey(ui: UiState, st: { at: string }, key: Key): Reduced {
+  const i = Math.max(0, SETTINGS.findIndex((d) => d.id === st.at));
+  const d = SETTINGS[i];
+  const to = (n: number): Reduced => ({ ui: { ...ui, flash: null, settings: { at: SETTINGS[Math.max(0, Math.min(n, SETTINGS.length - 1))].id } }, action: null });
+  const back: Reduced = { ui: { ...ui, flash: null, settings: null }, action: null };
+  switch (key.t) {
+    case 'esc': case 'left': return back;
+    case 'up': return to(i - 1);
+    case 'down': return to(i + 1);
+    case 'enter': case 'right': return activateSetting(ui, d);
+    case 'char':
+      if (key.ch === 'j') return to(i + 1);
+      if (key.ch === 'k') return to(i - 1);
+      if (key.ch === ' ' || key.ch === 'l') return activateSetting(ui, d);
+      if (key.ch === 'h' || key.ch === ',') return back;
+      if (key.ch === 'r') return { ui: { ...ui, flash: null }, action: { t: 'setting', id: d.id, value: d.def, reset: true } };
+      if (key.ch === 'q') return { ui, action: { t: 'quit' } };
+      return { ui, action: null };
+    default: return { ui, action: null };
+  }
+}
+
+/** The y / N question: y runs the action, anything else drops it. */
+function confirmKey(ui: UiState, c: NonNullable<UiState['confirm']>, key: Key): Reduced {
+  if (key.t === 'char' && (key.ch === 'y' || key.ch === 'Y')) return { ui: { ...ui, confirm: null, flash: null }, action: c.action };
+  return { ui: { ...ui, confirm: null, flash: 'cancelled' }, action: null };
 }
 
 /** A digit focuses the session with that number (sb list numbers) and lands the cursor on it; several digits when more than nine. */

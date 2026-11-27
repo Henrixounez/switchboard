@@ -4,6 +4,7 @@ import { detailOf, detailWithCi, displayTitle, formatAge, listGlyph } from '../r
 import { stripLeadingEmoji } from '../phase.ts';
 import type { UiState, DashCtx } from './keys.ts';
 import { filterMenu, filterPhases, itemKeys, menuEntries, toCtx } from './keys.ts';
+import { configPathLabel, fmtSetting, SETTINGS } from './config-edit.ts';
 import type { Geometry } from './mouse.ts';
 import { renderMarkdown } from './markdown.ts';
 import type { PeekItem } from './peek.ts';
@@ -637,11 +638,58 @@ function pickerPane(ui: UiState, ctx: DashCtx, w: number, h: number, c: Paint): 
   return { lines: out.slice(0, h), entries: entries.filter((e) => e.y < h) };
 }
 
+/**
+ * The settings screen: one line per curated setting (name, value, a `*` when it differs from the default, what it does), the
+ * highlighted one explained under the list. Full width; each setting line is a clickable entry (its id).
+ */
+function settingsPane(ui: UiState, w: number, h: number, c: Paint): Pane {
+  const at = Math.max(0, SETTINGS.findIndex((d) => d.id === ui.settings?.at));
+  const sel = SETTINGS[at];
+  const tw = Math.max(10, w - 2);
+  const values = ui.settingValues ?? {};
+  const nameW = Math.max(...SETTINGS.map((d) => d.id.length));
+  const valueW = Math.max(6, ...SETTINGS.map((d) => fmtSetting(values[d.id] ?? d.def).length));
+  const head = [
+    ' ' + c('1', 'settings') + c('90', '  ' + clipW(configPathLabel(), Math.max(10, tw - 12))),
+    ' ' + c('90', clipW('↑↓ move · enter / space change · r reset to the default · esc back · * differs from the default', tw)),
+  ];
+  const cur = values[sel.id] ?? sel.def;
+  const foot = [
+    '',
+    ' ' + c('1', clipW(sel.id, tw)) + c('90', '  ' + clipW(sel.desc, Math.max(4, tw - sel.id.length - 2))),
+    ' ' + c('90', clipW('default ' + fmtSetting(sel.def) + (sel.options ? ' · values ' + sel.options.map(fmtSetting).join(' | ') : sel.min !== undefined ? ' · ' + sel.min + ' to ' + sel.max : '') + (cur !== sel.def ? ' · now ' + fmtSetting(cur) : ''), tw)),
+    ...(sel.note ? [' ' + c('90', clipW(sel.note, tw))] : []),
+  ];
+  const room = Math.max(1, h - head.length - foot.length);
+  const { start, end } = entryWindow(SETTINGS.length, at, room);
+  const lines = [...head];
+  const entries: Entry[] = [];
+  for (let i = start; i < end; i++) {
+    const d = SETTINGS[i];
+    const v = values[d.id] ?? d.def;
+    const changed = v !== d.def;
+    const name = padW(d.id, nameW);
+    const value = padW(fmtSetting(v), valueW);
+    const descW = Math.max(0, tw - 2 - nameW - 1 - valueW - 2);
+    entries.push({ y: lines.length, value: d.id });
+    lines.push(' ' + (i === at ? c('1;36', '▸ ') : '  ') + (i === at ? c('1', name) : name) + ' ' + (changed ? c('33', value) : value) + ' ' + (changed ? c('33', '*') : ' ') + (descW > 4 ? ' ' + c('90', clipW(d.desc, descW - 1)) : ''));
+  }
+  while (lines.length < h - foot.length) lines.push('');
+  return { lines: [...lines, ...foot].slice(0, h), entries: entries.filter((e) => e.y < h) };
+}
+
 /** A flash is built from CI text (job names, commands): no escape, control or newline may reach the footer. */
 const oneLineSafe = (s: string): string => sanitize(s).replace(/\s+/g, ' ').trim();
 
 function footerLine(ui: UiState, ctx: DashCtx, cols: number, c: Paint): string {
-  if (ui.prompt) return ' ' + c('33', ui.prompt.label.endsWith('@') ? ui.prompt.label : ui.prompt.label + ' ') + ui.prompt.buf + c('36', '▏') + c('90', '   enter ok · esc cancel');
+  // a refused value (settings prompt) says why on the prompt's own line
+  if (ui.prompt) return ' ' + c('33', ui.prompt.label.endsWith('@') ? ui.prompt.label : ui.prompt.label + ' ') + ui.prompt.buf + c('36', '▏') + (ui.flash ? '   ' + c('31', oneLineSafe(ui.flash)) : c('90', '   enter ok · esc cancel'));
+  if (ui.confirm) return ' ' + c('33', oneLineSafe(ui.confirm.text)) + c('1', '  [y/N]');
+  if (ui.settings) {
+    const left = ' ' + (ui.flash ? c('33', oneLineSafe(ui.flash)) : '');
+    const right = c('90', 'esc back  q quit ');
+    return cols - visibleWidth(left) - visibleWidth(right) >= 2 ? left + ' '.repeat(cols - visibleWidth(left) - visibleWidth(right)) + right : left;
+  }
   const right = c('90', 'space next  ? actions  q quit ');
   let left: string;
   if (ui.filter?.editing) left = c('36', '/') + ui.filter.q + c('36', '▏') + c('90', '  enter keep · esc clear');
@@ -716,7 +764,7 @@ export function layoutFrame(inp: LayoutInput, ui: UiState, size: Size, color = t
     if (glItem?.kind === 'group' && glTab) return glGroupDetail(glItem, glTab.data, w, h, c);
     return glDetail(inp.glPeek, w, h, c);
   };
-  const overlay: Geometry['overlay'] = ui.menu ? 'menu' : ui.picker ? 'picker' : null;
+  const overlay: Geometry['overlay'] = ui.menu ? 'menu' : ui.picker ? 'picker' : ui.settings ? 'settings' : null;
   const detail = (w: number): Pane => ui.menu
     ? menuPane(ui, ctx, w, h, c)
     : ui.picker
@@ -726,7 +774,12 @@ export function layoutFrame(inp: LayoutInput, ui: UiState, size: Size, color = t
   const geo: Geometry = { cols, rows, tabRow: top.length - 1, tabs: tabPos, bodyY: top.length, bodyH: h, listW: null, detailX: null, listKeys: [], entries: [], overlay };
   let body: string[];
   let listOff = ui.listOff ?? 0;
-  if (!split) {
+  if (overlay === 'settings') {
+    const d = settingsPane(ui, cols, h, c);
+    body = d.lines;
+    geo.detailX = 0;
+    geo.entries = d.entries;
+  } else if (!split) {
     if (overlay || ui.focus === 'detail') {
       const d = detail(cols);
       body = d.lines;

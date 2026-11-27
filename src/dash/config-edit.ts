@@ -1,0 +1,179 @@
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { DEFAULT_CONFIG, DEFAULT_GITLAB, DEFAULT_PHASES } from '../config.ts';
+import { configFile, home } from '../paths.ts';
+import { DASH_DEFAULTS } from './settings.ts';
+
+/**
+ * The dashboard's settings screen: a curated set of config.json keys, how each one cycles or is typed, and the one place that
+ * writes the user's config file. The file is the user's: only the edited key changes, an unreadable file is never overwritten.
+ */
+
+export interface SettingDef {
+  /** The dotted path in config.json, also the setting's identity. */
+  id: string;
+  path: string[];
+  kind: 'bool' | 'enum' | 'int' | 'number';
+  /** enum: the values enter cycles through, in order. */
+  options?: unknown[];
+  min?: number;
+  max?: number;
+  def: unknown;
+  /** One line, shown beside the value. */
+  desc: string;
+  /** Extra sentence for the detail line under the list. */
+  note?: string;
+  /** Setting it to this value first asks y/N (it enables something with side effects). */
+  confirmOn?: unknown;
+  confirm?: string;
+}
+
+const def = (id: string, kind: SettingDef['kind'], defv: unknown, desc: string, more: Partial<SettingDef> = {}): SettingDef => ({ id, path: id.split('.'), kind, def: defv, desc, ...more });
+
+/** The curated keys, in the order the screen lists them. Defaults come from the modules that own them. */
+export const SETTINGS: SettingDef[] = [
+  def('autoName', 'enum', DEFAULT_CONFIG.autoName, 'name an unnamed session after its worktree or branch', { options: [true, false, 'haiku'], note: 'haiku = branch name, then one Haiku call per new session (costs a model call)' }),
+  def('dashboard.grouping', 'enum', DASH_DEFAULTS.grouping, 'how the Agents list is grouped', { options: ['state', 'project'] }),
+  def('dashboard.tabTint', 'bool', DASH_DEFAULTS.tabTint, 'tint each Terminal tab background by state'),
+  def('dashboard.refreshMs', 'int', DASH_DEFAULTS.refreshMs, 'dashboard refresh interval, in milliseconds', { min: 250, max: 60_000 }),
+  def('dashboard.contextWarnTokens', 'int', DASH_DEFAULTS.contextWarnTokens, 'context size where a row turns orange (time to compact)', { min: 1000, max: 10_000_000 }),
+  def('dashboard.contextRedTokens', 'int', DASH_DEFAULTS.contextRedTokens, 'context size where a row turns red', { min: 1000, max: 10_000_000 }),
+  def('dashboard.coldCacheMinutes', 'number', DASH_DEFAULTS.coldCacheMinutes, 'idle minutes after which the prompt cache counts as cold', { min: 0.5, max: 1440, note: 'only used when the real cache lifetime is unknown (dashboard.coldCacheUseTtl)' }),
+  def('phases.enabled', 'bool', DEFAULT_PHASES.enabled, 'lifecycle phase emoji in session names and tab titles'),
+  def('phases.parkedHours', 'number', DEFAULT_PHASES.parkedHours, 'hours without activity before an idle session shows as parked', { min: 0.5, max: 8760 }),
+  def('gitlab.todos', 'enum', DEFAULT_GITLAB.todos, 'which GitLab todos the tab and the alerts show', { options: ['own', 'all', 'off'], note: 'own = only those on your own merge requests' }),
+  def('gitlab.snoozeMinutes', 'int', DEFAULT_GITLAB.snoozeMinutes, 'how long z snoozes a merge request\'s alerts, in minutes', { min: 1, max: 10_080 }),
+  def('gitlab.writeActions', 'bool', DEFAULT_GITLAB.writeActions, 'allow writes to GitLab (draft, reviewer, label, resolve)', {
+    confirmOn: true,
+    confirm: 'turn ON gitlab.writeActions? the dashboard may then change merge requests on GitLab (draft, reviewer, label, resolve)',
+  }),
+];
+
+export const findSetting = (id: string): SettingDef | undefined => SETTINGS.find((d) => d.id === id);
+
+export function getAt(obj: unknown, path: readonly string[]): unknown {
+  let cur = obj;
+  for (const k of path) {
+    if (cur === null || typeof cur !== 'object' || Array.isArray(cur)) return undefined;
+    cur = (cur as Record<string, unknown>)[k];
+  }
+  return cur;
+}
+
+/** Is `v` a value the setting accepts? */
+export function isValid(d: SettingDef, v: unknown): boolean {
+  switch (d.kind) {
+    case 'bool': return typeof v === 'boolean';
+    case 'enum': return (d.options ?? []).includes(v);
+    case 'int': return typeof v === 'number' && Number.isInteger(v) && inRange(d, v);
+    case 'number': return typeof v === 'number' && Number.isFinite(v) && inRange(d, v);
+  }
+}
+
+const inRange = (d: SettingDef, n: number): boolean => (d.min === undefined || n >= d.min) && (d.max === undefined || n <= d.max);
+
+/** The value in effect for each curated key: the config's, else the default (a value of the wrong type or range counts as unset, as the readers treat it). */
+export function settingValues(cfg: unknown): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const d of SETTINGS) {
+    const v = getAt(cfg, d.path);
+    out[d.id] = isValid(d, v) ? v : d.def;
+  }
+  return out;
+}
+
+export const fmtSetting = (v: unknown): string => (typeof v === 'string' ? v : JSON.stringify(v));
+
+/** What enter / space does to a bool or an enum: the next value (a number is typed, not cycled). */
+export function nextValue(d: SettingDef, cur: unknown): unknown {
+  if (d.kind === 'bool') return cur !== true;
+  const o = d.options ?? [];
+  if (o.length === 0) return cur;
+  const i = o.indexOf(cur);
+  return o[(i + 1) % o.length];
+}
+
+/** The prompt's text to a value, or why it is refused. */
+export function parseSetting(d: SettingDef, text: string): { ok: true; value: number } | { ok: false; error: string } {
+  const t = text.trim();
+  if (d.kind !== 'int' && d.kind !== 'number') return { ok: false, error: d.id + ' is not typed' };
+  if (!/^-?\d+(\.\d+)?$/.test(t)) return { ok: false, error: 'not a number' };
+  const n = Number(t);
+  if (d.kind === 'int' && !Number.isInteger(n)) return { ok: false, error: 'a whole number, please' };
+  if (!inRange(d, n)) return { ok: false, error: 'between ' + d.min + ' and ' + d.max };
+  return { ok: true, value: n };
+}
+
+/** Pass as the value to remove the key (back to the default). */
+export const REMOVE: unique symbol = Symbol('remove');
+
+export type EditResult = { ok: true; text: string; changed: boolean } | { ok: false; error: string };
+
+const isObj = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
+
+/**
+ * Pure: the config file's text with one key set (or removed with REMOVE). Everything else stays: every other key and its order,
+ * the indentation (2 spaces unless the file uses another), the trailing newline. `text` null = no file yet. Text that is not a JSON
+ * object is refused, never rewritten; so is a path that runs through something that is not an object. Removing a key also drops
+ * the parent objects that removal left empty.
+ */
+export function editConfigText(text: string | null, path: readonly string[], value: unknown | typeof REMOVE): EditResult {
+  let root: Record<string, unknown> = {};
+  if (text !== null && text.trim() !== '') {
+    let parsed: unknown;
+    try { parsed = JSON.parse(text); } catch (e) { return { ok: false, error: 'config.json is not valid JSON (' + (e as Error).message.slice(0, 80) + '): fix it by hand, nothing was written' }; }
+    if (!isObj(parsed)) return { ok: false, error: 'config.json is not a JSON object: fix it by hand, nothing was written' };
+    root = parsed;
+  }
+  const before = JSON.stringify(root);
+  const chain: Array<Record<string, unknown>> = [root];
+  for (const k of path.slice(0, -1)) {
+    const cur = chain[chain.length - 1];
+    if (cur[k] === undefined) {
+      if (value === REMOVE) return { ok: true, text: text ?? '', changed: false };
+      cur[k] = {};
+    } else if (!isObj(cur[k])) return { ok: false, error: path.slice(0, chain.length).join('.') + ' in config.json is not an object: fix it by hand, nothing was written' };
+    chain.push(cur[k] as Record<string, unknown>);
+  }
+  const leaf = path[path.length - 1];
+  if (value === REMOVE) {
+    if (!(leaf in chain[chain.length - 1])) return { ok: true, text: text ?? '', changed: false };
+    delete chain[chain.length - 1][leaf];
+    for (let i = chain.length - 1; i > 0 && Object.keys(chain[i]).length === 0; i--) delete chain[i - 1][path[i - 1]];
+  } else chain[chain.length - 1][leaf] = value;
+  if (JSON.stringify(root) === before) return { ok: true, text: text ?? '', changed: false };
+  const indent = text && /^[ \t]+(?=")/m.exec(text)?.[0] || '  ';
+  return { ok: true, text: JSON.stringify(root, null, indent) + (text === null || text === '' || text.endsWith('\n') ? '\n' : ''), changed: true };
+}
+
+/** The config file's path with the home directory as "~". */
+export function configPathLabel(file = configFile()): string {
+  const h = home();
+  return file.startsWith(h + '/') ? '~' + file.slice(h.length) : file;
+}
+
+/**
+ * Set (or REMOVE) one key of the user's config file: read, edit as text, write a temp file beside it and rename it over, so a
+ * reader never sees half a file. A missing file is created; an unreadable one is refused. `changed` false = nothing to write.
+ */
+export function writeConfigValue(path: readonly string[], value: unknown | typeof REMOVE, file: string = configFile()): { ok: true; changed: boolean } | { ok: false; error: string } {
+  let target = file;
+  try { target = realpathSync(file); } catch { /* no file yet (or a dangling link): write where it points */ }
+  let text: string | null = null;
+  try { text = readFileSync(target, 'utf8'); } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') return { ok: false, error: 'could not read config.json: ' + (e as Error).message.slice(0, 80) };
+  }
+  const r = editConfigText(text, path, value);
+  if (!r.ok || !r.changed) return r.ok ? { ok: true, changed: false } : r;
+  const tmp = target + '.' + process.pid + '.' + Math.random().toString(36).slice(2, 8) + '.tmp';
+  try {
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(tmp, r.text);
+    if (existsSync(target)) chmodSync(tmp, statSync(target).mode & 0o777);
+    renameSync(tmp, target);
+    return { ok: true, changed: true };
+  } catch (e) {
+    try { unlinkSync(tmp); } catch { /* never written */ }
+    return { ok: false, error: 'could not write config.json: ' + (e as Error).message.slice(0, 80) };
+  }
+}

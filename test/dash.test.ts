@@ -329,7 +329,7 @@ test('layout: the detail pane shows the waiting reason, project info when there 
   assert.ok(!p.includes(' line 0\n') && !p.includes(' line 1\n'), 'the end of the transcript, not its start');
   assert.match(p, /⚙ 1 tool call/, 'a call still running is a tool call in the transcript block');
   // idle or done: the handoff next step closes the pane
-  assert.match(detailPane({ ...r, s: { ...r.s, state: 'idle' } }, [], 100, 40, plain).join('\n'), /next: Henri reviews \(handoff 2h00 old\)/);
+  assert.match(detailPane({ ...r, s: { ...r.s, state: 'idle' } }, [], 100, 40, plain).join('\n'), /next: Henri reviews \(handoff 2h old\)/);
   // no project info: nothing but the state line and the transcript
   assert.doesNotMatch(detailPane(row(sess(1, 'a', 'idle')), [], 100, 20, plain).join('\n'), /branch|ports|Wants/);
   assert.match(detailPane(row(sess(1, 'a', 'idle')), [], 100, 20, plain).join('\n'), /\(no transcript yet\)/);

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { parsePs, findAncestor } from '../src/proc.ts';
 import { parseTabs, validTty, frontmostOf } from '../src/terminal/terminal-app.ts';
 import { parseKeys, reduce, visible, type PickerState } from '../src/picker.ts';
-import { formatAge, stateGlyph, formatSummary } from '../src/render.ts';
+import { formatAge, formatDuration, stateGlyph, formatSummary } from '../src/render.ts';
 import { resolveRef } from '../src/focus.ts';
 import { transcriptPathGuess } from '../src/paths.ts';
 
@@ -91,7 +91,14 @@ test('resolveRef: number, exact id and unique prefix', () => {
 test('render helpers', () => {
   assert.equal(formatAge(45_000), '45s');
   assert.equal(formatAge(4 * 60_000), '4m');
-  assert.equal(formatAge(133 * 60_000), '2h13');
+  assert.equal(formatAge(133 * 60_000), '2h', 'an hour or more: whole hours, no minutes');
+  assert.equal(formatAge(22 * 3600_000 + 11 * 60_000), '22h');
+  assert.equal(formatAge(24 * 3600_000 - 1), '23h');
+  assert.equal(formatAge(24 * 3600_000), '1d');
+  assert.equal(formatAge(50 * 3600_000), '2d');
+  assert.equal(formatDuration(30_000), '0m');
+  assert.equal(formatDuration(133 * 60_000), '2h13', 'totals keep their minutes');
+  assert.equal(formatDuration(30 * 3600_000), '30h00', 'and never turn into days');
   assert.equal(stateGlyph({ state: 'done', unseen: true }), '✅');
   assert.equal(stateGlyph({ state: 'done', unseen: false }), '✓');
   assert.equal(formatSummary([mk(1, 'a', 'needs-you'), mk(2, 'b')]), '✋ 1 need you · ● 1 working');

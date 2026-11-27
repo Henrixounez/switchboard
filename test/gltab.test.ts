@@ -11,7 +11,7 @@ import { initialUi, menuEntries, reduceDash, type UiState } from '../src/dash/ke
 import { reduceMouse } from '../src/dash/mouse.ts';
 import { layoutFrame, mrRowLine } from '../src/dash/layout.ts';
 import { buildFrame, observeGl } from '../src/dash/cockpit.ts';
-import { collapseShards, shardOf, emptyHistory, glItems, glTargets, jobDelta, jobTree, MIN_SAMPLES, mrBucket, pipelineHeader, sortMrs, triageLines, triageVerdict, type GlMr, type GlTabData } from '../src/dash/gltab.ts';
+import { collapseShards, shardOf, emptyHistory, glItems, glTargets, jobDelta, jobTree, MIN_SAMPLES, mrBucket, pipelineHeader, sortMrs, traceWindow, triageLines, triageVerdict, type GlMr, type GlTabData } from '../src/dash/gltab.ts';
 import { cachedTabs } from '../src/dash/tabcache.ts';
 import { visibleWidth } from '../src/dash/text.ts';
 
@@ -113,7 +113,8 @@ test('ETA and "vs usual" need 5 green pipelines; a job Δ needs 5 runs of that j
   const p = pipe('running', [stage('test:e2e', [run])], { startedAt: NOW - 30 * 60_000 });
   const four = [1200, 1200, 1200, 1200];
   assert.doesNotMatch(pipelineHeader(p, four, null, NOW).text, /ETA/, 'four samples: no ETA');
-  assert.match(pipelineHeader(p, [...four, 1200], null, NOW).text, /● running 30m · ETA \d\d:\d\d \(\+10m vs usual\)/, 'five: ETA, and 10 min past the 20 min usual');
+  assert.match(pipelineHeader(p, [...four, 1200], null, NOW).text, /^● running 30m · ETA late \(\+10m\)$/, 'five, 10 min past the 20 min usual: the ETA is in the past, so it says late, never a time');
+  assert.match(pipelineHeader(p, [2400, 2400, 2400, 2400, 2400], null, NOW).text, /^● running 30m · ETA \d\d:\d\d$/, 'five, 10 min before the usual end: a time, not late');
   const hour = [3600, 3600, 3600, 3600, 3600];
   assert.doesNotMatch(pipelineHeader(p, hour, null, NOW).text, /vs usual/, 'on time: no "vs usual"');
   const runs = (n: number): JobRun[] => Array.from({ length: n }, () => ({ name: 'test:e2e 1/6', duration: 600, pipelineId: 1 }));
@@ -125,6 +126,34 @@ test('ETA and "vs usual" need 5 green pipelines; a job Δ needs 5 runs of that j
 
 // ---------- triage ----------
 
+test('traceWindow: from 3 lines before the first error marker (max 30), else the tail', () => {
+  const noise = (n: number, from = 0) => Array.from({ length: n }, (_, i) => '| src/file' + (from + i) + '.ts | 100 | 100 |');
+  const log = [...noise(10), 'running 12 tests', '  ✓ a', 'Error: expected 1 to equal 2', '    at file.ts:3', ...noise(60, 100), 'ERROR: Coverage for lines (79%) does not meet global threshold'];
+  const w = traceWindow(log);
+  assert.equal(w.around, true);
+  assert.equal(w.lines.length, 30);
+  assert.equal(w.lines[0], noise(10).at(-1), 'three lines of context before the match');
+  assert.equal(w.lines[3], 'Error: expected 1 to equal 2', 'the FIRST marker, not the coverage one at the end');
+  assert.ok(!w.lines.some((l) => /threshold/.test(l)), 'the window ends before the trailing coverage error');
+  const early = traceWindow(['Error: boom', 'at x', 'at y']);
+  assert.deepEqual(early.lines, ['Error: boom', 'at x', 'at y'], 'a match at the top has nothing before it');
+  assert.deepEqual(traceWindow(noise(50)), { lines: noise(50).slice(-30), around: false }, 'no marker: the tail');
+  for (const m of ['2 failed', 'fail: x', '✗ y', '× z', 'AssertionError', 'UncaughtException', 'coverage threshold', 'npm ERR! code 1']) assert.equal(traceWindow(['ok', m]).around, true, m);
+  assert.deepEqual(traceWindow([]), { lines: [], around: false });
+});
+
+test('the triage block shows the lines around the first error, labelled as such', () => {
+  const failing = job('test:e2e 4/6', 'test:e2e', 'failed', { failureReason: 'script_failure' });
+  const m = mr(227, pipe('failed', [stage('test:e2e', [failing])]));
+  const ci = redEntry(m, { total: 1, failed: 1, errors: 0, suites: [], failedCases: [] });
+  const trace = [...Array.from({ length: 20 }, (_, i) => 'before ' + i), 'AssertionError: nope', ...Array.from({ length: 60 }, (_, i) => 'coverage row ' + i)];
+  const lines = triageLines(gm(m, { ci, trace }), false).map((l) => l.text);
+  assert.ok(lines.some((l) => /30 log lines from the first error/.test(l)));
+  const body = lines.filter((l) => l.includes(' │ '));
+  assert.equal(body.length, 30);
+  assert.ok(body[3].endsWith('AssertionError: nope'));
+});
+
 test('triage block: failure_reason, verdict, failing cases (≤5), log tail; "also red on master" only with master reports', () => {
   const failing = job('test:e2e 4/6', 'test:e2e', 'failed', { failureReason: 'script_failure' });
   const m = mr(227, pipe('failed', [stage('test:e2e', [job('test:e2e 1/6', 'test:e2e', 'success'), failing])]));
@@ -134,7 +163,8 @@ test('triage block: failure_reason, verdict, failing cases (≤5), log tail; "al
   assert.match(lines[0], /script_failure · new failure · fix \(script_failure\)/);
   assert.equal(lines.filter((l) => l.includes('✘ till.spec.ts › case')).length, 5);
   assert.ok(lines.some((l) => l.includes('2 more failing tests')));
-  assert.equal(lines.filter((l) => / │ log \d+$/.test(l)).length, 30, 'the last 30 log lines');
+  assert.equal(lines.filter((l) => / │ log \d+$/.test(l)).length, 30, 'no error marker: the last 30 log lines');
+  assert.ok(lines.some((l) => /last 30 log lines/.test(l)));
   assert.ok(lines.at(-1)!.endsWith('log 39'));
   assert.match(triageLines(gm(m, { ci, trace: null }), false).at(-1)!.text, /log not fetched yet/);
   const onMaster = [{ masterFails: 2, known: null }, { masterFails: 1, known: 'known' as const }];
