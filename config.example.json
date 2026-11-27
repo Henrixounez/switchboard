@@ -1,0 +1,98 @@
+{
+  "projects": {
+    "/Users/claude/lokki/lokki-caisse": {
+      "forge": "gitlab",
+      "handoff": {
+        "path": ".claude/HANDOFF.md",
+        "staleHours": 12
+      },
+      "devStack": {
+        "ports": {
+          "api": {
+            "files": [
+              "apps/caisse-api/.env"
+            ],
+            "key": "PORT",
+            "default": 3333
+          },
+          "till": {
+            "files": [
+              "apps/caisse-desktop/.env",
+              "apps/caisse-desktop/.env.local",
+              "apps/caisse-desktop/.env.development",
+              "apps/caisse-desktop/.env.development.local"
+            ],
+            "key": "DEV_SERVER_PORT",
+            "default": 1420
+          },
+          "console": {
+            "files": [
+              "apps/admin-web/.env.local"
+            ],
+            "key": "PORT",
+            "default": 3002
+          }
+        }
+      },
+      "worktree": {
+        "command": [
+          "pnpm",
+          "worktree",
+          "{name}",
+          "--base",
+          "origin/master"
+        ],
+        "base": "origin/master",
+        "dir": "{root}/.claude/worktrees/{name}"
+      },
+      "gitlab": {
+        "ciFailures": {
+          "command": [
+            "node",
+            ".claude/skills/ship-mr/ci-failures.mjs",
+            "{pipeline}",
+            "--job",
+            "{job}"
+          ]
+        },
+        "knownFlakes": ".claude/skills/ship-mr/known-flakes.json",
+        "coverageJob": "{base}:coverage",
+        "mergeCommand": [
+          "node",
+          ".claude/skills/ship-mr/merge.mjs",
+          "{iid}",
+          "{sha}"
+        ],
+        "defaultBranch": "master",
+        "nightWindowUtc": {
+          "start": 22,
+          "end": 3
+        },
+        "proof": {
+          "job": "gate:mr-proof",
+          "artifact": "mr-proof.txt",
+          "tokenExpires": "2027-11-10",
+          "warnDays": 30
+        }
+      }
+    }
+  },
+  "gitlab": {
+    "writeActions": false,
+    "quietHours": null,
+    "staleDays": 3,
+    "snoozeMinutes": 60,
+    "todos": "own"
+  },
+  "summaries": false,
+  "autoName": true,
+  "phases": {
+    "parkedHours": 8,
+    "hardenCommands": [
+      "check:changed",
+      "\\bpnpm\\s+(?:run\\s+)?mutate\\b",
+      "test:e2e",
+      "\\bvitest\\b"
+    ]
+  }
+}

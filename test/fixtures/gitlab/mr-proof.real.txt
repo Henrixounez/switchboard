@@ -1,0 +1,13 @@
+REUSE  lint                   green on 3119698691 at 254bff21
+REUSE  guards                 green on 3119698691 at 254bff21
+RUN    wire-compat            never reused: reads the MR title (the `type(scope)!:` marker), which is not in the tree; 1 low-resource minute
+REUSE  lint:code              green on 3119698691 at 254bff21
+REUSE  typecheck              green on 3119698691 at 254bff21
+RUN    test:unit              no earlier green run with these inputs
+REUSE  test:unit:desktop      green on 3119698691 at 254bff21
+RUN    test:unit:api          no earlier green run with these inputs
+RUN    test:migrations        no earlier green run with these inputs
+REUSE  test:e2e               green on 3119698691 at 254bff21
+RUN    test:e2e:admin         no earlier green run with these inputs
+RUN    test:e2e:api           no earlier green run with these inputs
+RUN    test:seed-conformance  no earlier green run with these inputs

@@ -1,0 +1,362 @@
+import { logError } from '../state/store.ts';
+import type { Config, GitlabConfig, ProjectGitlabConfig } from '../config.ts';
+import { fetchCommitBranches, fetchMrState } from './api.ts';
+import { fetchBranchHead, fetchDeployments, fetchJobHistory, fetchManualJobs, fetchMasterPipelines, fetchPipelineJobs, fetchProof, fetchTodos, fetchTrainHistory } from './api.ts';
+import { appendFleetEvents, readFleetCache, readJobs, writeJobs } from './cache.ts';
+import type { ApiResult, GlabDeps } from './glab.ts';
+import {
+  patchBeyond, readBeyond, readDropped, readMerged, readProof, readSnoozes, readTodos, updateMerged, writeProof, writeTodos,
+  type BeyondEntry, type DroppedEntry, type Snooze,
+} from './lot3-cache.ts';
+import { gitlabProjects, projectFor, readKnownFlakes, type GitlabProject } from './projects.ts';
+import {
+  greenAfterRetry, isSnoozed, lastDeploys, masterHealth, masterMovedBanner, mergeCommandArgv, mergeConfirmed, newTodos, nightPushText, overdueFlakes,
+  proofLines, proofTokenDays, reviewRequests, shardSpread, staleMrs, trainEtaSeconds, trainText, visibleTodos,
+} from './rules.ts';
+import { commandLine, fmtDuration, type CiLine, type CiTone } from './session.ts';
+import { sanitize } from './sanitize.ts';
+import { headKey, type BranchHead, type Fleet, type FleetEvent, type Job, type Mr } from './types.ts';
+
+/** Lot 3 reads: train heads before the diff, then the rest after the fleet is saved. Bounded per tick like lot 2's. */
+
+const stop = (r: ApiResult) => r.status === 'auth' || r.status === 'rate-limited';
+
+const TODOS_MAX_AGE = 2 * 60_000;
+const MASTER_MAX_AGE = 5 * 60_000;
+const DEPLOYS_MAX_AGE = 15 * 60_000;
+const JOB_HISTORY_MAX_AGE = 30 * 60_000;
+const TRAIN_HISTORY_MAX_AGE = 60 * 60_000;
+const CONFIRM_WINDOW_MS = 30 * 60_000;
+const CONFIRM_MAX_CHECKS = 30;
+const PROOF_RETRY_MS = 10 * 60_000;
+const proofTried = new Map<number, number>();
+
+/**
+ * The target heads of every MR riding a train (now or on the previous poll): read before the diff so "master moved while on
+ * the train" is a transition of two polls. Returns the heads read and the first auth/rate-limit answer.
+ */
+export async function readTrainHeads(fleet: Fleet, prev: Fleet | null, glab: GlabDeps, now: number): Promise<{ heads: Record<string, BranchHead>; stopped: ApiResult | null }> {
+  const pairs = new Map<string, { projectPath: string; branch: string }>();
+  const riding = [...fleet.mrs.filter((m) => m.train), ...(prev?.mrs ?? []).filter((m) => m.train)];
+  for (const m of riding) pairs.set(headKey(m.projectPath, m.targetBranch), { projectPath: m.projectPath, branch: m.targetBranch });
+  const heads: Record<string, BranchHead> = {};
+  for (const [k, p] of [...pairs].slice(0, 3)) {
+    const r = await fetchBranchHead(p.projectPath, p.branch, glab, now);
+    if (r.value) heads[k] = r.value;
+    else if (stop(r.result)) return { heads, stopped: r.result };
+  }
+  return { heads, stopped: null };
+}
+
+let seq = 0;
+const lot3Event = (now: number, type: FleetEvent['type'], mr: string, data: Record<string, unknown>): FleetEvent => ({ ...data, id: 'l3-' + now + '-' + seq++, at: now, type, mr });
+
+/** Lot 3's reads after each fleet poll. Returns the first auth or rate-limit answer so the poller holds every call. */
+export async function afterFleetLot3(o: { glab: GlabDeps; now: number; prev: Fleet | null; next: Fleet; events: FleetEvent[]; cfg: GitlabConfig; projects: GitlabProject[] }): Promise<ApiResult | null> {
+  const { glab, now, next, events, projects } = o;
+  const out: FleetEvent[] = [];
+  try {
+    // 1. merged confirmation: GitLab's "merged" first, then its merge/squash commit must be on the target branch (or the top commit carries the MR title)
+    // mr-left: the poller's state read failed; recorded unresolved, its state is read again below
+    const merges = events.filter((e) => e.type === 'mr-merged' || e.type === 'mr-left');
+    if (merges.length) {
+      updateMerged((m) => {
+        for (const e of merges) {
+          if (m[e.mr]) continue;
+          m[e.mr] = {
+            iid: Number(e.iid), projectPath: String(e.projectPath ?? ''), sourceBranch: String(e.sourceBranch ?? ''), targetBranch: String(e.targetBranch ?? 'master'),
+            title: String(e.title ?? ''), url: String(e.url ?? ''), mergedAt: typeof e.mergedAt === 'number' ? e.mergedAt : null, seenAt: now, confirmed: false, checks: 0, stateKnown: e.type === 'mr-merged',
+            ...(e.type === 'mr-merged' && e.mergeSha !== undefined ? { commitSha: typeof e.mergeSha === 'string' ? e.mergeSha : null } : {}),
+          };
+        }
+      });
+    }
+    const pending = Object.entries(readMerged()).filter(([, v]) => !v.confirmed && now - v.seenAt < CONFIRM_WINDOW_MS && v.checks < CONFIRM_MAX_CHECKS && v.projectPath);
+    for (const [key, v] of pending.slice(0, 2)) {
+      let sha = v.commitSha;
+      // GitLab's own state: merged, and the commit it says landed on the target branch
+      const readState = async (): Promise<ApiResult | 'gone' | 'failed' | null> => {
+        const s = await fetchMrState(v.projectPath, v.iid, glab);
+        if (!s.value) return stop(s.result) ? s.result : 'failed';
+        if (s.value.state !== 'merged') return 'gone';
+        sha = s.value.mergeCommitSha ?? s.value.squashCommitSha ?? null;
+        updateMerged((m) => { if (m[key]) m[key] = { ...m[key], stateKnown: true, mergedAt: s.value!.mergedAt ?? m[key].mergedAt, commitSha: sha }; });
+        return null;
+      };
+      const bump = () => updateMerged((m) => { if (m[key]) m[key] = { ...m[key], checks: m[key].checks + 1 }; });
+      if (v.stateKnown === false) {
+        const st = await readState();
+        if (st === 'gone') {
+          updateMerged((m) => { delete m[key]; }); // closed, or still open elsewhere: not ours to confirm
+          continue;
+        }
+        if (st === 'failed') {
+          bump();
+          continue;
+        }
+        if (st) return st;
+      }
+      const h = await fetchBranchHead(v.projectPath, v.targetBranch, glab, now);
+      if (!h.value) {
+        if (stop(h.result)) return h.result;
+        continue;
+      }
+      // fast path: the top commit is this MR's squash subject. It misses a second car merged right after, and a merge-commit project.
+      let ok = mergeConfirmed('merged', v.title, h.value.title);
+      if (!ok) {
+        if (sha === undefined) {
+          const st = await readState();
+          if (st === 'gone') {
+            updateMerged((m) => { delete m[key]; });
+            continue;
+          }
+          if (st && st !== 'failed') return st;
+        }
+        if (sha) {
+          const refs = await fetchCommitBranches(v.projectPath, sha, glab);
+          if (!refs.value && stop(refs.result)) return refs.result;
+          ok = !!refs.value?.includes(v.targetBranch);
+        }
+      }
+      updateMerged((m) => {
+        if (!m[key]) return;
+        m[key] = { ...m[key], checks: m[key].checks + 1, confirmed: ok };
+        for (const [k, e] of Object.entries(m)) if (now - e.seenAt > 7 * 86_400_000) delete m[k];
+      });
+      if (ok) out.push(lot3Event(now, 'mr-merge-confirmed', key, { iid: v.iid, title: v.title, url: v.url, projectPath: v.projectPath, sourceBranch: v.sourceBranch, targetBranch: v.targetBranch, sha: h.value.sha }));
+    }
+
+    // 2. todos: review requests, and new ones as alerts (a first read is silent)
+    const tc = readTodos();
+    if (!tc || now - tc.fetchedAt > TODOS_MAX_AGE) {
+      const t = await fetchTodos(glab);
+      if (t.value) {
+        for (const td of visibleTodos(newTodos(tc?.todos ?? null, t.value), o.cfg.todos ?? 'own', next.username)) {
+          out.push(lot3Event(now, 'todo-new', td.projectPath + '!' + (td.targetIid ?? 0), { todoId: td.id, action: td.action, title: td.title, url: td.url, author: td.author, projectPath: td.projectPath, iid: td.targetIid, targetType: td.targetType }));
+        }
+        writeTodos({ fetchedAt: now, todos: t.value });
+      } else if (stop(t.result)) return t.result;
+    }
+
+    // 3. per configured project: default branch health, its manual jobs, deployments, job history, train history
+    const beyond = readBeyond();
+    let reads = 0;
+    const riding = new Set(next.mrs.filter((m) => m.train).map((m) => m.projectPath));
+    for (const p of projects) {
+      const b: BeyondEntry = beyond[p.projectPath] ?? {};
+      const ref = p.cfg.defaultBranch || 'master';
+      if (reads < 4 && (!b.master || now - b.master.fetchedAt > MASTER_MAX_AGE || b.master.ref !== ref)) {
+        reads++;
+        const r = await fetchMasterPipelines(p.projectPath, glab, ref);
+        if (r.value) {
+          patchBeyond(p.projectPath, { master: { fetchedAt: now, ref, pipelines: r.value } });
+          const top = r.value[0];
+          // manual jobs are a reminder only: they are listed, never played
+          if (top && top.status === 'manual' && b.manual?.pipelineId !== top.id) {
+            const mj = await fetchManualJobs(p.projectPath, top.id, glab);
+            if (mj.value) patchBeyond(p.projectPath, { manual: { fetchedAt: now, pipelineId: top.id, pipelineIid: top.iid, jobs: mj.value.map((j) => ({ id: j.id, name: j.name, stage: j.stage, allowFailure: j.allowFailure })) } });
+            else if (stop(mj.result)) return mj.result;
+          } else if (top && top.status !== 'manual' && b.manual) patchBeyond(p.projectPath, { manual: undefined });
+        } else if (stop(r.result)) return r.result;
+        else patchBeyond(p.projectPath, { master: { fetchedAt: now, ref, pipelines: b.master?.pipelines ?? [] } });
+      }
+      if (reads < 4 && (!b.deploys || now - b.deploys.fetchedAt > DEPLOYS_MAX_AGE)) {
+        reads++;
+        const r = await fetchDeployments(p.projectPath, glab);
+        if (r.value) patchBeyond(p.projectPath, { deploys: { fetchedAt: now, list: r.value.slice(0, 50) } });
+        else if (stop(r.result)) return r.result;
+        else patchBeyond(p.projectPath, { deploys: { fetchedAt: now, list: [] } });
+      }
+      if (reads < 4 && (!b.jobHistory || now - b.jobHistory.fetchedAt > JOB_HISTORY_MAX_AGE)) {
+        reads++;
+        const r = await fetchJobHistory(p.projectPath, glab);
+        if (r.value) patchBeyond(p.projectPath, { jobHistory: { fetchedAt: now, runs: r.value } });
+        else if (stop(r.result)) return r.result;
+        else patchBeyond(p.projectPath, { jobHistory: { fetchedAt: now, runs: b.jobHistory?.runs ?? [] } });
+      }
+    }
+    for (const pp of riding) {
+      const b = beyond[pp] ?? {};
+      if (reads >= 5 || (b.trainDurations && now - b.trainDurations.fetchedAt < TRAIN_HISTORY_MAX_AGE)) continue;
+      reads++;
+      const r = await fetchTrainHistory(pp, glab);
+      if (r.value) patchBeyond(pp, { trainDurations: { fetchedAt: now, secs: r.value } });
+      else if (stop(r.result)) return r.result;
+    }
+
+    // 4. the proof job's report of each head pipeline, once it finished
+    let proofs = 0;
+    for (const m of next.mrs) {
+      if (typeof m.pipeline?.id === 'number' && now - (proofTried.get(m.pipeline.id) ?? -Infinity) < PROOF_RETRY_MS) continue;
+      const pc = projectFor(projects, m.projectPath)?.cfg.proof;
+      const pid = m.pipeline?.id;
+      if (!pc?.job || !pc.artifact || typeof pid !== 'number' || proofs >= 1 || readProof(pid)) continue;
+      const pj = m.pipeline!.stages.flatMap((s) => s.jobs).find((j) => j.name === pc.job && !j.retried);
+      if (!pj || (pj.status !== 'success' && pj.status !== 'failed')) continue;
+      proofs++;
+      proofTried.set(pid, now); // any failure below waits PROOF_RETRY_MS, so one bad pipeline never holds the slot of the others
+      let jobs = readJobs(pid)?.jobs ?? null;
+      if (!jobs?.some((j) => j.name === pc.job && j.id !== null)) {
+        const r = await fetchPipelineJobs(m.projectPath, pid, glab);
+        if (!r.value) {
+          if (stop(r.result)) return r.result;
+          continue;
+        }
+        jobs = r.value;
+        writeJobs({ fetchedAt: now, pipelineId: pid, jobs });
+      }
+      const jid = jobs.filter((j) => j.name === pc.job && j.id !== null).sort((a, b) => (b.id ?? 0) - (a.id ?? 0))[0]?.id;
+      if (!jid) continue;
+      const pr = await fetchProof(m.projectPath, jid, pc.artifact, glab);
+      if (pr.value) writeProof({ fetchedAt: now, pipelineId: pid, jobId: jid, report: { noProof: pr.value.noProof, units: pr.value.units } });
+      else if (stop(pr.result)) return pr.result;
+      // a missing artifact (expired, job crashed) is recorded as a refusal, so it is not asked for again
+      else if (pr.result.status === 'not-found') writeProof({ fetchedAt: now, pipelineId: pid, jobId: jid, report: { noProof: 'no ' + pc.artifact + ' artifact', units: [] } });
+    }
+    return null;
+  } catch (e) {
+    logError('gitlab-lot3', e);
+    return null;
+  } finally {
+    if (out.length) appendFleetEvents(out, o.cfg.eventsKeep);
+  }
+}
+
+/* ---------- what a row adds ---------- */
+
+export interface RowExtras { bits: string[]; details: CiLine[]; tone: CiTone | null; mergeCmd: string | null; snoozed: string | null }
+
+export interface RowExtrasInput {
+  mr: Mr;
+  now: number;
+  pushedAt: number | null;
+  project: ProjectGitlabConfig | null;
+  heads: Record<string, BranchHead> | undefined;
+  beyond: BeyondEntry | null;
+  attempts: Job[] | null;
+  dropped: DroppedEntry | null;
+  snooze: Snooze | null;
+  proof: ReturnType<typeof readProof>;
+}
+
+const DROPPED_SHOWN_MS = 3 * 3600_000;
+const hhmm = (ms: number) => new Date(ms).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+
+export function rowExtras(i: RowExtrasInput): RowExtras {
+  const { mr, now } = i;
+  const bits: string[] = [];
+  const details: CiLine[] = [];
+  let tone: CiTone | null = null;
+  const argv = mergeCommandArgv(i.project?.mergeCommand, mr.iid, mr.diffHeadSha);
+  const mergeCmd = argv ? commandLine(argv, null) : null;
+
+  const train = trainText(mr, i.beyond?.trainDurations?.secs, now);
+  if (train && mr.train) {
+    bits.push(train);
+    tone = 'wait';
+    details.push({ text: 'merge train: car ' + mr.train.carId + ' at position ' + mr.train.position + ', ' + mr.train.status + (mr.train.pipelineId ? ', pipeline ' + mr.train.pipelineId + ' ' + mr.train.pipelineStatus : ', queued behind a car ahead'), tone: 'wait' });
+    const eta = trainEtaSeconds(mr.train, i.beyond?.trainDurations?.secs, now);
+    details.push({ text: 'train ~' + (eta !== null ? fmtDuration(eta) : '?') + ' — free to start something else', dim: true });
+    const banner = masterMovedBanner(mr, i.heads?.[headKey(mr.projectPath, mr.targetBranch)]?.sha);
+    if (banner) {
+      bits.push('⚠ ' + banner);
+      details.push({ text: '⚠ ' + banner + ': the train re-tests on the new ' + mr.targetBranch + ' by itself; a rebase restarts every pipeline', tone: 'wait' });
+    }
+  }
+  const d = i.dropped;
+  if (d && !mr.train && now - d.at < DROPPED_SHOWN_MS) {
+    bits.push('⛔ train car dropped' + (mergeCmd ? ' · M copies the merge command' : ''));
+    details.push({ text: 'the train dropped car ' + d.carId + ' (a car ahead failed or was removed): this MR may be fine. Re-run the merge once the car ahead settled, change no code', tone: 'bad' });
+    if (mergeCmd) details.push({ text: 'M copies: ' + mergeCmd, dim: true });
+    tone = 'bad';
+  }
+
+  const night = nightPushText(i.pushedAt ?? mr.pipeline?.createdAt ?? null, i.project?.nightWindowUtc, now);
+  if (night) {
+    bits.push('🌙 night push');
+    details.push({ text: night, tone: 'wait' });
+    if (tone !== 'bad') tone = 'wait';
+  }
+
+  const proof = proofLines(i.proof?.pipelineId === mr.pipeline?.id ? i.proof?.report ?? null : null);
+  if (proof.line) {
+    bits.push(proof.line);
+    if (tone !== 'bad') tone = 'wait';
+  }
+  details.push(...proof.details);
+
+  const retried = greenAfterRetry(mr.pipeline, i.attempts);
+  if (retried.length) {
+    bits.push('green after retry: ' + retried.join(', '));
+    details.push({ text: 'green after retry: ' + retried.join(', ') + ' (a flake, or a defect that passed once)', tone: 'wait' });
+  }
+  details.push(...shardSpread(mr.pipeline, i.beyond?.jobHistory?.runs));
+
+  let snoozed: string | null = null;
+  if (isSnoozed(i.snooze, mr, now)) {
+    snoozed = i.snooze!.until !== null && now < i.snooze!.until ? 'until ' + hhmm(i.snooze!.until) : 'until it changes';
+    bits.push('💤 snoozed ' + snoozed);
+  }
+  const clean = (s: string) => sanitize(s).replace(/\n/g, ' ');
+  return { bits: bits.map(clean), details: details.map((x) => ({ ...x, text: clean(x.text) })), tone, mergeCmd, snoozed };
+}
+
+/** Everything rowExtras needs that is shared by all rows of one refresh. */
+export interface Lot3Context { beyond: Record<string, BeyondEntry>; dropped: Record<string, DroppedEntry>; snoozes: Record<string, Snooze> }
+export function loadLot3Context(): Lot3Context {
+  return { beyond: readBeyond(), dropped: readDropped(), snoozes: readSnoozes() };
+}
+
+/* ---------- the GitLab section (dashboard and menu bar) ---------- */
+
+/** The item behind a section line, for the dashboard's cursor: `kind:id` is unique per line. Information-only lines have none. */
+export interface SectionRef { kind: 'master' | 'manual' | 'mr' | 'todo' | 'todos'; id: string }
+export interface SectionLine { text: string; tone?: CiTone; dim?: boolean; url?: string; ref?: SectionRef }
+
+const shortPath = (p: string) => p.split('/').pop() || p;
+const ago = (now: number, at: number | null) => (at === null ? '' : fmtDuration(Math.max(0, now - at) / 1000) + ' ago');
+
+/** What happens beyond the sessions: default-branch health, review requests, todos, stale MRs, manual jobs, deploys, warnings. */
+export function gitlabSection(cfg: Pick<Config, 'projects' | 'gitlab'>, now: number, deps: { projects?: GitlabProject[]; fleet?: Fleet | null } = {}): SectionLine[] {
+  const out: SectionLine[] = [];
+  const clean = (s: string) => sanitize(s).replace(/\n/g, ' ');
+  try {
+    const projects = deps.projects ?? gitlabProjects(cfg);
+    const beyond = readBeyond();
+    const fleet = deps.fleet !== undefined ? deps.fleet : readFleetCache()?.fleet ?? null;
+    for (const p of projects) {
+      const b = beyond[p.projectPath] ?? {};
+      const name = shortPath(p.projectPath);
+      if (b.master?.pipelines.length) {
+        const h = masterHealth(b.master.pipelines);
+        out.push({ text: name + ' ' + b.master.ref + ' ' + h.glyphs + (h.manual ? '  (✓ = green; ends on manual steps)' : ''), tone: h.tone, url: b.master.pipelines[0].webUrl || undefined, ref: { kind: 'master', id: p.projectPath } });
+      }
+      if (b.manual?.jobs.length) {
+        const list = b.manual.jobs.map((j) => j.name + (j.allowFailure ? ' (optional)' : '')).join(', ');
+        out.push({ text: '  manual waiting on ' + (b.master?.ref ?? 'master') + ' #' + (b.manual.pipelineIid ?? b.manual.pipelineId) + ': ' + list + ' — play it yourself in GitLab', tone: 'wait', url: b.master?.pipelines[0]?.webUrl || undefined, ref: { kind: 'manual', id: p.projectPath } });
+      }
+      const deploys = lastDeploys(b.deploys?.list ?? [], p.cfg.deployEnvironments);
+      if (deploys.length) out.push({ text: '  deploys: ' + deploys.map((d) => d.environment + ' ' + (d.status === 'success' ? '✓' : d.status === 'failed' ? '✗' : d.status) + ' ' + ago(now, d.createdAt) + ' ' + d.sha.slice(0, 8)).join(' · '), dim: true });
+      const pr = p.cfg.proof;
+      const days = proofTokenDays(pr?.tokenExpires, pr?.warnDays ?? 30, now);
+      if (days !== null) out.push({ text: '  ⚠ ' + (pr!.tokenName || 'proof token') + ' ' + (days > 0 ? 'expires ' + pr!.tokenExpires + ' (in ' + days + ' day' + (days === 1 ? '' : 's') + ')' : 'EXPIRED on ' + pr!.tokenExpires) + ': renew it and replace the CI variable', tone: days > 0 ? 'wait' : 'bad' });
+      for (const f of overdueFlakes(readKnownFlakes(p), now)) out.push({ text: '  ⚠ known flake past its deadline ' + f.deadline + ': ' + f.spec + ' › ' + f.case + ' — it licenses no retry', tone: 'bad' });
+    }
+    const todos = visibleTodos(readTodos()?.todos ?? [], cfg.gitlab?.todos ?? 'own', fleet?.username ?? '');
+    const reviews = reviewRequests(todos);
+    for (const t of reviews.slice(0, 5)) out.push({ text: 'todo: !' + (t.targetIid ?? '?') + ' ' + shortPath(t.projectPath) + ' ' + t.title + ' — ' + t.action.replace(/_/g, ' ') + (t.author ? ' by @' + t.author : ''), tone: 'wait', url: t.url || undefined, ref: { kind: 'todo', id: String(t.id) } });
+    const others = todos.length - reviews.length;
+    if (others > 0) {
+      let url: string | undefined;
+      try { url = new URL(todos[0].url).origin + '/dashboard/todos'; } catch { /* no link */ }
+      out.push({ text: 'todos: ' + others + ' other pending', dim: true, url, ref: { kind: 'todos', id: 'other' } });
+    }
+    for (const s of staleMrs(fleet?.mrs ?? [], cfg.gitlab?.staleDays ?? 3, now)) out.push({ text: 'stale: !' + s.mr.iid + ' ' + s.mr.title + ' — no activity for ' + s.days + 'd', tone: 'wait', url: s.mr.webUrl, ref: { kind: 'mr', id: s.mr.key } });
+    const snoozes = readSnoozes();
+    const snoozedKeys = Object.entries(snoozes).filter(([k, s]) => isSnoozed(s, fleet?.mrs.find((m) => m.key === k) ?? null, now)).map(([k]) => '!' + k.split('!').pop());
+    if (snoozedKeys.length) out.push({ text: 'snoozed: ' + snoozedKeys.join(' '), dim: true });
+  } catch (e) {
+    logError('gitlab-section', e);
+  }
+  return out.map((l) => ({ ...l, text: clean(l.text) }));
+}

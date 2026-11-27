@@ -1,0 +1,91 @@
+pipeline 3118481211 failed sha=8e134520 ref=refs/merge-requests/217/merge
+
+=== test:e2e 4/6 (id=18394388591, stage=test:e2e) https://gitlab.com/lokki-app/lokki-caisse/-/jobs/18394388591
+
+  ✘ settings.spec.ts › Réglages — le centre d'aide › keeps the team on screen, and reaches the chat when there is one
+    
+      settings.spec.ts:1605:3 › Réglages — le centre d'aide › keeps the team on screen, and reaches the chat when there is one 
+    
+        Test timeout of 45000ms exceeded.
+    
+        Error: locator.click: Test timeout of 45000ms exceeded.
+        Call log:
+          - waiting for getByTestId('nav-settings')
+            - locator resolved to <button type="button" class="lk-pressable" data-testid="nav-settings" data-tour="shell.nav_settings">…</button>
+          - attempting click action
+            - waiting for element to be visible, enabled and stable
+          - element was detached from the DOM, retrying
+    
+    
+           at kit/pages/settings.ts:89
+    
+          87 |    */
+          88 |   async open(): Promise<void> {
+        > 89 |     await this.byTestId("nav-settings").click();
+             |                                         ^
+          90 |     await this.byTestId("settings-nav").waitFor();
+          91 |   }
+          92 |
+            at SettingsPage.open (/builds/lokki-app/lokki-caisse/apps/caisse-desktop/e2e/kit/pages/settings.ts:89:41)
+            at openHelpCenter (/builds/lokki-app/lokki-caisse/apps/caisse-desktop/e2e/settings.spec.ts:1464:24)
+
+  ✘ operator-handover.spec.ts › Passation — le verrou › le chat Lokki suit la passation : fermé au verrou, rouvert au nom de l'arrivant
+    
+      operator-handover.spec.ts:140:3 › Passation — le verrou › le chat Lokki suit la passation : fermé au verrou, rouvert au nom de l'arrivant 
+    
+        Error: expect(received).toBe(expected) // Object.is equality
+    
+        Expected: "jwt-f1c76c2b-0d83-401b-99b5-aef5d8df50be"
+        Received: null
+    
+        Call Log:
+        - Timeout 10000ms exceeded while waiting on the predicate
+    
+          147 |     await app.signIn.signIn(shop.owner.email, shop.owner.password);
+          148 |
+        > 149 |     await expect.poll(() => app.support.bootedAs()).toBe(`jwt-${shop.owner.userId}`);
+              |                                                     ^
+          150 |     await app.support.openChat();
+          151 |     await expect.poll(() => app.support.calls()).toContain("show");
+          152 |
+            at /builds/lokki-app/lokki-caisse/apps/caisse-desktop/e2e/operator-handover.spec.ts:149:53
+    
+        attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+        ../test-results/operator-handover-Passatio-50fcd-ouvert-au-nom-de-l-arrivant/test-failed-1.png
+        ────────────────────────────────────────────────────────────────────────────────────────────────
+    
+        Error Context: ../test-results/operator-handover-Passatio-50fcd-ouvert-au-nom-de-l-arrivant/error-context.md
+
+  FIX, DO NOT RETRY: not in known-flakes.json and never green on this sha
+
+  --- last 30 log lines
+      test-results/settings-Réglages-—-le-cen-a63dc--the-chat-when-there-is-one-retry1/trace.zip
+      Usage:
+  
+          pnpm exec playwright show-trace test-results/settings-Réglages-—-le-cen-a63dc--the-chat-when-there-is-one-retry1/trace.zip
+  
+      ────────────────────────────────────────────────────────────────────────────────────────────────
+  
+    1 failed
+      e2e/settings.spec.ts:1605:3 › Réglages — le centre d'aide › keeps the team on screen, and reaches the chat when there is one 
+    192 passed (8.2m)
+  [till e2e] Destroying the ephemeral database…
+  [e2e] Ephemeral database destroyed: caisse_e2e_s0_1795692887593
+  RED till e2e: 0 failed — no failing case in the report (unknown) | trace: - | rerun: cd apps/caisse-desktop && pnpm test:e2e /^\/builds\/lokki\-app\/lokki\-caisse\/apps\/caisse\-desktop\/e2e\/approvisionnement\.spec\.ts$/ /^\/builds\/lokki\-app\/lokki\-caisse\/apps\/caisse\-desktop\/e2e\/auth\-recovery\.spec\.ts$/ /^\/builds\/lokki\-app\/lokki\-caisse\/apps\/caisse\-desktop\/e2e\/catalogue\-merge\.spec\.ts$/ /^\/builds\/lokki\-app\/lokki\-caisse\/apps\/caisse\-desktop\/e2e\/facturation\-clients\.spec\.ts$/ /^\/builds\/lokki\-app\/lokki\-caisse\/apps\/caisse\-desktop\/e2e\/factures\.spec\.ts$/ /^\/builds\/lokki\-app\/lokki\-caisse\/apps\/caisse\-desktop\/e2e\/reservations\-solde\.spec\.ts$/ /^\/builds\/lokki\-app\/lokki\-caisse\/apps\/caisse\-desktop\/e2e\/scan\-qr\-lokki\.spec\.ts$/ /^\/builds\/lokki\-app\/lokki\-caisse\/apps\/caisse\-desktop\/e2e\/settings\.spec\.ts$/ /^\/builds\/lokki\-app\/lokki\-caisse\/apps\/caisse\-desktop\/e2e\/special\-orders\-unified\.spec\.ts$/
+  [ELIFECYCLE] Command failed with exit code 1.
+  
+  Uploading artifacts for failed job
+  Uploading artifacts...
+  apps/caisse-desktop/playwright-report/: found 28 matching artifact files and directories 
+  apps/caisse-desktop/test-results/: found 10 matching artifact files and directories 
+  apps/caisse-desktop/e2e-logs/: found 2 matching artifact files and directories 
+  Uploading artifacts as "archive" to coordinator... 201 Created  correlation_id=a608a2384b820084-CDG id=18394388591 status=201 token=REDACTED
+  Uploading artifacts...
+  apps/caisse-desktop/test-results/junit.xml: found 1 matching artifact files and directories 
+  Uploading artifacts as "junit" to coordinator... 201 Created  correlation_id=a608a242fbc022c3-CDG id=18394388591 status=201 token=REDACTED
+  
+  Cleaning up project directory and file based variables
+  
+  ERROR: Job failed: command terminated with exit code 1
+  
+  

@@ -1,0 +1,199 @@
+# switchboard
+
+A personal tool for working with several interactive Claude Code sessions in Terminal.app on macOS:
+see which one needs you, jump to its tab, get alerts that do not pile up. Works for any repository.
+Node 24 runs the TypeScript directly (type stripping, no build step, no dependencies). Plan and numbering: `PLAN.md`.
+
+## Install
+
+Do these in order. `sb install` ends by printing the **Setup checklist** (✓/✗ per step, with the exact action for each ✗), and `sb setup` prints it again whenever you want; steps 3 to 7 are the ones a script cannot do for you.
+
+1. **Install the hooks.**
+   ```sh
+   cd ~/code/switchboard
+   node bin/sb.ts doctor                       # what is missing
+   node bin/sb.ts install --dry-run            # prints the plan (events, sync/async, env var, statusline); nothing is written
+   node bin/sb.ts install                      # merges hooks into ~/.claude/settings.json (timestamped backup first), then prints the checklist
+   alias sb='node ~/code/switchboard/bin/sb.ts'   # or symlink bin/sb.ts (it has a shebang) into your PATH
+   ```
+2. **`brew install terminal-notifier`** for alerts with click-to-focus, replace and remove (without it you get plain osascript banners).
+3. **Allow notifications**: System Settings > Notifications > terminal-notifier > Allow Notifications. `sb doctor --notify-test` posts one real notification to prove it.
+4. **Set the alert style to Alerts** (same pane): a needs-you alert then stays on screen until dismissed; Banners vanish after a few seconds.
+5. **Grant Accessibility** to Terminal (System Settings > Privacy & Security > Accessibility), so `sb new`, search and restore open a tab instead of a window.
+6. **Menu bar (optional)**: `brew install --cask swiftbar`, then `sb menubar install`. When SwiftBar has no plugin folder yet, it creates `~/.config/switchboard/swiftbar`, sets it as SwiftBar's plugin folder (the only SwiftBar preference we ever write, and only when unset), links the plugin and makes SwiftBar load it. `sb install` and `sb setup` offer to run it for you (y/N; `--yes` accepts; with no terminal they skip it). If you would rather set SwiftBar's folder by hand: menu bar icon > Preferences > Plugin Folder; the file dialog hides dot-folders, so press **⌘⇧G** and type the path (for example `~/.config/switchboard/swiftbar`).
+7. **Statusline tee (optional)**, for cost, context and quota: `node bin/sb.ts install --statusline ~/.claude/statusline-command.sh`.
+
+`install` is idempotent, keeps every existing key and hook (rtk, discovery-nudge, seam-gate, handoff-reminder...), writes
+`settings.json.switchboard-backup-<timestamp>` next to the file, refuses to touch a settings file that is not valid JSON, and registers
+hooks as `<absolute node> <absolute bin/sb.ts> hook <Event>` (exec form: nvm's PATH is not available to hooks). `sb uninstall` removes exactly
+our handlers. `--settings <path>` targets another file (use it to rehearse on a copy). Disable everything at any time with `SWITCHBOARD_DISABLE=1`.
+
+**Uninstall.** `sb uninstall` removes our hooks, the env var if we added it, and the statusline tee (found through what install recorded in `<state>/install.json`, or the settings' `statusLine.command`), with a backup of each file first, then prints what was removed and what was left. `sb uninstall --purge [--yes] [--dry-run]` additionally deletes SwiftBar's plugin-folder preference and the folder only if `sb menubar install` set or created them (recorded in `install.json`; a preference you set by hand is never touched), stops a running `sb watch` (only a pid whose command line is `bin/sb.ts watch`), clears notifications on screen, resets tab titles it set (and tints, when a clear helper exists), runs the `remove()` of every artifact registered in `src/install/artifacts.ts` (any `src/**` file that calls `registerArtifact` is loaded), and deletes the state and config directories, after printing the plan and asking y/N. The repo, node and terminal-notifier stay.
+
+## Commands
+
+| command | what it does |
+| --- | --- |
+| `sb list [--json] [--all]` | sessions, needs-you first; `--json` is the stable `Session` array (see `src/state/model.ts`) |
+| `sb pick` | built-in picker: arrows, `1-9` jumps at once, type to filter, Enter focuses, Esc quits (no fzf) |
+| `sb next` | oldest needs-you first, then unseen failures, then oldest unseen done; skips the tab you are in |
+| `sb <n>` | row `n` of the list you last saw (numbers come from the last `list`/`pick` while it is under 15 min old, so a reordering cannot send you elsewhere) |
+| `sb recent [n]` | sessions you focused, newest first; `n` jumps |
+| `sb focus <id\|n>` | select the tab on the session's tty, raise its window, activate Terminal; what a notification click runs |
+| `sb quiet on\|off\|toggle` | quiet mode: only needs-you alerts (`quietAllows` in config) |
+| `sb watch [--idle-exit]` | the "cleared when seen" loop (below) |
+| `sb install` / `sb uninstall [--purge]` | see Install. A real install (no `--settings`) also creates the `~/.local/bin/sb` launcher when absent (a 3-line sh wrapper with the "switchboard launcher" marker, pointing at the installed copy), and re-pins its node and the hooks' node to the one running; `--no-launcher` skips it |
+| `sb self-update [--force] [--dry-run]` | run from the repo checkout: runs the test suite (red = refuses unless `--force`), then rsyncs the repo (without `.git`, `node_modules`, `test`) to the installed copy and prints what changed. Copy path: env `SWITCHBOARD_APP_DIR`, else config `install.appDir`, else `~/.local/share/switchboard/app`; launcher dir: `SWITCHBOARD_BIN_DIR` / `install.binDir` / `~/.local/bin`. `sb uninstall --purge` removes both (the launcher only when it carries the marker) |
+| `sb setup [--yes] [--settings P] [--statusline P]` | the Setup checklist: terminal-notifier, notifications allowed, alert style, Accessibility, SwiftBar, menubar plugin, statusline tee; ✓/✗ with the exact action for each ✗ (same probes as `sb doctor`), and the y/N offer to link the menubar plugin |
+| `sb doctor [--notify-test]` | warns when the node baked into the hooks or the launcher no longer exists (`sb install` re-pins it) and when Accessibility is not granted (`sb new`, search and restore then open a window, not a tab). Also: node, jq, terminal-notifier, notification permission (silent `terminal-notifier -diagnose`) and alert style, Terminal scripting permission, hooks, who owns the tab title, state dir |
+
+## Dashboard, cost and menu bar
+
+`sb` with no arguments (or `sb dash`) opens the live dashboard on the alternate screen: rows numbered like `sb list` (so `sb 2` agrees with what you see), refreshed every second, redrawn by diff.
+Keys: `j`/`k`/arrows move, **Enter** focuses the tab, a **digit** focuses that row (10+ rows: a second digit within 0.7 s), **Space** peeks (waiting reason, project info when lot 3 has some, the last ~15 lines of the transcript: assistant text, the pending tool call or question),
+`g` groups by state / project, `p` pins, `a` archives, `A` shows archived, `q` toggles quiet mode, `?` help, **Esc** quits. Pin and archive live in `<stateDir>/prefs.json` (`src/prefs.ts`; `sb pin`/`sb archive` share it);
+an archived session that needs you or failed still shows. `sb dash --once [--cols N] [--peek] [--group project]` prints one frame (for scripts and screenshots).
+Per row: context (the statusline snapshot, else the transcript's last response; **orange** from 250k tokens, **red** from 600k), `❄ 9m` when the prompt cache is cold, estimated cost, review badge (`!8812`, from project info, else the statusline's `pr`).
+Header: counts, `5h 34% → limit ~16:40 · 7d 78%`, clock, and the "notifications blocked" line when `notify-health.json` says so. A cold cache follows the real cache lifetime (statusline `prompt_cache`, else the transcript's cache writes: a 1-hour cache is not cold after 5 minutes);
+`"coldCacheUseTtl": false` gives the literal "idle over `coldCacheMinutes`" rule.
+
+| command | what it does |
+| --- | --- |
+| `sb cost [--today\|--all] [--top N] [--json]` | estimated cost per session from the transcripts (sub-agent transcripts included), today and all time. **An estimate at list prices** (`src/cost/prices.ts` documents every rate and which are assumed), not a bill. The first run reads every transcript (~7 GB here, ~15 s); after that only appended bytes (`cost-cache.json`, `cost-ids.txt` in the state dir). A message copied into a resumed session is counted once |
+| `sb report [--day YYYY-MM-DD] [--json]` | the day from `events.jsonl` and the cost: sessions, cost, time working, time waiting for you. A "working" stretch between two events counts at most `stuckMinutes` (Esc fires no Stop hook). Events only exist since `sb install`; older days show cost only |
+| `sb menubar` | SwiftBar plugin output: title like `✋1 ●3` coloured by the most urgent state, one dropdown row per session that runs `node sb.ts focus <id>` (absolute paths, `terminal=false`), quota line, notification warning |
+| `sb menubar install [--dir P] [--dry-run]` | writes `<stateDir>/swiftbar/switchboard.5s.sh` (absolute node and sb baked in) and symlinks it into SwiftBar's plugin folder, read with `defaults read com.ameba.SwiftBar PluginDirectory`. SwiftBar.app missing: prints `brew install --cask swiftbar` and stops. Folder unset: creates `~/.config/switchboard/swiftbar`, writes it with `defaults write com.ameba.SwiftBar PluginDirectory` and records both in `install.json`; a folder already set is never replaced or rewritten. Then `open -g swiftbar://refreshallplugins` (SwiftBar running) or `open -g -a SwiftBar`. `sb menubar uninstall` removes the link only if it is ours; `sb uninstall --purge` does too |
+| `sb tint [status\|apply [--force]\|restore]` | Terminal.app tab background per state, **off by default**: `"dashboard": { "tabTint": true }` in config.json. The state colour is mixed (18%) into the tab's own background; the original is saved in `tint.json` and restored when the state stops needing a tint, when the toggle goes off, or by `sb tint restore`. Runs on every dashboard tick and after each notification run |
+
+Quota: every statusline snapshot with `rate_limits` is appended to `<stateDir>/quota.jsonl` when it changes (read by the dashboard, the menu bar, cost and report, so history only grows while one of them runs; it needs `sb install --statusline`). The projection is a least-squares line over the current window's last hour (24 h for the 7-day window), shown only when 100% comes before `resets_at`.
+Dashboard settings (all under `"dashboard"` in config.json): `refreshMs`, `contextWarnTokens` (250000), `contextRedTokens` (600000), `coldCacheMinutes` (5), `coldCacheUseTtl` (true), `tabTint` (false), `tintStrength` (0.18), `grouping` (`state`|`project`).
+
+## How state is derived
+
+Hooks (`sb hook <Event>`) are the primary signal; each writes `~/.local/state/switchboard/sessions/<session_id>.json` atomically and appends
+`events.jsonl`. A pure state machine (`src/state/machine.ts`) maps events to **working / needs-you / done / idle / failed / ended**:
+
+- `UserPromptSubmit` -> working. `PermissionRequest` -> needs-you (permission, with the command). `PreToolUse` on `AskUserQuestion` / `ExitPlanMode` -> needs-you (question / plan).
+  `Notification` adds permission (late), elicitation and auth. `PostToolUse` of the *same tool* clears it (a parallel tool finishing does not).
+- `Stop` -> done with `last_assistant_message`; `StopFailure` -> failed (rate_limit, authentication_failed...).
+  Done with live subagents or non-monitor `background_tasks` shows as **working** with the worker count.
+- done / failed are **unseen** until you look: `sb focus`, or the watcher sees that tab in front.
+
+The **reconciler** (`src/reconcile.ts`, pure, takes a snapshot) merges the hook record with `~/.claude/sessions/<pid>.json` (undocumented),
+`claude agents --json` (documented: `waitingFor`), pid liveness, transcript mtime and the tab-title glyph. **Esc fires no Stop hook**, so a "working" record is doubted:
+
+| hook says | evidence | result |
+| --- | --- | --- |
+| working | process status `idle` newer than the record | idle, "interrupted" (`proc-idle`) |
+| working | process status `waiting` | needs-you from `waitingFor` (`proc-waiting`) |
+| working | tab glyph `✳`, hook quiet > 10 s, no process file | idle (`tab-idle`) |
+| working | `idle_prompt` notification (Claude idle for 60 s) | idle (healed in the state machine) |
+| needs-you | process `busy` again | working (`proc-busy`) |
+| done / idle | process `busy` newer than the record | working (`proc-busy`) |
+| any | pid dead | ended (`pid-dead`) |
+| working | nothing running, no activity for `stuckMinutes` (45) | **stuck** |
+
+Ageing (`fresh` / `aging` / `stale` after 5 / 30 min) applies to needs-you, done and failed. Sessions that started before the hooks were installed still appear, derived from the process file alone.
+
+## Tab titles
+
+`sb install` makes switchboard own the tab title: it adds `env.CLAUDE_CODE_DISABLE_TERMINAL_TITLE="1"` to the settings file (other env keys are kept; `sb uninstall` removes the variable only if we added it) so Claude Code stops writing its own title, and registers the hooks that change the visible state as **synchronous**, because the docs say `terminalSequence` works only from a hook that is not async: `SessionStart` (title = session name), `UserPromptSubmit` (●), `PostToolUse` / `PostToolUseFailure` / `PermissionDenied` (needs-you → ● once a permission resolves), plus `PermissionRequest`, `Notification`, `Stop`, `StopFailure` and `PreToolUse` limited to the two interactive tools. Each returns `{"terminalSequence": "ESC]0;[marker ]<phase emoji> <name> BEL"}` (OSC 0). The phase emoji (next section) is in front of the name; a small non-emoji **marker** only shows when the state matters: **✋ needs you · ◐ working · • done and unseen · ✗ failed and unseen**, nothing when idle or seen.
+
+`PostToolUse` fires on every tool call, so its path is the cheapest: from any state but needs-you it only refreshes the record's heartbeat and exits (no process lookup, no event log, no notification run). The price of owning the title: Claude also stops generating a session title (the background request is skipped), so an unnamed session shows its folder name until you `/rename` it.
+
+`sb install --keep-claude-title` opts out: no env var, those hooks stay async, and Claude's own ◐/◑/✳ title wins between our ✋ and ✅ (the old behaviour). `--sync-all` makes every hook synchronous. Looking at a tab (`sb focus` or the watcher) drops our glyph (and writes `✳` only while Claude still owns the title).
+
+## Lifecycle phases
+
+Each session has a phase, shown as an emoji at the start of its name (and of the tab title, the dashboard row and the menu bar line). The dashboard keeps its own state column.
+
+| Emoji | Phase | Detected from |
+| --- | --- | --- |
+| 🔍 | exploring | no source edit yet in this session; plan mode (`permission_mode: "plan"`); the `etude` skill (Skill tool call or a typed `/etude`) |
+| 👷 🐛 🧹 | building | a source edit (Edit/Write/MultiEdit/NotebookEdit outside docs, `.claude/`, scratch); the emoji follows the branch prefix: `feat/` 👷 "Feat", `fix/` 🐛 "Fix", `chore/` 🧹 "Chore", `refactor/` 🧹 "Refactor" |
+| 🧪 | harden | a Bash command matching `check:changed`, `pnpm mutate`, `test:e2e`, `vitest`; an Agent call whose description, type or prompt start mentions review |
+| 🧾 | awaiting acceptance | a Write/Edit of `*/RECETTE*.md` |
+| 📦 | shipping | the `ship-mr` skill; `git push`, `glab mr create`; an open MR whose pipeline runs |
+| 🚨 | pipeline red | the forge says the MR pipeline failed |
+| ⚔️ | conflicts | the forge says the MR has conflicts |
+| ✅ | merged | the forge says the MR is merged: the row, the menu bar and one notification suggest `sb archive N`; nothing is ever archived or closed for you |
+| 💤 | parked | display only: an idle session with no activity for `parkedHours` (default 8); merged keeps ✅ |
+
+Precedence: ✅ > ⚔️ > 🚨 > 📦 > 🧾 > 🧪 > building > 🔍. Forge state outranks everything; below it the latest tool signal is sticky (🧪, 🧾, 📦 stay until a later signal) and a source edit clears it, which is how 🧪 returns to 👷. Forge states come from the cache that `sb forge-refresh` fills (stale-while-revalidate: a hook never waits for glab). The PostToolUse hook only matches precompiled regexes and reads files under `.git`: it spawns nothing.
+
+The real session name is rewritten on `UserPromptSubmit` (hooks can only set `sessionTitle` there and at SessionStart), and only when its leading emoji differs from the phase's: the leading emoji (any configured one, or any single emoji followed by a space, ZWJ and variation-selector emoji included) is replaced, the rest is kept verbatim; a name without one gets the phase emoji in front. If you `/rename` with a different emoji it is respected until the next phase transition. `sb phase <n> <emoji|exploring|building|harden|accept|shipping|red|conflicts|merged|parked|auto>` forces a phase by hand, held until the automatic phase changes.
+
+Config (`phases` in config.json, or per project under `projects.<root>.phases`): `enabled`, `emoji`, `branchTypes`, `hardenCommands` / `shipCommands` / `reviewAgent` (regex sources), `skills`, `ignoreEditPaths`, `parkedHours`. No hook change: the existing `PostToolUse` and `UserPromptSubmit` handlers carry it.
+
+## Notifications
+
+`sb notify` is spawned detached by a hook whenever the visible state changes, waits `settleSeconds` (1.5), re-reads the record and acts only if it is still the current transition.
+
+- **One per session**: `terminal-notifier -group <session_id>` replaces the previous one; removed (`-remove`) when the state stops applying or the tab comes to the front. Suppressed when that tab is in front. Click runs `sb focus <id>` (`-execute`).
+- **Permission health**: each post records `<state>/notify-health.json` (`{ok, backend, reason, checkedAt}`): exit 3 (blocked by macOS) writes `ok:false`, a later success writes `ok:true`; `sb doctor` refreshes it from `-diagnose`. While `ok` is false `sb list` ends with `⚠ notifications blocked — System Settings › Notifications › terminal-notifier (sb doctor)`; `sb doctor` says how to fix it and recommends the **Alerts** style for persistent needs-you alerts.
+- **Fallback** without terminal-notifier (or when it exits non-zero, e.g. notifications switched off for it: `sb doctor --notify-test`): `osascript display notification`. No click, replace or remove.
+- **Sounds** (`afplay`, async, distinct): done Glass, needs-you Sosumi, failed Basso; `null` silences one.
+- **Persistent needs-you** (`notifications.persistentNeedsYou`): with terminal-notifier persistence is the Alerts style you pick for it in System Settings (the tool cannot set it); without it, a modal `display alert` with a Focus button stays until acted on and is dismissed when you look at the tab.
+- **Quiet mode**: `sb quiet on`; state lives in `runtime.json`, not your config.
+
+**Who clears an alert when you look at the tab?** A notification posting starts a detached `sb watch --idle-exit` (pid in `watch.pid`, one at a time) that polls the frontmost tab every 1.5 s and exits after 2 minutes with nothing on screen.
+Every `sb list/pick/next/focus` also runs the same sweep once. Run `sb watch` yourself (or a LaunchAgent) if you want it always on. The sweep marks the session seen, removes the alert, restores the title.
+
+## Config
+
+`~/.config/switchboard/config.json` (optional, deep-merged over defaults in `src/config.ts`): `stuckMinutes`, `ageing`, `glyphGraceSeconds`, `notifications.{enabled,backend,persistentNeedsYou,sounds,settleSeconds}`, `quietAllows`.
+Env: `SWITCHBOARD_STATE_DIR`, `SWITCHBOARD_CONFIG_DIR`, `SWITCHBOARD_CLAUDE_DIR` (tests use temp dirs), `SWITCHBOARD_DISABLE=1`, `SWITCHBOARD_NO_SPAWN=1`.
+
+## Project integrations and history
+
+Per-project knowledge lives in `~/.config/switchboard/config.json` under `projects`, keyed by the repo's **main checkout** (linked worktrees match through it). `config.example.json` is the lokki-caisse entry; the lokki ports are read from the env files its worktree script writes (api `apps/caisse-api/.env` PORT, till `apps/caisse-desktop/.env*` DEV_SERVER_PORT, console `apps/admin-web/.env.local` PORT).
+
+| command | what it does |
+| --- | --- |
+| `sb info <n> [--wait] [--json]` | repo root, branch, worktree; dev-stack ports with running / started by (this session, another, unknown); MR/PR; HANDOFF next step and age; collisions; actions |
+| `sb open <n> [action]` | `editor` (config, else agy / agy-ide, else code), `mr`, `copy` (cwd to pbcopy), `scratchpad`, `reveal` (Finder); no action lists them. argv only, no shell |
+| `sb search <text> [--since 7d] [--limit n] [--list]` | streams every `~/.claude/projects/**/*.jsonl` (user and assistant text only); in a terminal Enter resumes the session in a new Terminal window |
+| `sb restore [--since yesterday] [--yes] [--all]` | sessions seen in `events.jsonl` that are not live now; asks before reopening each with `claude --resume <id>` in its cwd |
+| `sb pin\|unpin\|archive\|unarchive <n\|id>` | marks in `prefs.json` (the dashboard reads the same file) |
+| `sb new <feature> [--project P] [--dry-run] [--no-open]` | the project's `worktree.command` (`{name}`, `{base}`, `{root}` substituted), else plain `git worktree add -b feat/<slug> .claude/worktrees/<slug>`; then a window running `claude -n <feature>` |
+
+- **Dev stack**: running = a port is listening (`lsof -nP -iTCP -sTCP:LISTEN`, read-only). Started by this session = the listener's ancestor chain contains the session's claude pid. A session whose cwd is not the worktree it started a stack in (cwd = main checkout) is judged by its cwd's ports.
+- **MR/PR**: `glab mr view <branch> -F json` (gitlab remotes) or `gh pr view` (github), called only from a detached `sb forge-refresh`. The answer is cached 60 s in `<state>/forge/`; stale data is served while the refresh runs. An auth failure is cached for `forge.authBackoffMinutes` (10) and shows as unavailable: log in yourself, nothing retries meanwhile.
+
+### GitLab: session rows, alerts and briefs (lot 2)
+
+The watcher (`sb watch`, started by `sb dash` and by a `git push` / `glab mr create` seen in a session) polls GitLab read-only and writes `<state>/gitlab/`. Each session row, the menu bar and `sb list` / `sb ls` then show its merge request (matched by origin project + branch):
+
+- running: `!219 ▶ test 9/12 · test:e2e 7/9 · ~8m left` (ETA = median of the last green MR pipelines, else the target branch's), `runner wait 3m` when jobs sit pending, `child d/n` for downstream pipelines; `⏳ pushed 12s ago, waiting for pipeline` right after a push; `⚠ HEAD … is not the MR head` / `pipeline on …` (detached pipelines only: merged-result and train pipelines run a merge commit).
+- red: `!219 ✗ test:e2e 4/6 · fix · also on !217`. The first failed job posts one alert (same quiet/settle/backend rules as session alerts; a click focuses the owning tab). The peek lists the failing tests (saved before any retry), known-flake and target-branch history marks, the verdict and the failing section of the log.
+- the verdict comes from the project's `gitlab.ciFailures.command` (run read-only in the main checkout, in the background) or, without one, from `failure_reason` (runner_system_failure, stuck_or_timeout_failure, api_failure: infra; script_failure: fix).
+- MR: one blocker phrase from `detailedMergeStatus`, approvals, unresolved threads, `conflicts` only on a real conflict, `behind master` (never a rebase hint), the MR's last pipelines in the peek.
+- phases: a red pipeline shows 🚨, conflicts ⚔️, the next pipeline 📦 (through the usual phase rules; the session name changes only on the next prompt).
+
+GitLab section lines: **↓** past the last session walks the lines that have an item behind them (master health, manual jobs waiting, todos, stale MRs; the deploys, token and snoozed lines are skipped), **↑** comes back. There **Space** peeks the item's details built from the watcher's caches only (an MR: stages, failing jobs and tests, blocker, approvals, threads, train; a master pipeline: jobs by stage and manual jobs waiting; a todo: action, author, MR title, body excerpt; anything not cached yet says `not fetched yet`), **Enter**/**o** opens its url, **y** copies it. The session-only keys refuse with a short flash; **1-9** still jump to a session.
+
+Dashboard keys on such a row: **s** copies a failure brief and focuses the session's tab, **m** copies the unresolved review comments (fenced and labelled as data, control characters stripped) and focuses the tab, **c** copies the classifier command, **r** copies `glab ci retry <job>` only when the verdict allows a retry (or the coverage job to rerun after a shard retry turned green). Nothing is typed into a tab or run: you paste.
+
+`gitlab.todos` (`"own"` default, `"all"`, `"off"`) picks which GitLab todos the section and the todo alerts show: `own` keeps only todos on merge requests you wrote (none while your username is not yet known), so a bot mention on a colleague's MR stays out. The raw todo cache is unchanged.
+
+Per project (`projects.<main checkout>.gitlab`): `ciFailures.command` (`{pipeline}` and `{job}` filled in), `knownFlakes` (JSON path, `{ flakes: [{ spec, case, deadline }] }`), `coverageJob` (`{base}:coverage`). See config.example.json.
+
+- **Handoff**: `.claude/HANDOFF.md` (config `handoff.path`) in the session cwd or worktree root; the first three lines under `## Next step`; stale after `handoff.staleHours` (12).
+- **Collision**: two live sessions on the same checkout and branch, or tracked uncommitted changes to the same relative path in two checkouts.
+- **Summaries** (`"summaries": true`, off by default): after a turn longer than `summaryMinTurnSeconds` (60) the detached notify run starts `sb summarize`, which runs `claude -p --model haiku --no-session-persistence --settings '{"disableAllHooks":true}' --tools ""` with `SWITCHBOARD_DISABLE=1`, working in `<state>/summarizer` (gather.ts hides its transient session file). The line is stored on the hook record (`summary`, valid while it still describes `lastMessage`).
+- **Auto-naming**: `src/autoname.ts` builds the documented SessionStart `hookSpecificOutput.sessionTitle` (worktree name, else branch; never over an existing title or nameSource user). It takes effect once SessionStart is registered synchronously and the hook merges it (see the report).
+- **New window, not tab**: Terminal's `do script ... in window` reuses the tab and a real new tab needs Accessibility keystrokes, so every reopen is a new window (own tty, so `sb focus` works on it).
+
+## Tests
+
+`node --test "test/**/*.test.ts"`. State machine, reconciler self-healing, installer merge (fixtures are the real shape of `~/.claude/settings.json` and the statusline script), title and notification decisions, picker logic, hook entry point as a child process.
+
+## Known limits
+
+- Terminal.app only (the adapter interface in `src/terminal/adapter.ts` is the seam for iTerm2/Ghostty). Needs Automation permission for Terminal. Two tabs sharing a tty cannot happen; a session in tmux has no tab of its own.
+- Terminal.app lists a phantom window with `missing value`; every window is read inside a `try`.
+- `~/.claude/sessions/*.json` is undocumented: every read is defensive and the hooks stay correct without it.
+- The hook state is only as good as the hooks: a session started before `install` has no hook record until its next event; a missed `SessionEnd` is healed by pid liveness.
+- "Stuck" is a hint: a 50-minute silent Bash command with no background task looks stuck.
+- Sessions that are not in a Terminal.app tab (other terminals, background sessions) are listed but cannot be focused.
+- Whether Claude's own title write lands after ours at the end of a turn was not observable without installing the hooks into a live session (see Tab titles).

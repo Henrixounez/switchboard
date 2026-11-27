@@ -1,0 +1,14 @@
+{
+  "readme": "Cases a red job may be retried ONCE for. A flake is fixed in the code, not listed, whenever its cause is known: an entry is only for a case whose cause is still being found. An entry is a debt with an owner, never a shrug — add one only after the case failed, passed on retry AND passed alone, and fill every field (spec, case, mechanism, found, suspectedCause, deadline, removeWhen). Remove it in the commit that fixes its cause; a list that only grows is a muted test suite. `spec` is a substring of the failing case's file or classname, `case` a regular expression tested against the case name. ci-failures.mjs does the matching; a match allows ONE retry, never a pass. `found` and `deadline` are ISO dates: past its `deadline` with no root cause an entry licenses nothing and the test is deleted, the reason recorded in docs/agents/process/e2e-pruning-ledger.md.",
+  "flakes": [
+    {
+      "spec": "audit.spec.ts",
+      "case": "^with no log viewer configured, a request id is shown as text with an explicit note, never a dead link$",
+      "mechanism": "`apiRequestContext.patch: socket hang up` on a fresh connection: the API reset or stalled at that instant, cause unknown. Keep-alive was ruled out (0/700 local repros). Failed on train 2968370787 (job 17322226434), passed on train 2968453093 with no admin code changed. `spec` is the classname CI reports for apps/admin-web/e2e/audit.spec.ts (its junit carries no file).",
+      "found": "2026-10-20",
+      "suspectedCause": "the API process resets or stalls a fresh connection under CI load; unproven, the API log artifact is the evidence to read",
+      "deadline": "2026-12-15",
+      "removeWhen": "remove once the API log artifact (apps/admin-web/e2e-logs/api.log) names the cause and it is fixed"
+    }
+  ]
+}

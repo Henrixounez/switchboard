@@ -1,0 +1,41 @@
+import type { Config } from '../config.ts';
+
+/** Dashboard and cost settings: the "dashboard" key of config.json, deep-merged over these defaults (src/config.ts keeps unknown keys). */
+export interface DashSettings {
+  refreshMs: number;
+  /** Context size where the row turns orange (the "seam" worth compacting at). */
+  contextWarnTokens: number;
+  /** Context size where the row turns red. */
+  contextRedTokens: number;
+  /** Idle minutes after which the prompt cache is assumed cold when the cache lifetime is unknown. */
+  coldCacheMinutes: number;
+  /** Use the real cache lifetime (statusline prompt_cache, else the transcript's cache writes) instead of coldCacheMinutes. */
+  coldCacheUseTtl: boolean;
+  /** Tint the Terminal.app tab background per state. Off by default. */
+  tabTint: boolean;
+  /** 0..1: how much of the state colour is mixed into the tab's own background. */
+  tintStrength: number;
+  grouping: 'state' | 'project';
+}
+
+export const DASH_DEFAULTS: DashSettings = {
+  refreshMs: 1000,
+  contextWarnTokens: 250_000,
+  contextRedTokens: 600_000,
+  coldCacheMinutes: 5,
+  coldCacheUseTtl: true,
+  tabTint: false,
+  tintStrength: 0.18,
+  grouping: 'state',
+};
+
+export function dashSettings(cfg: Config | (Config & { dashboard?: Partial<DashSettings> }) | undefined): DashSettings {
+  const over = ((cfg as { dashboard?: Partial<DashSettings> } | undefined)?.dashboard ?? {}) as Partial<DashSettings>;
+  const out: DashSettings = { ...DASH_DEFAULTS };
+  for (const k of Object.keys(DASH_DEFAULTS) as Array<keyof DashSettings>) {
+    const v = over[k];
+    if (v !== undefined && typeof v === typeof DASH_DEFAULTS[k]) (out as unknown as Record<string, unknown>)[k] = v;
+  }
+  if (out.grouping !== 'state' && out.grouping !== 'project') out.grouping = 'state';
+  return out;
+}

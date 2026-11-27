@@ -1,0 +1,50 @@
+import { mkdtempSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+/**
+ * Under node --test every location without an explicit env override lands in one per-process temp dir:
+ * tests once overwrote the real SwiftBar plugin and stripped the real statusline tee.
+ */
+let testRoot: string | null = null;
+export function home(): string {
+  if (!process.env.NODE_TEST_CONTEXT) return homedir();
+  return (testRoot ??= mkdtempSync(join(tmpdir(), 'sb-test-home-')));
+}
+
+/** All filesystem locations, each overridable by an env var so tests never touch the real machine. */
+export function stateDir(): string {
+  return process.env.SWITCHBOARD_STATE_DIR || join(home(), '.local', 'state', 'switchboard');
+}
+export function sessionsDir(): string { return join(stateDir(), 'sessions'); }
+export function statuslineDir(): string { return join(stateDir(), 'statusline'); }
+export function eventsFile(): string { return join(stateDir(), 'events.jsonl'); }
+export function runtimeFile(): string { return join(stateDir(), 'runtime.json'); }
+export function notificationsFile(): string { return join(stateDir(), 'notifications.json'); }
+export function lastListFile(): string { return join(stateDir(), 'last-list.json'); }
+export function recentFile(): string { return join(stateDir(), 'recent.json'); }
+export function watcherPidFile(): string { return join(stateDir(), 'watch.pid'); }
+export function errorsFile(): string { return join(stateDir(), 'errors.log'); }
+
+export function configDir(): string {
+  return process.env.SWITCHBOARD_CONFIG_DIR || join(home(), '.config', 'switchboard');
+}
+export function configFile(): string { return join(configDir(), 'config.json'); }
+
+/** Absolute path of bin/sb.ts, used to build commands that re-invoke ourselves (hooks, click actions). */
+export function sbScriptPath(): string {
+  return fileURLToPath(new URL('../bin/sb.ts', import.meta.url));
+}
+
+/** Claude Code's own directory (~/.claude). */
+export function claudeDir(): string {
+  return process.env.SWITCHBOARD_CLAUDE_DIR || join(home(), '.claude');
+}
+export function claudeSessionsDir(): string { return join(claudeDir(), 'sessions'); }
+export function defaultSettingsPath(): string { return join(claudeDir(), 'settings.json'); }
+
+/** Claude Code names a project folder after the cwd with every non-alphanumeric character replaced by "-". */
+export function transcriptPathGuess(cwd: string, sessionId: string): string {
+  return join(claudeDir(), 'projects', cwd.replace(/[^a-zA-Z0-9]/g, '-'), sessionId + '.jsonl');
+}

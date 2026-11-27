@@ -1,0 +1,165 @@
+import { loadConfig, type Config } from '../config.ts';
+import type { NotifyBackend } from '../notify/backend.ts';
+import { playSound } from '../notify/sound.ts';
+import type { GitFs } from '../project/gitfs.ts';
+import { readRuntime } from '../state/runtime.ts';
+import { listRecords, logError } from '../state/store.ts';
+import type { HookRecord } from '../state/model.ts';
+import type { TerminalAdapter } from '../terminal/adapter.ts';
+import { eventsAfter, ownerOf, type Owner } from './alerts.ts';
+import { readFleetCache, readFleetEvents } from './cache.ts';
+import { readBeyond, readLot3Cursor, readSnoozes, takeOnce, updateDropped, writeLot3Cursor } from './lot3-cache.ts';
+import { gitlabProjects, projectFor, type GitlabProject } from './projects.ts';
+import { inQuietHours, inUtcWindow, isSnoozed, mergeCommandArgv, proofTokenDays, staleMrs, trainEtaSeconds } from './rules.ts';
+import { commandLine, fmtDuration } from './session.ts';
+import { refreshTabTitle } from './title-refresh.ts';
+import type { Fleet, FleetEvent, Mr } from './types.ts';
+
+/**
+ * Lot 3 alerts: train (car dropped, joined = free time), merge confirmed, new todos, night push, stale MRs, proof token.
+ * Own cursor over events.jsonl, so lot 2's CI alerts are untouched; the first run only sets the cursor (no replay).
+ * Banners are fire-and-forget: nothing is recorded in notifications.json, which would keep the watcher up forever.
+ */
+
+/** Events after which a session's phase (and so its tab title) may have changed without a hook firing. */
+const TITLE_EVENTS = new Set(['first-job-failed', 'pipeline-failed', 'pipeline-started', 'conflicts-appeared', 'conflicts-resolved', 'mr-merge-confirmed']);
+
+export interface Lot3Alert { event: FleetEvent | null; kind: string; title: string; message: string; posted: boolean; why?: string }
+
+export interface Lot3Deps {
+  backend: NotifyBackend | null;
+  adapter?: TerminalAdapter | null;
+  cfg?: Config;
+  now?: number;
+  records?: HookRecord[];
+  gitFs?: (cwd: string) => GitFs | null;
+  projects?: GitlabProject[];
+  sound?: (name: string | null) => void;
+  /** Whether switchboard owns tab titles (tests); default: read from the installed settings. */
+  ownsTitle?: boolean;
+}
+
+function mrOf(e: FleetEvent, fleet: Fleet | null): Mr | null {
+  const m = fleet?.mrs.find((x) => x.key === e.mr);
+  if (m) return m;
+  if (typeof e.projectPath !== 'string' || typeof e.sourceBranch !== 'string') return null;
+  // gone from the fleet (merged): enough of an MR to find the session working on its branch
+  return { key: e.mr, iid: Number(e.iid), projectPath: e.projectPath, sourceBranch: e.sourceBranch, targetBranch: String(e.targetBranch ?? ''), title: String(e.title ?? ''), webUrl: String(e.url ?? ''), updatedAt: e.at } as Mr;
+}
+
+const day = (now: number) => new Date(now).toISOString().slice(0, 10);
+
+export async function processLot3Alerts(deps: Lot3Deps): Promise<Lot3Alert[]> {
+  const now = deps.now ?? Date.now();
+  const events = readFleetEvents();
+  const cursor = readLot3Cursor();
+  const last = events[events.length - 1];
+  if (!cursor) {
+    writeLot3Cursor(last ? { id: last.id, at: last.at } : { id: '', at: 0 });
+    return [];
+  }
+  const cfg = deps.cfg ?? loadConfig();
+  const gl = cfg.gitlab;
+  const fleet = readFleetCache()?.fleet ?? null;
+  let projects: GitlabProject[] = [];
+  try {
+    projects = deps.projects ?? gitlabProjects(cfg, deps.gitFs);
+  } catch (e) {
+    logError('gitlab-projects', e);
+  }
+  let records: HookRecord[] | undefined;
+  const recs = () => (records ??= deps.records ?? listRecords());
+  const snoozes = readSnoozes();
+  const muted = readRuntime().quiet || inQuietHours(now, gl?.quietHours);
+  const out: Lot3Alert[] = [];
+
+  const post = async (a: { event: FleetEvent | null; kind: string; title: string; message: string; mr: Mr | null; owner: Owner | null; open?: string; sound?: string | null; snoozeKey?: string }) => {
+    let why: string | undefined;
+    const sz = a.snoozeKey ? snoozes[a.snoozeKey] : undefined;
+    if (muted) why = 'quiet';
+    else if (a.mr && isSnoozed(snoozes[a.mr.key], a.mr, now)) why = 'snoozed';
+    // an MR gone from the fleet has no state to compare: only a time snooze can hold it
+    else if (sz && sz.until !== null && now < sz.until) why = 'snoozed';
+    else if (!deps.backend) why = 'no backend';
+    const rec: Lot3Alert = { event: a.event, kind: a.kind, title: a.title, message: a.message, posted: !why, ...(why ? { why } : {}) };
+    out.push(rec);
+    if (why) return;
+    const group = 'gl:' + a.kind + ':' + (a.mr?.key ?? a.event?.id ?? now);
+    await deps.backend!.post({ group, title: a.title, message: a.message, persistent: false, ...(a.owner ? { focus: a.owner.id } : a.open ? { open: a.open } : {}) });
+    if (a.sound !== undefined) (deps.sound ?? playSound)(a.sound);
+  };
+
+  const todo = eventsAfter(events, cursor);
+  for (const e of todo) {
+    try {
+      const mr = mrOf(e, fleet);
+      const owner = mr ? ownerOf(mr, recs(), deps.gitFs) : null;
+      const label = (owner ? owner.title + ' · ' : '') + '!' + (mr?.iid ?? e.iid ?? '?');
+      if (TITLE_EVENTS.has(e.type) && owner && deps.adapter) {
+        const rec = recs().find((r) => r.sessionId === owner.id);
+        if (rec) await refreshTabTitle(rec, { adapter: deps.adapter, cfg, now, ...(deps.ownsTitle !== undefined ? { owned: deps.ownsTitle } : {}) }).catch((err) => logError('gitlab-title', err));
+      }
+      switch (e.type) {
+        case 'train-car-dropped':
+        case 'train-pipeline-canceled': {
+          if (!mr || !takeOnce('dropped:' + String(e.carId), now)) break;
+          const sha = typeof e.sha === 'string' && e.sha ? e.sha : mr.diffHeadSha;
+          updateDropped((m) => { m[mr.key] = { carId: Number(e.carId), at: now, sha, iid: mr.iid }; });
+          const argv = mergeCommandArgv(projectFor(projects, mr.projectPath)?.cfg.mergeCommand, mr.iid, sha);
+          await post({ event: e, kind: 'train-dropped', mr, owner, title: label + ' train car ' + (e.type === 'train-car-dropped' ? 'dropped' : 'canceled'), message: 'a car ahead failed? this MR may be fine' + (argv ? ' · rerun: ' + commandLine(argv, null) : ''), sound: cfg.notifications.sounds.failed });
+          break;
+        }
+        case 'train-joined': {
+          if (!mr?.train || !takeOnce('train:' + String(e.carId), now)) break;
+          const eta = trainEtaSeconds(mr.train, readBeyond()[mr.projectPath]?.trainDurations?.secs, now);
+          await post({ event: e, kind: 'train-joined', mr, owner, title: label + ' on the merge train (#' + mr.train.position + ')', message: 'train ~' + (eta !== null ? fmtDuration(eta) : '?') + ' — free to start something else' });
+          break;
+        }
+        case 'mr-merge-confirmed': {
+          if (!mr) break;
+          updateDropped((m) => { delete m[mr.key]; });
+          await post({ event: e, kind: 'merged', mr: null, snoozeKey: mr.key, owner, open: mr.webUrl || undefined, title: label + ' merged ✅', message: String(e.title ?? '') + ' is on top of ' + String(e.targetBranch ?? 'master'), sound: cfg.notifications.sounds.done });
+          break;
+        }
+        case 'todo-new': {
+          const url = typeof e.url === 'string' ? e.url : undefined;
+          await post({ event: e, kind: 'todo', mr: null, owner: null, open: url, title: 'GitLab: ' + String(e.action ?? 'todo').replace(/_/g, ' ') + (e.author ? ' by @' + String(e.author) : ''), message: (e.iid ? '!' + String(e.iid) + ' ' : '') + String(e.title ?? '') });
+          break;
+        }
+        case 'pipeline-started': {
+          const w = mr ? projectFor(projects, mr.projectPath)?.cfg.nightWindowUtc : undefined;
+          // a train pipeline starts when a car joins, not on a push
+          if (e.eventType === 'merge_train') break;
+          if (!mr || !w || !inUtcWindow(e.at, w) || !takeOnce('night:' + String(e.pipelineId), now)) break;
+          await post({ event: e, kind: 'night', mr, owner, title: label + ' pushed at ' + new Date(e.at).toISOString().slice(11, 16) + ' UTC', message: 'inside the ' + w.start + ':00-' + w.end + ':00 UTC window: date-sensitive specs may fail and no proof is reused' });
+          break;
+        }
+      }
+    } catch (err) {
+      logError('gitlab-lot3-alert', err);
+    }
+  }
+  if (todo.length) {
+    const lastDone = todo[todo.length - 1];
+    writeLot3Cursor({ id: lastDone.id, at: lastDone.at });
+  }
+
+  // daily nudges, not transitions: once a day per MR (stale) and per project (proof token)
+  try {
+    for (const s of staleMrs(fleet?.mrs ?? [], gl?.staleDays ?? 0, now)) {
+      if (isSnoozed(snoozes[s.mr.key], s.mr, now) || muted) continue;
+      if (!takeOnce('stale:' + s.mr.key + ':' + day(now), now)) continue;
+      const owner = ownerOf(s.mr, recs(), deps.gitFs);
+      await post({ event: null, kind: 'stale', mr: s.mr, owner, open: s.mr.webUrl, title: '!' + s.mr.iid + ' has had no activity for ' + s.days + ' days', message: s.mr.title });
+    }
+    for (const p of projects) {
+      const pr = p.cfg.proof;
+      const days = proofTokenDays(pr?.tokenExpires, pr?.warnDays ?? 30, now);
+      if (days === null || muted || !takeOnce('token:' + p.projectPath + ':' + day(now), now)) continue;
+      await post({ event: null, kind: 'token', mr: null, owner: null, title: p.projectPath.split('/').pop() + ': ' + (pr!.tokenName || 'proof token') + ' ' + (days > 0 ? 'expires in ' + days + ' days' : 'has expired'), message: 'renew the token and replace the CI variable before ' + pr!.tokenExpires });
+    }
+  } catch (err) {
+    logError('gitlab-lot3-nudge', err);
+  }
+  return out;
+}

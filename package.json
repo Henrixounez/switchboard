@@ -1,0 +1,17 @@
+{
+  "name": "switchboard",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Juggle several interactive Claude Code sessions on macOS: state, jump, alerts.",
+  "bin": {
+    "sb": "bin/sb.ts"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "test": "node --test \"test/**/*.test.ts\"",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  }
+}

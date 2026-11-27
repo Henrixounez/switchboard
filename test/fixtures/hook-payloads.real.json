@@ -1,0 +1,58 @@
+{
+  "_about": "Hook payload shapes. postToolUseWrite is the PostToolUse example of the hooks reference (docs dump 2026-11-26); the agent and skill tool_input shapes are copied from a real session transcript (prompt shortened); the commands are the ones lokki-caisse's CLAUDE.md names.",
+  "postToolUseWrite": {
+    "session_id": "abc123",
+    "transcript_path": "/Users/claude/.claude/projects/-Users-claude-lokki-lokki-caisse/00893aaf-19fa-41d2-8238-13269b9b3ca0.jsonl",
+    "cwd": "/Users/claude/lokki/lokki-caisse",
+    "permission_mode": "default",
+    "hook_event_name": "PostToolUse",
+    "tool_name": "Write",
+    "tool_input": {
+      "file_path": "/path/to/file.txt",
+      "content": "file content"
+    },
+    "tool_response": {
+      "filePath": "/path/to/file.txt",
+      "type": "create"
+    },
+    "tool_use_id": "toolu_01ABC123",
+    "duration_ms": 12
+  },
+  "agentToolInput": {
+    "description": "Map till scan/overlay code",
+    "subagent_type": "Explore",
+    "model": "sonnet",
+    "prompt": "Read-only fact sheet, repo /Users/claude/lokki/lokki-caisse, package apps/caisse-desktop. You have no subagents and nothing to wait for; answer in your own words."
+  },
+  "skillToolInput": {
+    "skill": ".claude/worktrees/verification-prix-scan:ship-mr",
+    "args": "LOK-10619 price check at the till"
+  },
+  "userPromptSubmit": {
+    "session_id": "abc123",
+    "transcript_path": "/Users/claude/.claude/projects/-Users-claude-lokki-lokki-caisse/00893aaf-19fa-41d2-8238-13269b9b3ca0.jsonl",
+    "cwd": "/Users/claude/lokki/lokki-caisse",
+    "permission_mode": "default",
+    "hook_event_name": "UserPromptSubmit",
+    "session_title": "👷 Feat - Multi-agent screen",
+    "prompt": "Write a function to calculate the factorial of a number"
+  },
+  "commands": {
+    "harden": [
+      "pnpm check:changed --fix",
+      "pnpm mutate --diff -- apps/caisse-api/src/a.spec.ts",
+      "pnpm test:e2e e2e/till.spec.ts -g \"refund\"",
+      "pnpm exec vitest run packages/caisse-core/src/money.spec.ts"
+    ],
+    "ship": [
+      "git push -u origin feat/atelier-prestation-icons",
+      "glab mr create --fill --target-branch master"
+    ],
+    "neutral": [
+      "git status --short",
+      "ls -la",
+      "pnpm exec tsc --noEmit",
+      "git commit -m \"feat(x): a thing\""
+    ]
+  }
+}

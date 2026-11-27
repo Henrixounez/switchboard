@@ -1,0 +1,154 @@
+import { execFileSync, spawnSync } from 'node:child_process';
+import { accessSync, constants, existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { loadConfig } from '../config.ts';
+import { findTerminalNotifier } from '../notify/backend.ts';
+import { ALERTS_ADVICE, NOTIFY_FIX, parseDiagnose, writeNotifyHealth, type Diagnose } from '../notify/health.ts';
+import { defaultSettingsPath, sbScriptPath, stateDir } from '../paths.ts';
+import { probeAccessibility, probeAutomation } from '../terminal/terminal-app.ts';
+import { bakedNodePaths, isOurLauncher, launcherNode, launcherPath } from './app.ts';
+import { HOOK_SPECS, installedEvents, isOurs, TITLE_ENV } from './settings.ts';
+
+export interface Check { name: string; level: 'ok' | 'warn' | 'fail'; detail: string }
+
+function run(cmd: string, args: string[]): string | null {
+  try {
+    return execFileSync(cmd, args, { encoding: 'utf8', timeout: 4000, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  } catch {
+    return null;
+  }
+}
+
+/** Node must strip types by default (22.18+ / 24+) because there is no build step. */
+export function nodeSupportsStripping(version: string): boolean {
+  const m = version.replace(/^v/, '').split('.').map(Number);
+  return m[0] > 24 || m[0] === 24 || (m[0] === 22 && (m[1] ?? 0) >= 18);
+}
+
+export function hooksCheck(settings: any): Check {
+  const have = installedEvents(settings);
+  const want = HOOK_SPECS.map((s) => s.event);
+  const missing = want.filter((e) => !have.includes(e));
+  if (have.length === 0) return { name: 'hooks installed', level: 'fail', detail: 'none: run "sb install"' };
+  if (missing.length) return { name: 'hooks installed', level: 'warn', detail: 'missing ' + missing.join(', ') + ': run "sb install"' };
+  return { name: 'hooks installed', level: 'ok', detail: have.length + ' events' };
+}
+
+/** Post one real (visible) notification through terminal-notifier, report whether the OS accepted it, and record the health. */
+export function notifyTest(): Check {
+  const bin = findTerminalNotifier();
+  if (!bin) return { name: 'notification test', level: 'warn', detail: 'no terminal-notifier: osascript banners cannot be verified from here' };
+  try {
+    execFileSync(bin, ['-title', 'switchboard', '-message', 'notification test', '-group', 'switchboard-doctor'], { stdio: 'ignore', timeout: 8000 });
+    execFileSync(bin, ['-remove', 'switchboard-doctor'], { stdio: 'ignore', timeout: 8000 });
+    writeNotifyHealth({ ok: true, backend: 'terminal-notifier' });
+    return { name: 'notification test', level: 'ok', detail: 'terminal-notifier accepted it' };
+  } catch (e) {
+    const code = (e as { status?: number }).status;
+    if (code === 3) writeNotifyHealth({ ok: false, backend: 'terminal-notifier', reason: 'blocked by macOS (terminal-notifier exit 3)' });
+    return { name: 'notification test', level: 'fail', detail: code === 3 ? 'notifications are off for terminal-notifier: ' + NOTIFY_FIX : 'terminal-notifier exited ' + code };
+  }
+}
+
+/** `terminal-notifier -diagnose` posts nothing visible; its output is read even when it exits non-zero (not authorized). */
+export function runDiagnose(bin: string): Diagnose | null {
+  const r = spawnSync(bin, ['-diagnose'], { encoding: 'utf8', timeout: 8000 });
+  if (r.error) return null;
+  const d = parseDiagnose((r.stdout ?? '') + '\n' + (r.stderr ?? ''));
+  return d.authorized === null && r.status === 0 ? null : d;
+}
+
+/** Pure: what the silent diagnose says, as a doctor line. `persistent` is the config's persistentNeedsYou. */
+export function notificationsCheck(diag: Diagnose | null, persistent: boolean): Check {
+  if (!diag || diag.authorized === null) return { name: 'notifications', level: 'warn', detail: 'cannot tell (terminal-notifier -diagnose gave no answer): "sb doctor --notify-test" posts a real one' };
+  if (!diag.authorized) return { name: 'notifications', level: 'fail', detail: 'blocked (' + (diag.authorization ?? 'not authorized') + '): ' + NOTIFY_FIX };
+  if (diag.alertStyle && diag.alertStyle !== 'alerts' && persistent) return { name: 'notifications', level: 'warn', detail: 'allowed, but ' + ALERTS_ADVICE };
+  return { name: 'notifications', level: 'ok', detail: 'allowed' + (diag.alertStyle ? ', style ' + (diag.alertStyle === 'alerts' ? 'Persistent' : diag.alertStyle === 'banners' ? 'Temporary (Persistent keeps a needs-you alert on screen)' : diag.alertStyle) : '') };
+}
+
+/** The hooks exec an absolute node path that nvm may have removed (a hook with a missing binary fails on every event, silently). */
+export function nodePathCheck(settings: any, exists: (p: string) => boolean = existsSync, current: string = process.execPath): Check | null {
+  const paths = bakedNodePaths(settings);
+  if (paths.length === 0) return null;
+  const missing = paths.filter((p) => !exists(p));
+  if (missing.length === 0) return { name: 'hook node path', level: 'ok', detail: paths.join(', ') };
+  return { name: 'hook node path', level: 'warn', detail: missing.join(', ') + ' no longer exists (node version switched?): the hooks cannot run; "sb install" re-pins them to ' + current };
+}
+
+/** The `sb` launcher: present, ours, and its node still there. */
+export function launcherCheck(path: string = launcherPath(), exists: (p: string) => boolean = existsSync): Check {
+  let text: string;
+  try {
+    text = readFileSync(path, 'utf8');
+  } catch {
+    return { name: 'sb launcher', level: 'warn', detail: path + ' is missing: "sb install" creates it' };
+  }
+  if (!isOurLauncher(text)) return { name: 'sb launcher', level: 'ok', detail: path + ' exists and is not switchboard\'s (left alone)' };
+  const node = launcherNode(text);
+  if (node && !exists(node)) return { name: 'sb launcher', level: 'warn', detail: node + ' no longer exists: "sb install" re-pins ' + path };
+  return { name: 'sb launcher', level: 'ok', detail: path };
+}
+
+/** Who writes the tab title, from the installed settings. null when nothing is installed. */
+export function titleCheck(settings: any): Check | null {
+  if (installedEvents(settings).length === 0) return null;
+  const own = settings?.env?.[TITLE_ENV] === '1';
+  const asyncTitle = HOOK_SPECS.filter((s) => s.title).map((s) => s.event).filter((e) =>
+    (settings.hooks?.[e] ?? []).some((g: any) => Array.isArray(g?.hooks) && g.hooks.some((h: any) => isOurs(h) && h.async === true)));
+  if (own && asyncTitle.length > 0) return { name: 'tab title', level: 'warn', detail: "Claude's own title is off but " + asyncTitle.join(', ') + ' are async, so the tab keeps a stale title: run "sb install"' };
+  if (own) return { name: 'tab title', level: 'ok', detail: "switchboard sets it ('<glyph> <name>'); Claude's own title is off (" + TITLE_ENV + '=1)' };
+  return { name: 'tab title', level: 'ok', detail: "Claude Code also writes its own title (installed with --keep-claude-title)" };
+}
+
+/** Pure: the doctor line for an Accessibility probe result. */
+export function accessibilityCheck(ax: { ok: boolean; denied: boolean; detail: string }): Check {
+  if (ax.ok) return { name: 'Accessibility for new tabs', level: 'ok', detail: ax.detail };
+  return { name: 'Accessibility for new tabs', level: 'warn', detail: ax.detail + (ax.denied ? ' (sb new, search and restore open a window instead of a tab until then)' : '') };
+}
+
+export async function runDoctor(settingsPath: string = defaultSettingsPath()): Promise<Check[]> {
+  const checks: Check[] = [];
+  checks.push({
+    name: 'node',
+    level: nodeSupportsStripping(process.version) ? 'ok' : 'fail',
+    detail: process.execPath + ' ' + process.version + (nodeSupportsStripping(process.version) ? '' : ' (needs type stripping: 22.18+)'),
+  });
+  const jq = run('jq', ['--version']);
+  checks.push({ name: 'jq', level: jq ? 'ok' : 'warn', detail: jq ?? 'missing: only the optional statusline tee needs it' });
+  const tn = findTerminalNotifier();
+  checks.push({ name: 'terminal-notifier', level: tn ? 'ok' : 'warn', detail: tn ?? 'missing: osascript fallback has no click-to-focus and no replace/remove (brew install terminal-notifier)' });
+  if (tn) {
+    const diag = runDiagnose(tn);
+    if (diag && diag.authorized !== null) writeNotifyHealth({ ok: diag.authorized, backend: 'terminal-notifier', reason: diag.authorized ? null : 'blocked by macOS (' + (diag.authorization ?? 'not authorized') + ')' });
+    checks.push(notificationsCheck(diag, loadConfig().notifications.persistentNeedsYou));
+  }
+  const auto = await probeAutomation();
+  checks.push({ name: 'Terminal.app scripting', level: auto.ok ? 'ok' : 'fail', detail: auto.detail });
+  const ax = await probeAccessibility();
+  checks.push(accessibilityCheck(ax));
+
+  if (!existsSync(settingsPath)) {
+    checks.push({ name: 'hooks installed', level: 'fail', detail: settingsPath + ' does not exist' });
+  } else {
+    try {
+      const s = JSON.parse(readFileSync(settingsPath, 'utf8'));
+      checks.push(hooksCheck(s));
+      const np = nodePathCheck(s);
+      if (np) checks.push(np);
+      const tc = titleCheck(s);
+      if (tc) checks.push(tc);
+      if (s.disableAllHooks === true) checks.push({ name: 'disableAllHooks', level: 'fail', detail: 'settings disable every hook' });
+    } catch (e) {
+      checks.push({ name: 'hooks installed', level: 'fail', detail: 'cannot parse ' + settingsPath + ': ' + (e as Error).message });
+    }
+  }
+  try {
+    mkdirSync(stateDir(), { recursive: true });
+    accessSync(stateDir(), constants.W_OK);
+    checks.push({ name: 'state dir', level: 'ok', detail: stateDir() });
+  } catch (e) {
+    checks.push({ name: 'state dir', level: 'fail', detail: stateDir() + ' not writable: ' + (e as Error).message });
+  }
+  checks.push({ name: 'script', level: existsSync(sbScriptPath()) ? 'ok' : 'fail', detail: sbScriptPath() });
+  checks.push(launcherCheck());
+  return checks;
+}

@@ -1,0 +1,289 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import type { Session } from '../src/state/model.ts';
+import { buildRow, layoutItems, projectKey, selectableRows, type DashRow } from '../src/dash/view.ts';
+import { DASH_DEFAULTS, dashSettings } from '../src/dash/settings.ts';
+import { commitDigits, ensureSelection, initialUi, reduceDash, type UiState } from '../src/dash/keys.ts';
+import { fmtTokens, fmtUsd, quotaText, renderDashboard, rowLine, peekPanel } from '../src/dash/layout.ts';
+import { diffFrame } from '../src/dash/screen.ts';
+import { peekItems } from '../src/dash/peek.ts';
+import { clipW, strWidth, truncateVisible, visibleWidth, wrapText } from '../src/dash/text.ts';
+import { resolveConfig } from '../src/config.ts';
+import { blockedWarning } from '../src/notify/health.ts';
+import type { Statusline } from '../src/cost/statusline.ts';
+import type { SessionCost } from '../src/cost/index.ts';
+
+const FIX = new URL('./fixtures/', import.meta.url).pathname;
+const sl = (): Statusline => JSON.parse(readFileSync(FIX + 'statusline.real.json', 'utf8'));
+const NOW = 1_795_700_000_000;
+
+function sess(n: number, title: string, state: Session['state'], extra: Partial<Session> = {}): Session {
+  return {
+    id: 'id-' + n, number: n, pid: 100 + n, tty: 'ttys00' + n, cwd: '/w/' + title, project: title, name: title, title, state, reason: null, since: NOW - 60_000, ageMs: 4 * 60_000,
+    ageing: 'fresh', stuck: false, unseen: false, workers: 0, backgroundTasks: 0, lastMessage: null, lastActivityAt: NOW, transcriptPath: null, startedAt: NOW - 3600_000, tab: null,
+    sources: { hook: true, proc: true, agent: false }, healed: null, ...extra,
+  };
+}
+const row = (s: Session, o: Partial<DashRow> = {}): DashRow => ({ ...buildRow(s, { sl: null, cost: null, info: null, pinned: false, archived: false, settings: DASH_DEFAULTS, now: NOW }), ...o });
+const fleet = () => [
+  row(sess(1, 'alpha', 'needs-you', { reason: { kind: 'permission', detail: 'Bash pnpm tool db-reset' } })),
+  row(sess(2, 'beta', 'needs-you')),
+  row(sess(3, 'gamma', 'working')),
+  row(sess(4, 'delta', 'done', { unseen: true })),
+  row(sess(5, 'epsilon', 'idle')),
+  row(sess(6, 'old', 'ended')),
+];
+
+test('settings: the "dashboard" key of the config overrides the defaults, wrong types are ignored', () => {
+  assert.equal(dashSettings(resolveConfig({})).contextWarnTokens, 250_000);
+  assert.equal(dashSettings(resolveConfig({})).tabTint, false);
+  const s = dashSettings(resolveConfig({ dashboard: { contextWarnTokens: 100, tabTint: true, grouping: 'project', contextRedTokens: 'x' } }));
+  assert.equal(s.contextWarnTokens, 100);
+  assert.equal(s.tabTint, true);
+  assert.equal(s.grouping, 'project');
+  assert.equal(s.contextRedTokens, 600_000);
+  assert.equal(dashSettings(resolveConfig({ dashboard: { grouping: 'bogus' } })).grouping, 'state');
+});
+
+test('view: group by state, ended hidden, pinned first, numbers stay the sb list numbers', () => {
+  const rows = fleet();
+  rows[2] = { ...rows[2], pinned: true };
+  const items = layoutItems(rows, 'state', false);
+  assert.deepEqual(items.filter((i) => i.kind === 'header').map((i) => (i as { label: string }).label), ['PINNED', 'NEEDS YOU', 'DONE', 'IDLE']);
+  assert.deepEqual(selectableRows(items).map((r) => r.s.number), [3, 1, 2, 4, 5]);
+});
+
+test('view: archived rows are hidden unless shown, but an archived session that needs you stays visible', () => {
+  const rows = fleet();
+  rows[1] = { ...rows[1], archived: true };
+  rows[4] = { ...rows[4], archived: true };
+  assert.deepEqual(selectableRows(layoutItems(rows, 'state', false)).map((r) => r.s.number), [1, 2, 3, 4]);
+  assert.deepEqual(selectableRows(layoutItems(rows, 'state', true)).map((r) => r.s.number), [1, 2, 3, 4, 5]);
+});
+
+test('view: group by project folds worktrees under their repo, most urgent group first', () => {
+  const a = row(sess(1, 'feat-a', 'working', { cwd: '/r/shop/.claude/worktrees/feat-a' }));
+  const b = row(sess(2, 'shop', 'needs-you', { cwd: '/r/shop' }));
+  const c = row(sess(3, 'tool', 'done', { cwd: '/r/tool' }));
+  const items = layoutItems([a, b, c], 'project', false);
+  assert.deepEqual(items.filter((i) => i.kind === 'header').map((i) => (i as { label: string }).label), ['shop', 'tool']);
+  assert.deepEqual(selectableRows(items).map((r) => r.s.number), [1, 2, 3]);
+  assert.equal(projectKey(sess(1, 'x', 'idle', { cwd: '/r/shop/.claude/worktrees/x' }), null).label, 'shop');
+  assert.equal(projectKey(sess(1, 'x', 'idle', { cwd: '/r/other' }), { repoRoot: '/r/shop', branch: null, worktree: null }).label, 'shop');
+});
+
+test('view: a row takes context from the real statusline, falls back to the transcript, and reads the review badge from it', () => {
+  const cost = { totalUsd: 4.2, lastAssistantAt: NOW - 9 * 60_000, lastContextTokens: 320_000, lastTtl: null } as unknown as SessionCost;
+  const fresh = buildRow(sess(1, 'a', 'done'), { sl: sl(), slMtimeMs: NOW, cost, info: null, pinned: false, archived: false, settings: DASH_DEFAULTS, now: NOW });
+  assert.equal(fresh.ctxTokens, 188342);
+  assert.equal(fresh.ctxPct, 19);
+  assert.equal(fresh.ctxLevel, 'ok');
+  assert.deepEqual(fresh.pr, { label: '!8812', tone: 'wait' });
+  assert.equal(fresh.costUsd, 4.2);
+  assert.equal(fresh.coldMin, null, 'the statusline says the 1h cache is warm until its expiry');
+  const stale = buildRow(sess(1, 'a', 'done'), { sl: sl(), slMtimeMs: NOW - 3600_000, cost, info: null, pinned: false, archived: false, settings: DASH_DEFAULTS, now: NOW });
+  assert.equal(stale.ctxTokens, 320_000, 'a snapshot older than the transcript loses to it');
+  assert.equal(stale.ctxLevel, 'warn');
+  assert.equal(buildRow(sess(1, 'a', 'done'), { sl: null, cost, info: { repoRoot: null, branch: null, worktree: null, review: { kind: 'pr', number: 7, url: 'u', pipeline: 'failed', review: 'none', conflicts: false } }, pinned: false, archived: false, settings: DASH_DEFAULTS, now: NOW }).pr?.tone, 'bad');
+});
+
+test('keys: j/k and arrows move inside the list, enter focuses the selection', () => {
+  const order = selectableRows(layoutItems(fleet(), 'state', false));
+  let ui: UiState = ensureSelection(initialUi(), order, 0);
+  assert.equal(ui.selectedId, 'id-1');
+  ui = reduceDash(ui, { t: 'char', ch: 'j' }, order, NOW).ui;
+  ui = reduceDash(ui, { t: 'down' }, order, NOW).ui;
+  assert.equal(ui.selectedId, 'id-3');
+  const r = reduceDash(ui, { t: 'enter' }, order, NOW);
+  assert.deepEqual(r.action, { t: 'focus', id: 'id-3' });
+  ui = reduceDash(r.ui, { t: 'up' }, order, NOW).ui;
+  ui = reduceDash(ui, { t: 'char', ch: 'k' }, order, NOW).ui;
+  ui = reduceDash(ui, { t: 'char', ch: 'k' }, order, NOW).ui;
+  assert.equal(ui.selectedId, 'id-1', 'clamped at the top');
+});
+
+test('keys: space peeks, g groups, A shows archived, p / a / q act on the selection, esc quits', () => {
+  const order = selectableRows(layoutItems(fleet(), 'state', false));
+  const ui = ensureSelection(initialUi(), order, 0);
+  assert.equal(reduceDash(ui, { t: 'char', ch: ' ' }, order, NOW).ui.peek, true);
+  assert.equal(reduceDash(ui, { t: 'char', ch: 'g' }, order, NOW).ui.group, 'project');
+  assert.equal(reduceDash(ui, { t: 'char', ch: 'A' }, order, NOW).ui.showArchived, true);
+  assert.deepEqual(reduceDash(ui, { t: 'char', ch: 'p' }, order, NOW).action, { t: 'pin', id: 'id-1' });
+  assert.deepEqual(reduceDash(ui, { t: 'char', ch: 'a' }, order, NOW).action, { t: 'archive', id: 'id-1' });
+  assert.deepEqual(reduceDash(ui, { t: 'char', ch: 'q' }, order, NOW).action, { t: 'quiet' });
+  assert.deepEqual(reduceDash(ui, { t: 'cancel' }, order, NOW).action, { t: 'quit' });
+  assert.equal(reduceDash(ui, { t: 'char', ch: 'z' }, order, NOW).action, null);
+});
+
+test('keys: a digit focuses that row number; with 10+ rows it waits for a second digit', () => {
+  const order = selectableRows(layoutItems(fleet(), 'state', false));
+  const ui = ensureSelection(initialUi(), order, 0);
+  assert.deepEqual(reduceDash(ui, { t: 'char', ch: '4' }, order, NOW).action, { t: 'focus', id: 'id-4' });
+  const none = reduceDash(ui, { t: 'char', ch: '9' }, order, NOW);
+  assert.equal(none.action, null);
+  assert.equal(none.ui.flash, 'no row 9');
+  assert.equal(reduceDash(ui, { t: 'char', ch: '0' }, order, NOW).action, null);
+
+  const many = Array.from({ length: 12 }, (_, i) => row(sess(i + 1, 's' + (i + 1), 'idle')));
+  const ord2 = selectableRows(layoutItems(many, 'state', false));
+  const first = reduceDash(ensureSelection(initialUi(), ord2, 0), { t: 'char', ch: '1' }, ord2, NOW);
+  assert.equal(first.action, null, '1 could still become 10, 11 or 12');
+  assert.equal(first.ui.digitBuf, '1');
+  const second = reduceDash(first.ui, { t: 'char', ch: '2' }, ord2, NOW + 200);
+  assert.deepEqual(second.action, { t: 'focus', id: 'id-12' });
+  // no second digit: the timer commits row 1
+  assert.equal(commitDigits(first.ui, ord2, NOW + 100).action, null);
+  assert.deepEqual(commitDigits(first.ui, ord2, NOW + 800).action, { t: 'focus', id: 'id-1' });
+  // a stale first digit does not combine with a later one
+  assert.deepEqual(reduceDash(first.ui, { t: 'char', ch: '2' }, ord2, NOW + 5000).action, { t: 'focus', id: 'id-2' });
+});
+
+test('keys: the selection stays on the same session when rows reorder, and moves to a neighbour when it vanishes', () => {
+  const order = selectableRows(layoutItems(fleet(), 'state', false));
+  const ui: UiState = { ...initialUi(), selectedId: 'id-4' };
+  assert.equal(ensureSelection(ui, order, 3), ui);
+  const without = order.filter((r) => r.s.id !== 'id-4');
+  assert.equal(ensureSelection(ui, without, 3).selectedId, 'id-5');
+  assert.equal(ensureSelection(ui, [], 0).selectedId, null);
+});
+
+test('text: emoji take two cells, colour codes take none, truncation never splits an escape', () => {
+  assert.equal(strWidth('ab'), 2);
+  assert.equal(strWidth('✋'), 2);
+  assert.equal(strWidth('👷 Feat'), 7);
+  assert.equal(strWidth('●'), 1);
+  assert.equal(visibleWidth('\x1b[31mred\x1b[0m'), 3);
+  assert.equal(clipW('👷 Feat - Reprise occasion', 10), '👷 Feat -…');
+  assert.equal(strWidth(clipW('👷 Feat - Reprise occasion', 10)), 10);
+  const t = truncateVisible('\x1b[1;31mhello world\x1b[0m', 5);
+  assert.equal(visibleWidth(t), 5);
+  assert.ok(t.endsWith('\x1b[0m'));
+  assert.deepEqual(wrapText('one two three four', 9), ['one two', 'three', 'four']);
+});
+
+test('layout: no line is wider than the terminal at any width, with emoji titles and every column', () => {
+  const rows = [
+    row(sess(1, '👷 Feat - Reprise occasion avec un titre vraiment très long', 'needs-you', { reason: { kind: 'permission', detail: 'Bash pnpm tool db-reset --force --everything and more words' } }), { ctxTokens: 312_000, ctxLevel: 'warn', costUsd: 41.2, coldMin: 12, pr: { label: '!8812', tone: 'ok' }, pinned: true }),
+    row(sess(2, 'beta', 'working', { workers: 2 }), { costUsd: null, ctxPct: 19, ctxTokens: 190_000 }),
+    row(sess(3, 'gamma', 'done', { unseen: true, lastMessage: 'M1-B built, specs green' }), { ctxTokens: 700_000, ctxLevel: 'red', costUsd: 1234 }),
+  ];
+  const items = layoutItems(rows, 'state', false);
+  for (const cols of [60, 80, 84, 92, 100, 118, 140, 200]) {
+    const ui = ensureSelection({ ...initialUi(), peek: true }, selectableRows(items), 0);
+    const lines = renderDashboard({ items, quota: { five: { pct: 34, resetsAt: 1, ratePerHour: 20, hitAt: NOW + 3600_000 }, seven: { pct: 78, resetsAt: 1, ratePerHour: null, hitAt: null } }, warning: 'a warning', quiet: true, now: NOW, peek: [{ k: 'assistant', text: 'hello '.repeat(40) }, { k: 'pending', text: 'waiting on Bash: pnpm' }], hiddenArchived: 2 }, ui, { cols, rows: 30 });
+    for (const l of lines) assert.ok(visibleWidth(l) <= cols, cols + ' cols: ' + visibleWidth(l) + ' wide: ' + JSON.stringify(l.slice(0, 60)));
+    assert.ok(lines.length <= 30);
+  }
+});
+
+test('layout: header summary, quota with projection, notification warning, footer keys, selection marker', () => {
+  const items = layoutItems(fleet(), 'state', false);
+  const ui = ensureSelection(initialUi(), selectableRows(items), 0);
+  const lines = renderDashboard({ items, quota: { five: { pct: 34, resetsAt: 1, ratePerHour: 20, hitAt: new Date(2026, 10, 26, 16, 40).getTime() }, seven: { pct: 78, resetsAt: 1, ratePerHour: null, hitAt: null } }, warning: blockedWarning({ ok: false, backend: 'terminal-notifier', reason: 'x', checkedAt: 1 }), quiet: false, now: NOW, peek: [], hiddenArchived: 0 }, ui, { cols: 130, rows: 30 }, false);
+  assert.match(lines[0], /switchboard\s+✋ 2 need you · ● 1 working · ✅ 1 done/);
+  assert.match(lines[0], /5h 34% → limit ~16:40 · 7d 78%/);
+  assert.equal(lines[1].trim(), '⚠ notifications blocked — System Settings › Notifications › terminal-notifier (sb doctor)');
+  assert.ok(lines.some((l) => l.trim() === 'NEEDS YOU'));
+  assert.ok(lines.some((l) => /^▸ 1 ✋ alpha\s+permission: Bash pnpm tool db-reset/.test(l)), 'row 1 selected with its waiting reason');
+  assert.ok(lines.some((l) => /^ {2}3 ● +gamma/.test(l)));
+  assert.ok(lines.some((l) => /✅ delta/.test(l)));
+  assert.match(lines[lines.length - 1], /enter jump · 1-9 jump · space peek · g group:state/);
+  assert.equal(quotaText({ five: null, seven: null }, (_c, s) => s), '');
+});
+
+test('layout: context warning colours (orange 250k, red 600k), cold-cache flag and cost columns', () => {
+  const paint = (r: DashRow) => rowLine(r, false, 140, (code, s) => '<' + code + '>' + s + '</>');
+  const ok = paint(row(sess(1, 'a', 'idle'), { ctxPct: 19, ctxTokens: 190_000, ctxLevel: 'ok', costUsd: 4.1 }));
+  assert.match(ok, /19% ctx/);
+  assert.match(ok, /\$4\.10/);
+  const warn = paint(row(sess(1, 'a', 'idle'), { ctxPct: 31, ctxTokens: 312_000, ctxLevel: 'warn' }));
+  assert.match(warn, /<38;5;208>\s*312k ctx<\/>/);
+  const red = paint(row(sess(1, 'a', 'idle'), { ctxPct: 61, ctxTokens: 612_000, ctxLevel: 'red' }));
+  assert.match(red, /<1;31>\s*612k ctx<\/>/);
+  assert.match(paint(row(sess(1, 'a', 'done'), { coldMin: 9 })), /<36>❄ 9m\s*<\/>/);
+  assert.match(paint(row(sess(1, 'a', 'done'), { coldMin: 125 })), /❄ 2h/);
+  assert.match(paint(row(sess(1, 'a', 'idle'), { costUsd: null })), /…/);
+  assert.equal(fmtTokens(250_000), '250k');
+  assert.equal(fmtTokens(1_500_000), '1.5M');
+  assert.equal(fmtUsd(1234), '$1.2k');
+  assert.equal(fmtUsd(412.6), '$413');
+});
+
+test('layout: with ten rows more than the screen, the selected row stays visible', () => {
+  const many = Array.from({ length: 40 }, (_, i) => row(sess(i + 1, 's' + (i + 1), 'idle')));
+  const items = layoutItems(many, 'state', false);
+  const ui: UiState = { ...initialUi(), selectedId: 'id-33' };
+  const lines = renderDashboard({ items, quota: { five: null, seven: null }, warning: null, quiet: false, now: NOW, peek: [], hiddenArchived: 0 }, ui, { cols: 100, rows: 12 }, false);
+  assert.equal(lines.length, 12);
+  assert.ok(lines.some((l) => l.startsWith('▸') && l.includes('s33')));
+});
+
+test('layout: the peek panel shows the waiting reason, project info when there is some, and at most 15 transcript lines', () => {
+  const r = row(sess(1, 'alpha', 'needs-you', { reason: { kind: 'permission', detail: 'Bash pnpm tool db-reset' } }), {
+    info: { repoRoot: '/r', branch: 'reprise', worktree: 'reprise-occasion', devStack: { ports: { api: 3335, till: 1422 }, running: true, startedBy: 'this-session' }, review: { kind: 'mr', number: 8812, url: 'https://x/8812', pipeline: 'failed', review: 'pending', conflicts: true }, handoff: { path: 'h', nextStep: 'Henri reviews', ageMs: 7_200_000, stale: false }, collision: { otherSessionIds: ['z'], sharedFiles: ['a.ts'] } },
+  });
+  const many = Array.from({ length: 30 }, (_, i) => ({ k: 'assistant' as const, text: 'line ' + i }));
+  const p = peekPanel(r, [...many, { k: 'pending', text: 'waiting on Bash: pnpm tool db-reset' }], 100, 40, (_c, s) => s).join('\n');
+  assert.match(p, /─ peek: alpha/);
+  assert.match(p, /waiting: permission — Bash pnpm tool db-reset/);
+  assert.match(p, /branch reprise · worktree reprise-occasion/);
+  assert.match(p, /dev stack: api :3335, till :1422 \(running, started by this session\)/);
+  assert.match(p, /!8812 pipeline failed · review pending · conflicts/);
+  assert.match(p, /handoff: Henri reviews/);
+  assert.match(p, /same tree as 1 other/);
+  assert.match(p, /⏳ waiting on Bash: pnpm tool db-reset/);
+  assert.equal((p.match(/line \d+/g) ?? []).length, 14, '15 lines minus the pending one');
+  assert.ok(!p.includes('line 0'));
+  // no project info: nothing but the reason and the transcript
+  assert.doesNotMatch(peekPanel(row(sess(1, 'a', 'idle')), [], 100, 20, (_c, s) => s).join('\n'), /branch|dev stack/);
+});
+
+test('peek: real transcript lines give assistant text, the tool call and its result; virtual tool calls never count as pending', () => {
+  const lines = readFileSync(FIX + 'transcript.real.jsonl', 'utf8').split('\n').filter(Boolean);
+  const items = peekItems(lines);
+  assert.deepEqual(items.map((i) => i.k), ['user', 'assistant', 'tool', 'assistant']);
+  assert.match(items[0].text, /^Lets continue work in the reprise-occasion worktree/);
+  assert.match(items[2].text, /^REPL /);
+  assert.equal(items.some((i) => i.k === 'pending'), false);
+  // cut the tool_result: the REPL call is now what Claude waits on
+  const withoutResult = lines.filter((l) => !l.includes('"tool_result"'));
+  const pending = peekItems(withoutResult).filter((i) => i.k === 'pending');
+  assert.equal(pending.length, 1);
+  assert.match(pending[0].text, /^waiting on REPL:/);
+});
+
+test('peek: a harness-made tool call is skipped whether it is marked virtual or carries the synthetic model', () => {
+  const synthetic = readFileSync(FIX + 'transcript.real.jsonl', 'utf8').split('\n').find((l) => l.includes('"<synthetic>"'))!;
+  const virtualReal = JSON.stringify({ ...JSON.parse(synthetic), message: { ...JSON.parse(synthetic).message, model: 'claude-sonnet-5-5' } });
+  const syntheticOnly = JSON.stringify({ ...JSON.parse(synthetic), isVirtual: false });
+  assert.deepEqual(peekItems([synthetic]), []);
+  assert.deepEqual(peekItems([virtualReal]), [], 'isVirtual alone is enough');
+  assert.deepEqual(peekItems([syntheticOnly]), [], 'the synthetic model alone is enough');
+});
+
+test('peek: a real AskUserQuestion tool call shows the question and its options as the pending item', () => {
+  const lines = readFileSync(FIX + 'transcript.askuser.real.jsonl', 'utf8').split('\n').filter(Boolean);
+  const items = peekItems(lines);
+  const last = items[items.length - 1];
+  assert.equal(last.k, 'pending');
+  assert.match(last.text, /^\? Master moved/);
+  assert.match(last.text, /\[Temp WIP commit, rebase, undo \(Recommended\)/);
+});
+
+test('screen: the first frame clears, later frames rewrite only the lines that changed', () => {
+  assert.equal(diffFrame(null, ['a', 'b']), '\x1b[H\x1b[2J\x1b[1;1Ha\x1b[0m\x1b[K\x1b[2;1Hb\x1b[0m\x1b[K');
+  assert.equal(diffFrame(['a', 'b'], ['a', 'b']), '');
+  assert.equal(diffFrame(['a', 'b', 'c'], ['a', 'X']), '\x1b[2;1HX\x1b[0m\x1b[K\x1b[3;1H\x1b[0m\x1b[K');
+  assert.equal(diffFrame(['a'], ['a', 'new']), '\x1b[2;1Hnew\x1b[0m\x1b[K');
+});
+
+test('layout: a flash built from CI text cannot inject escape sequences, controls or a second line', () => {
+  const items = layoutItems(fleet(), 'state', false);
+  const ui = { ...ensureSelection(initialUi(), selectableRows(items), 0), flash: 'copied: \x1b]52;c;ZXZpbA==\x07 job\x1b[2J\u{202E}name\nsecond line\r\x00' };
+  const lines = renderDashboard({ items, quota: { five: null, seven: null }, warning: null, quiet: false, now: NOW, peek: [], hiddenArchived: 0 }, ui, { cols: 120, rows: 30 }, false);
+  const joined = lines.join('\n').replaceAll('\x1b[0m', ''); // the layout's own reset ends a clipped line
+  assert.doesNotMatch(joined, /[\x00-\x08\x0B-\x1F\x7F-\x9F\u{202A}-\u{202E}]/u);
+  assert.ok(lines.every((l) => !l.includes('\n')));
+  assert.match(lines[lines.length - 1], /^ copied: +job ?name second line/);
+});

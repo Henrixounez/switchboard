@@ -1,0 +1,80 @@
+{
+  "cwd": "/Users/claude/lokki/lokki-caisse",
+  "session_id": "011e58a5-f627-4289-9f5d-909446869213",
+  "session_name": "👷 Feat - Reprise occasion",
+  "transcript_path": "/Users/claude/.claude/projects/-Users-claude-lokki-lokki-caisse/011e58a5-f627-4289-9f5d-909446869213.jsonl",
+  "model": {
+    "id": "claude-sonnet-5-5",
+    "display_name": "Sonnet"
+  },
+  "workspace": {
+    "current_dir": "/Users/claude/lokki/lokki-caisse/.claude/worktrees/reprise-occasion",
+    "project_dir": "/Users/claude/lokki/lokki-caisse",
+    "added_dirs": [],
+    "git_worktree": "reprise-occasion"
+  },
+  "version": "2.1.332",
+  "output_style": {
+    "name": "default"
+  },
+  "cost": {
+    "total_cost_usd": 4.1,
+    "total_duration_ms": 45000,
+    "total_api_duration_ms": 2300,
+    "total_lines_added": 156,
+    "total_lines_removed": 23
+  },
+  "context_window": {
+    "total_input_tokens": 188340,
+    "total_output_tokens": 1252,
+    "context_window_size": 1000000,
+    "used_percentage": 19,
+    "remaining_percentage": 81,
+    "current_usage": {
+      "input_tokens": 2,
+      "output_tokens": 1252,
+      "cache_creation_input_tokens": 521,
+      "cache_read_input_tokens": 186567
+    }
+  },
+  "exceeds_200k_tokens": false,
+  "prompt_cache": {
+    "warm": true,
+    "caching_observed": true,
+    "ttl": "1h",
+    "expires_at": 1795704755,
+    "requests": 14,
+    "misses": 2,
+    "expected_rebuilds": 1,
+    "hit_ratio": 0.91,
+    "cache_write_tokens": 352000,
+    "miss_recache_tokens": 310200,
+    "last_miss_at": null,
+    "last_miss_cause": null,
+    "miss_causes": {},
+    "recache_tokens_if_cold": 45000
+  },
+  "fast_mode": false,
+  "effort": {
+    "level": "high"
+  },
+  "thinking": {
+    "enabled": true
+  },
+  "rate_limits": {
+    "five_hour": {
+      "used_percentage": 23.5,
+      "resets_at": 1795711200
+    },
+    "seven_day": {
+      "used_percentage": 41.2,
+      "resets_at": 1796112000
+    }
+  },
+  "pr": {
+    "number": 8812,
+    "url": "https://gitlab.com/lokki-app/lokki-caisse/-/merge_requests/8812",
+    "review_state": "pending",
+    "kind": "mr"
+  }
+}

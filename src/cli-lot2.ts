@@ -1,0 +1,88 @@
+// Lot 2 subcommands: dashboard, cost, report, menu bar, tab tint. cli.ts delegates here for every name in LOT2_COMMANDS.
+import { loadConfig } from './config.ts';
+import { runCost, runReport } from './cost/cli.ts';
+import { renderOnce, runDashboard } from './dash/run.ts';
+import { dashSettings } from './dash/settings.ts';
+import { installMenubar, runMenubar, uninstallMenubar } from './menubar.ts';
+import type { TerminalAdapter } from './terminal/adapter.ts';
+import { readTints, restoreAllTints } from './terminal/tint.ts';
+import { tintPass } from './terminal/tint-pass.ts';
+
+export const LOT2_COMMANDS = new Set(['dash', 'cost', 'report', 'menubar', 'tint']);
+
+export const LOT2_HELP = `  sb | sb dash [--once [--cols N] [--rows N] [--peek] [--group state|project] [--color]]
+                              live dashboard: enter jump, digits, j/k, space peek, g group, p pin, a archive, A archived, q quiet, esc quit
+  sb cost [--today|--all] [--top N] [--json]
+                              estimated cost per session from the transcripts (list prices), today and all time
+  sb report [--day YYYY-MM-DD] [--json]
+                              the day: sessions, cost, time working and time waiting for you
+  sb menubar [install [--dir P] [--dry-run] | uninstall [--dir P]]
+                              SwiftBar menu bar output; install links the plugin into SwiftBar's plugin folder (and, only when SwiftBar has none, creates and sets one)
+  sb tint [status|apply [--force]|restore]
+                              Terminal.app tab background per state ("dashboard": { "tabTint": true } in config.json)
+`;
+
+function flag(args: string[], name: string): string | null {
+  const i = args.indexOf(name);
+  return i >= 0 && args[i + 1] && !args[i + 1].startsWith('--') ? args[i + 1] : null;
+}
+
+export async function runLot2(cmd: string, args: string[], adapter: TerminalAdapter): Promise<number> {
+  switch (cmd) {
+    case 'dash': {
+      if (args.includes('--once')) {
+        const group = flag(args, '--group');
+        const lines = await renderOnce(adapter, {
+          cols: Number(flag(args, '--cols') ?? 120) || 120,
+          rows: Number(flag(args, '--rows') ?? 40) || 40,
+          peek: args.includes('--peek'),
+          group: group === 'project' ? 'project' : group === 'state' ? 'state' : undefined,
+          color: args.includes('--color'),
+        });
+        console.log(lines.join('\n'));
+        return 0;
+      }
+      return runDashboard(adapter);
+    }
+    case 'cost':
+      return runCost(args);
+    case 'report':
+      return runReport(args);
+    case 'menubar': {
+      if (args[0] === 'install') {
+        const r = await installMenubar({ dir: flag(args, '--dir'), dryRun: args.includes('--dry-run') });
+        for (const l of r.lines) console.log(l);
+        return r.code;
+      }
+      if (args[0] === 'uninstall') {
+        const r = await uninstallMenubar({ dir: flag(args, '--dir') });
+        console.log(r.detail);
+        return 0;
+      }
+      return runMenubar(adapter);
+    }
+    case 'tint': {
+      const sub = args[0] ?? 'status';
+      const cfg = loadConfig();
+      if (sub === 'status') {
+        const tints = readTints();
+        console.log('tab tint is ' + (dashSettings(cfg).tabTint ? 'on' : 'off (set "dashboard": { "tabTint": true } in config.json)') + '; ' + Object.keys(tints).length + ' tab(s) tinted by us');
+        for (const [tty, e] of Object.entries(tints)) console.log('  ' + tty + ' ' + e.applied);
+        return 0;
+      }
+      if (sub === 'apply') {
+        const ops = await tintPass(adapter, cfg, { force: args.includes('--force') });
+        console.log(ops.length ? ops.map((o) => o.kind + ' ' + o.tty + ('key' in o ? ' ' + o.key : '')).join('\n') : 'nothing to change');
+        return 0;
+      }
+      if (sub === 'restore') {
+        const tabs = await adapter.listTabs();
+        console.log('restored ' + (await restoreAllTints(adapter, tabs.map((t) => t.tty))) + ' tab(s)');
+        return 0;
+      }
+      console.error('usage: sb tint [status|apply [--force]|restore]');
+      return 2;
+    }
+  }
+  return 2;
+}

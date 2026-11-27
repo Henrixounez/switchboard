@@ -1,0 +1,245 @@
+import { readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { configFile } from './paths.ts';
+
+export interface Config {
+  /** Minutes without any activity (hook event, transcript write) before a working session is flagged stuck. */
+  stuckMinutes: number;
+  /** Ageing thresholds for needs-you / done sessions, in minutes. */
+  ageing: { agingMinutes: number; staleMinutes: number };
+  /** Seconds a hook-recorded "working" must be older than before the tab glyph may override it. */
+  glyphGraceSeconds: number;
+  notifications: {
+    enabled: boolean;
+    /** auto = terminal-notifier when installed, otherwise osascript. */
+    backend: 'auto' | 'terminal-notifier' | 'osascript';
+    /** Needs-you alerts stay on screen until acted on (see README for how each backend does it). */
+    persistentNeedsYou: boolean;
+    sounds: { done: string | null; needsYou: string | null; failed: string | null };
+    /** Seconds to wait before posting, so a state that flips straight back never alerts. */
+    settleSeconds: number;
+  };
+  /** State kinds still alerting while quiet mode is on. */
+  quietAllows: Array<'needs-you' | 'done' | 'failed'>;
+  /** Lot 3: per-project entries, keyed by the repo's main checkout (absolute path, "~" allowed). See ProjectConfig. */
+  projects?: Record<string, ProjectConfig>;
+  /** Lot 3: HANDOFF file lookup, used when a project does not override it. */
+  handoff?: { path: string; staleHours: number };
+  /** Lot 3: merge/pull request status. */
+  forge?: { enabled: boolean; cacheSeconds: number; authBackoffMinutes: number };
+  /** Lot 3: argv of the editor "sb open <n> editor" starts; null = agy (or agy-ide) if present, else code. */
+  editor?: string[] | null;
+  /** Lot 3: one-line Haiku summary at the end of a long turn (costs a model call, so off by default). */
+  summaries?: boolean;
+  /** Lot 3: only turns longer than this get a summary. */
+  summaryMinTurnSeconds?: number;
+  /** Lot 3: name an unnamed session after its worktree or branch (SessionStart sessionTitle). */
+  autoName?: boolean;
+  /** Lifecycle phase emoji in the session name and tab title; see PhaseConfig. */
+  phases?: PhaseConfig;
+  /** GitLab module (lot 1: data layer only). See GitlabConfig. */
+  gitlab?: GitlabConfig;
+  /** Where the installed copy lives and where its `sb` launcher goes (env SWITCHBOARD_APP_DIR / SWITCHBOARD_BIN_DIR win). "~" allowed. */
+  install?: { appDir?: string; binDir?: string };
+}
+
+export interface GitlabConfig {
+  /** 'auto' = on when glab is installed. */
+  enabled: boolean | 'auto';
+  /** Fleet poll interval while any MR has a pipeline queued or running, or sits on a merge train. */
+  activeSeconds: number;
+  /** Fleet poll interval when every MR is idle. */
+  idleSeconds: number;
+  /** Poll interval of the one job log being followed (setFocus). */
+  focusSeconds: number;
+  /** A focus nobody renewed stops after this long. */
+  focusMaxMinutes: number;
+  /** After an auth failure nothing is called for this long: never probe a credential we cannot fix. */
+  authBackoffMinutes: number;
+  /** Cap of the exponential backoff after errors. */
+  maxBackoffMinutes: number;
+  /** Project full paths to watch ("group/project"); null = every project. */
+  projects: string[] | null;
+  /** Lot 1 makes no write call; false makes the runner refuse non-GET REST calls and GraphQL mutations. */
+  writeActions: boolean;
+  /** Lines kept in gitlab/events.jsonl. */
+  eventsKeep: number;
+  trace: { maxLines: number; maxBytes: number };
+  /** Lot 3: no GitLab alert is posted inside this local-time window ("HH:MM", end exclusive, may wrap midnight); null = none. Quiet mode still applies too. */
+  quietHours: { start: string; end: string } | null;
+  /** Lot 3: an own open MR with no activity for this many days gets one nudge a day; 0 = off. */
+  staleDays: number;
+  /** Lot 3: how long the dashboard's "z" key snoozes an MR's alerts. */
+  snoozeMinutes: number;
+  /** Which GitLab todos the section and the todo alerts show: 'own' = only those on your own merge requests, 'all', or 'off'. */
+  todos: 'own' | 'all' | 'off';
+}
+
+export const DEFAULT_GITLAB: GitlabConfig = {
+  enabled: 'auto',
+  activeSeconds: 30,
+  idleSeconds: 300,
+  focusSeconds: 3,
+  focusMaxMinutes: 10,
+  authBackoffMinutes: 10,
+  maxBackoffMinutes: 15,
+  projects: null,
+  writeActions: false,
+  eventsKeep: 500,
+  trace: { maxLines: 200, maxBytes: 32_000 },
+  quietHours: null,
+  staleDays: 3,
+  snoozeMinutes: 60,
+  todos: 'own',
+};
+
+export type PhaseId = 'exploring' | 'building' | 'harden' | 'accept' | 'shipping' | 'pipeline-red' | 'conflicts' | 'merged' | 'parked';
+
+export interface PhaseConfig {
+  enabled: boolean;
+  emoji: Record<PhaseId, string>;
+  /** Branch prefix to building emoji and label ("feat/" -> 👷 Feat). First match wins. */
+  branchTypes: Array<{ prefix: string; emoji: string; label: string }>;
+  /** Regex sources tested on a Bash command: a harden/review run. */
+  hardenCommands: string[];
+  /** Regex sources tested on a Bash command: shipping. */
+  shipCommands: string[];
+  /** Regex source tested on an Agent call's description, type and the start of its prompt: a review agent. */
+  reviewAgent: string;
+  /** Skill name (the part after any "namespace:") to the phase it starts. Also matched on a typed "/skill" prompt. */
+  skills: Record<string, 'exploring' | 'harden' | 'accept' | 'shipping'>;
+  /** Regex sources of file paths whose edits are not source work (docs, scratch). A RECETTE file is checked before these. */
+  ignoreEditPaths: string[];
+  /** Hours without activity before an idle session shows as parked. */
+  parkedHours: number;
+}
+
+export const DEFAULT_PHASES: PhaseConfig = {
+  enabled: true,
+  emoji: { exploring: '🔍', building: '👷', harden: '🧪', accept: '🧾', shipping: '📦', 'pipeline-red': '🚨', conflicts: '⚔️', merged: '✅', parked: '💤' },
+  branchTypes: [
+    { prefix: 'feat/', emoji: '👷', label: 'Feat' },
+    { prefix: 'fix/', emoji: '🐛', label: 'Fix' },
+    { prefix: 'chore/', emoji: '🧹', label: 'Chore' },
+    { prefix: 'refactor/', emoji: '🧹', label: 'Refactor' },
+  ],
+  // Harden-only signals: Build also runs "check:changed --no-tests", single specs, focused e2e and a review per lot.
+  hardenCommands: ['check:changed(?![^\\n;&|]*--no-tests)', '--coverage\\b', 'cover-changed', '\\bpnpm\\s+(?:run\\s+)?mutate\\b', '\\bpnpm\\s+screenshot\\b'],
+  shipCommands: ['\\bgit\\s+push\\b', '\\bglab\\s+mr\\s+create\\b'],
+  reviewAgent: '', // off: reviews happen per lot during Build too
+  skills: { etude: 'exploring', 'ship-mr': 'shipping' },
+  ignoreEditPaths: ['\\.md$', '(^|/)\\.claude/', '^/(private/)?tmp/', '^/var/folders/', '/scratchpad/'],
+  parkedHours: 8,
+};
+
+/** Where a dev-stack port is written: env files (globs relative to the worktree root, later files win) and the key to read. */
+export interface PortSource {
+  files: string[];
+  key: string;
+  default?: number;
+}
+
+export interface ProjectConfig {
+  /** How to find the ports of the project's dev stack and decide whether it runs. */
+  devStack?: { ports: Record<string, PortSource> };
+  /** auto-detected from the origin remote when omitted. */
+  forge?: 'gitlab' | 'github' | 'none';
+  handoff?: { path?: string; staleHours?: number };
+  /** argv run in the main checkout by "sb new"; {name} and {base} are substituted. Omitted: plain git worktree add. */
+  worktree?: { command?: string[]; base?: string; dir?: string };
+  editor?: string[];
+  /** Overrides of the global "phases" block for this project (merged key by key). */
+  phases?: Partial<PhaseConfig>;
+  /** GitLab module, lot 2: the project's own CI tooling. See ProjectGitlabConfig. */
+  gitlab?: ProjectGitlabConfig;
+}
+
+export interface ProjectGitlabConfig {
+  /**
+   * argv run read-only in the main checkout to classify a red job; "{pipeline}" and "{job}" are filled in, else
+   * "<pipeline> --job <job>" is appended. Its output must carry "=== <job> (id=<id>, stage=...)" headers and a verdict line
+   * starting "FIX, DO NOT RETRY", "INFRA (" or "RETRY ONCE" (lokki-caisse's ship-mr/ci-failures.mjs).
+   */
+  ciFailures?: { command: string[] };
+  /** JSON file relative to the main checkout: { "flakes": [{ "spec", "case", "deadline" }] }. */
+  knownFlakes?: string;
+  /** The job that merges a sharded job's results; "{base}" is the shard's name without " i/n" ("{base}:coverage"). */
+  coverageJob?: string;
+  /** Lot 3: argv of the project's merge command, "{iid}" and "{sha}" filled in; copied (never run) when a train drops the car. */
+  mergeCommand?: string[];
+  /** Lot 3: the branch whose last pipelines make the master health line; default "master". */
+  defaultBranch?: string;
+  /** Lot 3: UTC hours [start, end) when a push gets a warning (date-sensitive specs, no proof reuse); may wrap midnight. */
+  nightWindowUtc?: { start: number; end: number };
+  /** Lot 3: the proof job that reuses green jobs, its text artifact, and its token's expiry ("YYYY-MM-DD") warned warnDays before. */
+  proof?: { job: string; artifact: string; tokenName?: string; tokenExpires?: string; warnDays?: number };
+  /** Lot 3: environments to show the last deployment of; omitted = the first four found. */
+  deployEnvironments?: string[];
+}
+
+export const DEFAULT_CONFIG: Config = {
+  stuckMinutes: 45,
+  ageing: { agingMinutes: 5, staleMinutes: 30 },
+  glyphGraceSeconds: 10,
+  notifications: {
+    enabled: true,
+    backend: 'auto',
+    persistentNeedsYou: false,
+    sounds: { done: 'Glass', needsYou: 'Sosumi', failed: 'Basso' },
+    settleSeconds: 1.5,
+  },
+  quietAllows: ['needs-you'],
+  projects: {},
+  handoff: { path: '.claude/HANDOFF.md', staleHours: 12 },
+  forge: { enabled: true, cacheSeconds: 60, authBackoffMinutes: 10 },
+  editor: null,
+  summaries: false,
+  summaryMinTurnSeconds: 60,
+  autoName: true,
+  phases: DEFAULT_PHASES,
+  gitlab: DEFAULT_GITLAB,
+};
+
+function merge<T>(base: T, over: unknown): T {
+  if (over === null || typeof over !== 'object' || Array.isArray(over)) return (over === undefined ? base : (over as T));
+  if (base === null || typeof base !== 'object' || Array.isArray(base)) return over as T;
+  const out: Record<string, unknown> = { ...(base as Record<string, unknown>) };
+  for (const [k, v] of Object.entries(over as Record<string, unknown>)) {
+    out[k] = k in out ? merge(out[k], v) : v;
+  }
+  return out as T;
+}
+
+/** Deep-merge a user config over the defaults. Unknown keys are kept (lot 2/3 add their own). */
+export function resolveConfig(user: unknown): Config {
+  return merge(DEFAULT_CONFIG, user) as Config;
+}
+
+export function loadConfig(): Config {
+  try {
+    return resolveConfig(JSON.parse(readFileSync(configFile(), 'utf8')));
+  } catch {
+    return DEFAULT_CONFIG;
+  }
+}
+
+function expandHome(p: string): string {
+  return p === '~' ? homedir() : p.startsWith('~/') ? join(homedir(), p.slice(2)) : p;
+}
+
+/** The config entry whose key is this checkout or its main checkout. Pure. */
+export function projectConfigFor(cfg: Pick<Config, 'projects'>, g: { repoRoot: string; mainRoot: string }): ProjectConfig | null {
+  for (const [key, value] of Object.entries(cfg.projects ?? {})) {
+    const k = expandHome(key).replace(/\/+$/, '');
+    if (k === g.mainRoot || k === g.repoRoot) return value;
+  }
+  return null;
+}
+
+/** The phase settings for a checkout: the global block with the project's overrides on top. */
+export function phaseConfigFor(cfg: Pick<Config, 'phases' | 'projects'>, g: { repoRoot: string; mainRoot: string } | null): PhaseConfig {
+  const base = merge(DEFAULT_PHASES, cfg.phases ?? {});
+  const over = g ? projectConfigFor(cfg, g)?.phases : undefined;
+  return over ? merge(base, over) : base;
+}

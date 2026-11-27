@@ -1,0 +1,152 @@
+/**
+ * Normalised GitLab model. Every status is lowercase here: GraphQL sends pipelines and jobs UPPERCASE,
+ * stages lowercase, detailedMergeStatus UPPERCASE; REST sends lowercase. Times are epoch ms, durations seconds.
+ */
+
+export type CiStatus =
+  | 'created' | 'waiting_for_resource' | 'preparing' | 'pending' | 'running' | 'canceling'
+  | 'success' | 'failed' | 'canceled' | 'skipped' | 'manual' | 'scheduled' | 'unknown';
+
+export interface Job {
+  /** REST only: the GraphQL fleet query does not select job ids. */
+  id: number | null;
+  name: string;
+  stage: string;
+  status: CiStatus;
+  startedAt: number | null;
+  finishedAt: number | null;
+  queuedDuration: number | null;
+  duration: number | null;
+  /** A retried job is superseded by a newer job of the same name: never judge a pipeline on it. */
+  retried: boolean;
+  allowFailure: boolean;
+  manual: boolean;
+  /** REST only (failure_reason, e.g. "script_failure"). */
+  failureReason: string | null;
+  webUrl: string | null;
+}
+
+export interface Stage { name: string; status: CiStatus; jobs: Job[] }
+
+export interface Downstream { iid: number | null; status: CiStatus; projectPath: string }
+
+export interface Pipeline {
+  /** Numeric id (GraphQL sends "gid://gitlab/Ci::Pipeline/123"). Used by every REST call. */
+  id: number | null;
+  iid: number | null;
+  status: CiStatus;
+  sha: string;
+  createdAt: number | null;
+  startedAt: number | null;
+  finishedAt: number | null;
+  duration: number | null;
+  queuedDuration: number | null;
+  stages: Stage[];
+  downstream: Downstream[];
+  /** mergeRequestEventType lowercased: "detached", "merged_result", "merge_train"; null when not sent. Only a detached pipeline runs the branch head's sha. */
+  eventType?: string | null;
+}
+
+export interface TrainCar {
+  /** 1-based rank among the project's active cars for that target branch, oldest first. */
+  position: number;
+  carId: number;
+  status: string;
+  pipelineId: number | null;
+  pipelineStatus: CiStatus;
+  /** When the car joined the train (REST created_at); the train ETA counts from it. */
+  createdAt?: number | null;
+}
+
+/** The head commit of a target branch, read while one of our MRs rides a train or just merged. */
+export interface BranchHead { sha: string; title: string; at: number }
+
+export interface Mr {
+  /** "group/project!iid": unique across projects. */
+  key: string;
+  iid: number;
+  projectPath: string;
+  title: string;
+  webUrl: string;
+  draft: boolean;
+  sourceBranch: string;
+  targetBranch: string;
+  diffHeadSha: string;
+  /** detailedMergeStatus lowercased ("mergeable", "unchecked", "conflict", ...); "unknown" when absent. */
+  mergeStatus: string;
+  conflicts: boolean;
+  shouldBeRebased: boolean;
+  approved: boolean;
+  approvedBy: string[];
+  approvalsRequired: number | null;
+  approvalsLeft: number | null;
+  discussions: { user: number; resolvable: number; resolved: number; unresolved: number };
+  updatedAt: number | null;
+  reviewers: string[];
+  labels: string[];
+  pipeline: Pipeline | null;
+  /**
+   * mergeStatus with the transient values (checking, unchecked) replaced by the last settled one, set by carryForward.
+   * null = never seen settled. Diffing the raw value would alert on every recheck GitLab runs.
+   */
+  settledMergeStatus?: string | null;
+  /** undefined = trains not looked up (no event may be derived from it); null = not on a train. */
+  train?: TrainCar | null;
+  /** Target branch head sha when the car was first seen; carried while the MR stays on the train. */
+  trainBaseSha?: string | null;
+  /** The car last seen on the train while the train reads since say it is gone; polls = consecutive reads without it. Cleared when it is back. */
+  trainGone?: { car: TrainCar; polls: number };
+}
+
+export interface Fleet {
+  username: string;
+  fetchedAt: number;
+  mrs: Mr[];
+  /** Target branch heads by headKey(project, branch); carried forward when not read this tick. */
+  heads?: Record<string, BranchHead>;
+}
+
+export const headKey = (projectPath: string, branch: string): string => projectPath + '#' + branch;
+
+export interface FailedCase { suite: string; name: string; classname: string; status: 'failed' | 'error'; output: string | null }
+
+export interface TestReport {
+  total: number;
+  failed: number;
+  errors: number;
+  suites: Array<{ name: string; total: number; failed: number; errors: number }>;
+  /** Only the failing cases are kept: a full report is megabytes. */
+  failedCases: FailedCase[];
+}
+
+export interface PipelineRef { id: number; iid: number | null; status: CiStatus; sha: string; ref: string; createdAt: number | null; webUrl: string }
+
+export interface Todo { id: number; action: string; targetType: string; targetIid: number | null; projectPath: string; title: string; url: string; state: string; createdAt: number | null; author: string; /** Username of whoever wrote the merge request the todo is about ('' when unknown or not an MR). */ targetAuthor: string; /** The todo's own text (GitLab's `body`), clipped; absent in caches written before the dashboard showed it. */ body?: string }
+
+export interface MrState {
+  state: string;
+  mergedAt: number | null;
+  /** Merge-commit projects: the commit that landed on the target branch. null for a fast-forward or squash merge. */
+  mergeCommitSha: string | null;
+  /** Squash merges (merge train included): the single commit that landed on the target branch. */
+  squashCommitSha: string | null;
+}
+
+/** One transition. Lot 2 consumes these from events.jsonl. */
+export interface FleetEvent {
+  id: string;
+  at: number;
+  type: FleetEventType;
+  mr: string;
+  [k: string]: unknown;
+}
+
+export type FleetEventType =
+  | 'mr-opened' | 'mr-left' | 'mr-merged' | 'mr-closed'
+  | 'pipeline-started' | 'first-job-failed' | 'job-failed' | 'pipeline-failed' | 'pipeline-succeeded' | 'pipeline-canceled'
+  | 'pipeline-sha-mismatch'
+  | 'merge-status-changed' | 'conflicts-appeared' | 'conflicts-resolved'
+  | 'new-unresolved-thread' | 'approval-changed' | 'draft-changed'
+  | 'train-position-changed'
+  | 'train-joined' | 'train-car-dropped' | 'train-pipeline-canceled' | 'target-moved-on-train' | 'mr-merge-confirmed'
+  | 'todo-new';

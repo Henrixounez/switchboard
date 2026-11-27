@@ -1,0 +1,165 @@
+t les champs et atterrit en base (7.0s)
+  ✓  123 e2e/settings.spec.ts:307:3 › T5 — Identité légale › un SIRET invalide -> refus nommé, carte ouverte, valeur stockée intacte (5.5s)
+  ✓  124 e2e/settings.spec.ts:342:3 › T5 — Identité légale › les deux réglages du ticket persistent, et aucun ne remet l'autre à zéro (5.5s)
+  ✓  125 e2e/settings.spec.ts:372:3 › T5 — Identité légale › une valeur enregistrée survit à un aller-retour vers la caisse, sans rechargement (5.3s)
+  ✓  126 e2e/settings.spec.ts:391:3 › T5 — Identité légale › annuler l'édition établissement -> aucune donnée modifiée, formulaire refermé (4.1s)
+  ✓  127 e2e/settings.spec.ts:409:3 › T5 — Identité légale › régime TVA "franchise en base" -> mention art. 293 B dans l'aperçu de ticket (4.1s)
+  ✓  128 e2e/settings.spec.ts:427:3 › T5 — Identité légale › forme juridique -> choisie dans la liste du pays, ou saisie quand elle n'y est pas (5.3s)
+  ✓  129 e2e/settings.spec.ts:453:3 › T5 — Identité légale › greffe -> choisi dans la liste, la mention RCS s'aperçoit avant l'enregistrement (4.9s)
+  ✓  130 e2e/settings.spec.ts:474:3 › T5 — Identité légale › « Proposer » remplit le n° de TVA d'après le SIREN (3.7s)
+  ✓  132 e2e/settings.spec.ts:509:3 › T5 — Identité légale › pays Belgique + langue néerlandais -> l'aperçu du ticket est belge et en néerlandais (4.3s)
+  ✓  131 e2e/settings.spec.ts:489:3 › T5 — Identité légale › fuseau horaire -> trouvé en tapant, puis enregistré (6.0s)
+  ✓  134 e2e/settings.spec.ts:557:3 › T5 — Identité légale › un pays qui impose une caisse certifiée l'annonce, sans rien prétendre de ce logiciel (4.0s)
+  ✓  133 e2e/settings.spec.ts:535:3 › T5 — Identité légale › après une vente, le fuseau reste figé : ni proposé par le pays, ni modifiable (5.7s)
+  ✓  135 e2e/settings.spec.ts:575:3 › Liaison Lokki — incomplète › a link with no outbound credential reads « incomplète » and offers the pairing again (3.2s)
+  ✓  136 e2e/settings.spec.ts:603:3 › T5 — Liaison Lokki › the panel is read-only: state shown, no path to the secret (3.1s)
+  ✓  137 e2e/settings.spec.ts:628:3 › T5 — Liaison Lokki › re-sends a period of counter payments and says what it queued, in the block (3.8s)
+  ✓  138 e2e/settings.spec.ts:652:3 › Settings — Lokki: re-sending undelivered announcements › the block counts waiting and refused announcements, and « Renvoyer » answers in the block (3.6s)
+  ✓  140 e2e/settings.spec.ts:723:3 › T5 — Wizard TPE Stripe (sans appel Stripe réel) › le serveur n'accepte plus aucun compte Stripe envoyé par la caisse (469ms)
+  ✓  139 e2e/settings.spec.ts:693:3 › T5 — Wizard TPE Stripe (sans appel Stripe réel) › l'étape 1 ne demande RIEN : le compte vient de Lokki, et les étapes 2-3 restent verrouillées (4.0s)
+  ✓  141 e2e/settings.spec.ts:743:3 › T5 — Wizard TPE Stripe (sans appel Stripe réel) › « Réessayer » sur une demi-liaison renvoie vers la liaison, pas vers un nouvel essai (3.8s)
+  ✓  142 e2e/settings.spec.ts:778:3 › T5 — Devise de l'établissement › la carte annonce la devise en cours avec un exemple chiffré (3.7s)
+  ✓  143 e2e/settings.spec.ts:789:3 › T5 — Devise de l'établissement › changer la devise est refusé dès qu'une écriture existe, avec la raison (5.6s)
+  ✓  144 e2e/settings.spec.ts:821:3 › Paramètres — clôturer le tiroir d'un autre comptoir › liste le tiroir resté ouvert ailleurs, le scelle, et ne propose jamais le sien (4.6s)
+  ✓  145 e2e/settings.spec.ts:855:3 › Paramètres — gérer le parc de caisses › renomme une AUTRE caisse que celle de cet ordinateur, et le nom tient au rechargement (6.2s)
+  ✓  146 e2e/settings.spec.ts:891:3 › Paramètres — gérer le parc de caisses › débloque le pavé d'une AUTRE caisse depuis la flotte (6.5s)
+  ✓  147 e2e/settings.spec.ts:919:3 › Paramètres — gérer le parc de caisses › refuse de retirer une caisse dont le tiroir est ouvert, puis l'accepte une fois scellé (4.6s)
+  ✓  148 e2e/settings.spec.ts:960:3 › Paramètres — gérer le parc de caisses › shows the caisse ceiling, bars « Ajouter » at it, and reopens as soon as it is raised (6.1s)
+  ✓  149 e2e/settings.spec.ts:1022:3 › Paramètres — le plan comptable de la boutique › un compte saisi sur un groupe atteint tous ses rayons, tient au rechargement, et se retire (7.7s)
+  ✓  150 e2e/settings.spec.ts:1062:3 › Paramètres — le plan comptable de la boutique › le compte du CA exonéré tient au rechargement sans toucher aux comptes de TVA (6.7s)
+  ✓  151 e2e/settings.spec.ts:1101:3 › Paramètres — le plan comptable de la boutique › enregistrer une carte ne jette pas ce qui est saisi dans les autres (3.5s)
+  ✓  152 e2e/settings.spec.ts:1123:3 › Paramètres — le plan comptable de la boutique › le compte par défaut part avec le journal, en un seul enregistrement (5.4s)
+  ✓  153 e2e/settings.spec.ts:1148:3 › Paramètres — Documents : la couleur du bandeau › se replie en majuscules, refuse un hex incomplet sans effondrer les aperçus, et tient au rechargement (5.9s)
+  ✓  154 e2e/settings.spec.ts:1203:3 › Paramètres — Documents : ce que les documents disent › une garantie commerciale vide laisse « Enregistrer » gris, puis s'enregistre une fois remplie (5.5s)
+  ✓  155 e2e/settings.spec.ts:1250:3 › Paramètres — Documents : ce que les documents disent › une mention enregistrée survit à un aller-retour vers la caisse, sans rechargement (4.9s)
+  ✓  157 e2e/settings.spec.ts:1469:3 › Réglages — le centre d'aide › two panes: the rubrics stay beside what is read, and an article replaces the list with its way back (3.7s)
+  ✓  156 e2e/settings.spec.ts:1430:3 › Paramètres — Documents : la remise du ticket › le choix enregistré est celui que le serveur garde (5.5s)
+  ✓  158 e2e/settings.spec.ts:1493:3 › Réglages — le centre d'aide › three panes: the article is read beside its list, which an empty pane waits behind (3.8s)
+  ✓  159 e2e/settings.spec.ts:1509:3 › Réglages — le centre d'aide › three panes: the open result and its rubric stay marked while the search lists its results (3.9s)
+  ✓  160 e2e/settings.spec.ts:1531:3 › Réglages — le centre d'aide › two panes: the rail keeps pointing at the open article's rubric while the article replaces a search (3.5s)
+  ✓  161 e2e/settings.spec.ts:1548:3 › Réglages — le centre d'aide › one pane: the drawer's own flow — rubrics, then a rubric, then the article (4.5s)
+  ✓  162 e2e/settings.spec.ts:1563:3 › Réglages — le centre d'aide › searches and asks from the page, and the suggested article appears once, as the answer (3.3s)
+  ✓  163 e2e/settings.spec.ts:1584:3 › Réglages — le centre d'aide › names the runner-up under the suggested article on the page, and opens it from there (3.7s)
+  ✓  165 e2e/settings.spec.ts:1616:3 › Réglages — le centre d'aide › falls back to the mail client without a chat (3.9s)
+  ✓  166 e2e/settings.spec.ts:1637:5 › Réglages — le centre d'aide › un employé › a l'aide dans son rail, sans chat, avec l'équipe sous la main (1.8s)
+  ✓  167 e2e/settings.spec.ts:1662:3 › Réglages — l'import depuis un ancien logiciel › un fichier Skilou devient fournisseurs puis articles, sans mouvement de stock (3.0s)
+  ✓  168 e2e/settings.spec.ts:1724:3 › Réglages — l'import depuis un ancien logiciel › un fichier Shifter, sans fournisseur, devient des articles avec leur code-barres et leur stock (3.3s)
+  ✓  169 e2e/settings.spec.ts:1760:3 › Réglages — l'import depuis un ancien logiciel › un export G8 devient fournisseurs, articles puis clients, sans question de prix ni consentement inventé (3.7s)
+  ✓  170 e2e/settings.spec.ts:1841:5 › Réglages — l'import depuis un ancien logiciel › un format inconnu : le bloc d'aide s'affiche et les étapes restent cachées (1.6s)
+  ✓  171 e2e/settings.spec.ts:1841:5 › Réglages — l'import depuis un ancien logiciel › les bons titres sur des données décalées : le bloc d'aide s'affiche et les étapes restent cachées (1.7s)
+  ✓  172 e2e/settings.spec.ts:1870:3 › Atelier — horaires et capacité › the owner sets the counter's hours and a Saturday capacity, and the booking blocks are not offered (3.0s)
+  ✓  173 e2e/settings.spec.ts:1921:3 › Atelier — formulaire de dépôt › hiding a Lokki job with × leaves it off the counter's form, and « + » brings it back last (4.0s)
+  ✓  174 e2e/settings.spec.ts:1960:3 › Atelier — formulaire de dépôt › a shop's own choice is added last, renamed through its words, and deleted behind a confirmation (2.4s)
+  ✓  175 e2e/settings.spec.ts:1989:3 › Atelier — formulaire de dépôt › the keyboard reorders the choices: Space, an arrow, Space swaps the first two on the server (2.0s)
+  ✓  176 e2e/settings.spec.ts:2029:3 › Atelier — plans d'entretien › a plan written in the editor lists, stores what was typed, and reopens with its values after a reload (4.3s)
+  ✓  177 e2e/settings.spec.ts:2091:3 › Réglages — Moyens de paiement › ajouter Eusko et Kadéos, masquer une tuile classique et réordonner : chaque geste est enregistré aussitôt (3.2s)
+  ✓  178 e2e/settings.spec.ts:2132:3 › Réglages — Moyens de paiement › retirer un moyen de paiement du catalogue le sort de la liste, sans l'ajouter aux masqués, et il se rajoute (2.9s)
+  ✘  164 e2e/settings.spec.ts:1605:3 › Réglages — le centre d'aide › keeps the team on screen, and reaches the chat when there is one (45.0s)
+  ✓  179 e2e/settings.spec.ts:2158:3 › Réglages — Moyens de paiement › le dernier moyen classique ne peut pas être masqué, ni depuis l'écran ni par le serveur (2.3s)
+  ✓  180 e2e/settings.spec.ts:2191:5 › Réglages — Moyens de paiement › vu d'un employé connecté par son code › la section n'est pas dans le rail, et le serveur refuse l'écriture (2.7s)
+  ✓  182 e2e/settings.spec.ts:2213:3 › Réglages — le modèle des cartes cadeaux imprimées › le propriétaire règle le modèle, enregistre, et le retrouve après un rechargement ; l'aperçu suit (6.3s)
+  ✓  183 e2e/settings.spec.ts:2256:3 › Réglages — le modèle des cartes cadeaux imprimées › la carte est la commande : le fond, le nom et les lignes s'ouvrent d'un clic sur la carte, au clavier aussi, et le dos ne dépasse pas ce que la carte tient (1.8s)
+  ✓  184 e2e/settings.spec.ts:2288:3 › Réglages — le modèle des cartes cadeaux imprimées › le propriétaire ajoute une image de fond recadrée au format de la carte ; elle reste après un rechargement et se retire (2.9s)
+  ✓  185 e2e/settings.spec.ts:2343:3 › Réglages — le modèle des cartes cadeaux imprimées › une image trop petite pour s'imprimer nettement est refusée par écrit, sans ouvrir le recadrage (1.7s)
+  ✓  186 e2e/settings.spec.ts:2364:3 › Réglages — la durée de validité des cartes cadeaux › le propriétaire passe la validité de 12 à 6 mois, l'enregistre, et la retrouve après un rechargement (2.5s)
+  ✓  187 e2e/settings.spec.ts:2404:3 › Réglages — vendre des cartes cadeaux › le propriétaire arrête de vendre des cartes cadeaux : la tuile quitte la caisse, puis revient quand il le rallume (2.5s)
+  ✓  188 e2e/settings.spec.ts:1297:3 › Paramètres — l'attestation de conformité › refuse de signer tant que le SIREN manque, et mène à l'écran qui le demande (2.4s)
+  ✓  189 e2e/settings.spec.ts:1319:3 › Paramètres — l'attestation de conformité › remplit, prévisualise puis signe : l'état « Signée le » tient au rechargement (3.1s)
+  ✓  190 e2e/settings.spec.ts:1375:3 › Paramètres — l'attestation de conformité › corrige un nom de dirigeant déjà signé : la nouvelle signature fait foi, l'ancienne reste dans l'historique (4.0s)
+  ✓  191 e2e/settings.spec.ts:1411:5 › Paramètres — l'attestation de conformité › un employé › n'a pas la section dans son rail, mais lit son numéro de licence (1.9s)
+  ✓  192 e2e/special-orders-unified.spec.ts:44:3 › Commande client — un seul tiroir, quel que soit le chemin › la liste des devis montre la commande, son type et son étape, et l'ouvre dans le tiroir de la commande (3.5s)
+  ✓  193 e2e/special-orders-unified.spec.ts:77:3 › Commande client — un seul tiroir, quel que soit le chemin › ⌘K sur le numéro ouvre le tiroir de la commande (3.5s)
+  ✓  194 e2e/special-orders-unified.spec.ts:87:3 › Commande client — un seul tiroir, quel que soit le chemin › le lien « Acompte sur devis » du journal ouvre le tiroir de la commande (3.9s)
+  ✘  181 e2e/settings.spec.ts:1605:3 › Réglages — le centre d'aide › keeps the team on screen, and reaches the chat when there is one (retry #1) (45.2s)
+
+
+  1) e2e/settings.spec.ts:1605:3 › Réglages — le centre d'aide › keeps the team on screen, and reaches the chat when there is one 
+
+    Test timeout of 45000ms exceeded.
+
+    Error: locator.click: Test timeout of 45000ms exceeded.
+    Call log:
+      - waiting for getByTestId('nav-settings')
+        - locator resolved to <button type="button" class="lk-pressable" data-testid="nav-settings" data-tour="shell.nav_settings">…</button>
+      - attempting click action
+        - waiting for element to be visible, enabled and stable
+      - element was detached from the DOM, retrying
+
+
+       at kit/pages/settings.ts:89
+
+      87 |    */
+      88 |   async open(): Promise<void> {
+    > 89 |     await this.byTestId("nav-settings").click();
+         |                                         ^
+      90 |     await this.byTestId("settings-nav").waitFor();
+      91 |   }
+      92 |
+        at SettingsPage.open (/builds/lokki-app/lokki-caisse/apps/caisse-desktop/e2e/kit/pages/settings.ts:89:41)
+        at openHelpCenter (/builds/lokki-app/lokki-caisse/apps/caisse-desktop/e2e/settings.spec.ts:1464:24)
+        at /builds/lokki-app/lokki-caisse/apps/caisse-desktop/e2e/settings.spec.ts:1609:5
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    test-results/settings-Réglages-—-le-cen-a63dc--the-chat-when-there-is-one/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: test-results/settings-Réglages-—-le-cen-a63dc--the-chat-when-there-is-one/error-context.md
+
+    Retry #1 ───────────────────────────────────────────────────────────────────────────────────────
+
+    Test timeout of 45000ms exceeded.
+
+    Error: locator.click: Test timeout of 45000ms exceeded.
+    Call log:
+      - waiting for getByTestId('nav-settings')
+
+
+       at kit/pages/settings.ts:89
+
+      87 |    */
+      88 |   async open(): Promise<void> {
+    > 89 |     await this.byTestId("nav-settings").click();
+         |                                         ^
+      90 |     await this.byTestId("settings-nav").waitFor();
+      91 |   }
+      92 |
+        at SettingsPage.open (/builds/lokki-app/lokki-caisse/apps/caisse-desktop/e2e/kit/pages/settings.ts:89:41)
+        at openHelpCenter (/builds/lokki-app/lokki-caisse/apps/caisse-desktop/e2e/settings.spec.ts:1464:24)
+        at /builds/lokki-app/lokki-caisse/apps/caisse-desktop/e2e/settings.spec.ts:1609:5
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    test-results/settings-Réglages-—-le-cen-a63dc--the-chat-when-there-is-one-retry1/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: test-results/settings-Réglages-—-le-cen-a63dc--the-chat-when-there-is-one-retry1/error-context.md
+
+    attachment #3: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/settings-Réglages-—-le-cen-a63dc--the-chat-when-there-is-one-retry1/trace.zip
+    Usage:
+
+        pnpm exec playwright show-trace test-results/settings-Réglages-—-le-cen-a63dc--the-chat-when-there-is-one-retry1/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+  1 failed
+    e2e/settings.spec.ts:1605:3 › Réglages — le centre d'aide › keeps the team on screen, and reaches the chat when there is one 
+  192 passed (8.2m)
+[till e2e] Destroying the ephemeral database…
+[e2e] Ephemeral database destroyed: caisse_e2e_s0_1795692887593
+RED till e2e: 0 failed — no failing case in the report (unknown) | trace: - | rerun: cd apps/caisse-desktop && pnpm test:e2e /^\/builds\/lokki\-app\/lokki\-caisse\/apps\/caisse\-desktop\/e2e\/approvisionnement\.spec\.ts$/ /^\/builds\/lokki\-app\/lokki\-caisse\/apps\/caisse\-desktop\/e2e\/auth\-recovery\.spec\.ts$/ /^\/builds\/lokki\-app\/lokki\-caisse\/apps\/caisse\-desktop\/e2e\/catalogue\-merge\.spec\.ts$/ /^\/builds\/lokki\-app\/lokki\-caisse\/apps\/caisse\-desktop\/e2e\/facturation\-clients\.spec\.ts$/ /^\/builds\/lokki\-app\/lokki\-caisse\/apps\/caisse\-desktop\/e2e\/factures\.spec\.ts$/ /^\/builds\/lokki\-app\/lokki\-caisse\/apps\/caisse\-desktop\/e2e\/reservations\-solde\.spec\.ts$/ /^\/builds\/lokki\-app\/lokki\-caisse\/apps\/caisse\-desktop\/e2e\/scan\-qr\-lokki\.spec\.ts$/ /^\/builds\/lokki\-app\/lokki\-caisse\/apps\/caisse\-desktop\/e2e\/settings\.spec\.ts$/ /^\/builds\/lokki\-app\/lokki\-caisse\/apps\/caisse\-desktop\/e2e\/special\-orders\-unified\.spec\.ts$/
+[ELIFECYCLE] Command failed with exit code 1.
+
+section_end:1795693387:step_script[0Ksection_start:1795693387:upload_artifacts_on_failure[0K[0K[36;1mUploading artifacts for failed job[0;m[0;m
+[32;1mUploading artifacts...[0;m
+apps/caisse-desktop/playwright-report/: found 28 matching artifact files and directories[0;m 
+apps/caisse-desktop/test-results/: found 10 matching artifact files and directories[0;m 
+apps/caisse-desktop/e2e-logs/: found 2 matching artifact files and directories[0;m 
+Uploading artifacts as "archive" to coordinator... 201 Created[0;m  correlation_id[0;m=a608a2384b820084-CDG id[0;m=18394388591 status[0;m=201 token[0;m=[REDACTED]
+[32;1mUploading artifacts...[0;m
+apps/caisse-desktop/test-results/junit.xml: found 1 matching artifact files and directories[0;m 
+Uploading artifacts as "junit" to coordinator... 201 Created[0;m  correlation_id[0;m=a608a242fbc022c3-CDG id[0;m=18394388591 status[0;m=201 token[0;m=[REDACTED]
+
+section_end:1795693390:upload_artifacts_on_failure[0Ksection_start:1795693390:cleanup_file_variables[0K[0K[36;1mCleaning up project directory and file based variables[0;m[0;m
+
+section_end:1795693390:cleanup_file_variables[0K[31;1mERROR: Job failed: command terminated with exit code 1
+[0;m

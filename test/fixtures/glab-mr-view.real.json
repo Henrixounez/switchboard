@@ -1,0 +1,30 @@
+{
+  "iid": 218,
+  "source_branch": "feat/atelier-prestation-icons",
+  "state": "merged",
+  "draft": false,
+  "detailed_merge_status": "not_open",
+  "web_url": "https://gitlab.com/lokki-app/lokki-caisse/-/merge_requests/218",
+  "has_conflicts": false,
+  "blocking_discussions_resolved": true,
+  "pipeline": {
+    "id": 3118799647,
+    "iid": 1335,
+    "project_id": 84517923,
+    "status": "success",
+    "source": "merge_request_event",
+    "ref": "refs/merge-requests/218/train",
+    "sha": "f221d86b03c0ee4ecfbef08f402630eeed1643c7",
+    "web_url": "https://gitlab.com/lokki-app/lokki-caisse/-/pipelines/3118799647"
+  },
+  "head_pipeline": {
+    "id": 3118799647,
+    "iid": 1335,
+    "project_id": 84517923,
+    "status": "success",
+    "source": "merge_request_event",
+    "ref": "refs/merge-requests/218/train",
+    "sha": "f221d86b03c0ee4ecfbef08f402630eeed1643c7",
+    "web_url": "https://gitlab.com/lokki-app/lokki-caisse/-/pipelines/3118799647"
+  }
+}

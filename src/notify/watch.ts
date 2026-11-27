@@ -1,0 +1,109 @@
+import { pidAlive } from '../proc.ts';
+import { claimWatcher, releaseWatcher } from './spawn-watcher.ts';
+export { claimWatcher, ensureWatcher, releaseWatcher, watcherRunning } from './spawn-watcher.ts';
+import { afterLook } from '../focus.ts';
+import { isUnseen } from '../state/machine.ts';
+import { readShown, updateShown } from '../state/runtime.ts';
+import { listRecords } from '../state/store.ts';
+import type { TabInfo } from '../reconcile.ts';
+import type { TerminalAdapter } from '../terminal/adapter.ts';
+import { frontmostOf } from '../terminal/terminal-app.ts';
+import { hasDoneMarker } from '../title.ts';
+import { claudeTitleFor } from './titlefor.ts';
+import type { NotifyBackend } from './backend.ts';
+import type { GitlabPoller } from '../gitlab/poller.ts';
+import { logError } from '../state/store.ts';
+import { CI_ALERT_TTL_MS, CI_PREFIX, processCiAlerts } from '../gitlab/alerts.ts';
+import { processLot3Alerts } from '../gitlab/lot3-alerts.ts';
+
+/**
+ * "Cleared when seen": if the frontmost tab belongs to a session, mark it seen,
+ * remove its notification and drop our glyph from the title. Returns the session ids handled.
+ * Every `sb` command runs this once; `sb watch` (or the watcher a notification starts) runs it on a timer.
+ */
+export async function sweepSeen(deps: { adapter: TerminalAdapter; backend: NotifyBackend | null; now?: number; tabs?: TabInfo[] }): Promise<string[]> {
+  const tabs = deps.tabs ?? (await deps.adapter.listTabs());
+  const front = frontmostOf(tabs);
+  if (!front) return [];
+  const shown = readShown();
+  const done: string[] = [];
+  for (const rec of listRecords()) {
+    if (rec.tty !== front || rec.state === 'ended') continue;
+    const ciKey = CI_PREFIX + rec.sessionId;
+    if (shown[ciKey]) {
+      // the owning tab is in front: its CI alert has been seen
+      await deps.backend?.remove(ciKey, shown[ciKey].pid);
+      updateShown((m) => { delete m[ciKey]; });
+    }
+    const needs = isUnseen(rec) || !!shown[rec.sessionId] || tabs.find((t) => t.tty === front && hasDoneMarker(t.title));
+    if (!needs) continue;
+    const tabTitle = tabs.find((t) => t.tty === front)?.title ?? null;
+    await afterLook({ id: rec.sessionId, title: claudeTitleFor(rec), tty: front, tabTitle }, { adapter: deps.adapter, backend: deps.backend, now: deps.now ?? Date.now() });
+    done.push(rec.sessionId);
+  }
+  return done;
+}
+
+/** Forget notifications.json entries whose osascript alert process has exited: the alert is gone, and an entry for it keeps the watcher alive forever. */
+export function dropDeadAlerts(isAlive: (pid: number) => boolean = pidAlive, now: number = Date.now()): string[] {
+  const gone = (id: string, e: { pid?: number; postedAt: number }) => (!!e.pid && !isAlive(e.pid)) || (id.startsWith(CI_PREFIX) && now - e.postedAt > CI_ALERT_TTL_MS);
+  const dead = Object.entries(readShown()).filter(([id, e]) => gone(id, e)).map(([id]) => id);
+  if (dead.length === 0) return [];
+  updateShown((m) => {
+    for (const id of dead) if (m[id] && gone(id, m[id])) delete m[id];
+  });
+  return dead;
+}
+
+/**
+ * The GitLab poller rides the watcher: one process already claimed by watch.pid, so two pollers can never run.
+ * Its glab calls run beside the sweep, never awaited by it, so a slow glab never delays clearing an alert.
+ */
+export async function watchLoop(deps: { adapter: TerminalAdapter; backend: NotifyBackend | null; gitlab?: GitlabPoller | null }, opts: { idleExit: boolean; intervalMs?: number; idleExitAfterMs?: number; maxIterations?: number }): Promise<void> {
+  if (!claimWatcher(process.pid, { parent: process.ppid })) return; // another watcher runs
+  const interval = opts.intervalMs ?? 1500;
+  const idleAfter = opts.idleExitAfterMs ?? 120_000;
+  let lastBusy = Date.now();
+  let inflight: Promise<unknown> | null = null;
+  for (let i = 0; opts.maxIterations === undefined || i < opts.maxIterations; i++) {
+    if (deps.gitlab && !inflight) {
+      inflight = deps.gitlab.tick().catch((e) => logError('gitlab-tick', e)).finally(() => { inflight = null; });
+    }
+    try {
+      if (deps.gitlab?.wantsAlive()) lastBusy = Date.now();
+    } catch {
+      /* keep watching */
+    }
+    try {
+      await sweepSeen(deps);
+    } catch {
+      /* keep watching */
+    }
+    if (deps.gitlab) {
+      try {
+        await processCiAlerts({ backend: deps.backend, frontTty: () => deps.adapter.frontmostTty() });
+      } catch (e) {
+        logError('gitlab-alerts', e);
+      }
+      try {
+        await processLot3Alerts({ backend: deps.backend, adapter: deps.adapter });
+      } catch (e) {
+        logError('gitlab-alerts3', e);
+      }
+    }
+    try {
+      dropDeadAlerts();
+    } catch {
+      /* keep watching */
+    }
+    if (Object.keys(readShown()).length > 0) lastBusy = Date.now();
+    if (opts.idleExit && Date.now() - lastBusy > idleAfter) {
+      await inflight;
+      releaseWatcher(process.pid);
+      return;
+    }
+    await new Promise((r) => setTimeout(r, interval));
+  }
+  await inflight;
+  releaseWatcher(process.pid);
+}

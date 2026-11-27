@@ -1,0 +1,123 @@
+import { join } from 'node:path';
+import { readJson, writeJsonAtomic } from '../state/store.ts';
+import { withFileLock } from '../state/lock.ts';
+import { gitlabDir } from './cache.ts';
+import type { Deployment, JobRun, ProofReport } from './parse.ts';
+import type { PipelineRef, Todo } from './types.ts';
+
+/** Lot 3 caches, all under gitlab/: what the watcher read beyond the fleet, and the alert bookkeeping. */
+
+const locked = <T>(file: string, fn: (cur: T | null) => T): T => {
+  let out!: T;
+  withFileLock(file + '.lock', () => {
+    out = fn(readJson<T>(file));
+    writeJsonAtomic(file, out);
+  });
+  return out;
+};
+
+export interface ManualJob { id: number | null; name: string; stage: string; allowFailure: boolean }
+
+/** One project's reads beyond its MRs, each with its own age. */
+export interface BeyondEntry {
+  master?: { fetchedAt: number; ref: string; pipelines: PipelineRef[] };
+  manual?: { fetchedAt: number; pipelineId: number; pipelineIid: number | null; jobs: ManualJob[] };
+  deploys?: { fetchedAt: number; list: Deployment[] };
+  jobHistory?: { fetchedAt: number; runs: JobRun[] };
+  trainDurations?: { fetchedAt: number; secs: number[] };
+}
+export function beyondFile(): string { return join(gitlabDir(), 'beyond.json'); }
+export function readBeyond(): Record<string, BeyondEntry> { return readJson<Record<string, BeyondEntry>>(beyondFile()) ?? {}; }
+export function patchBeyond(projectPath: string, patch: Partial<BeyondEntry>): void {
+  locked<Record<string, BeyondEntry>>(beyondFile(), (cur) => ({ ...(cur ?? {}), [projectPath]: { ...(cur?.[projectPath] ?? {}), ...patch } }));
+}
+
+export interface TodosCache { fetchedAt: number; todos: Todo[] }
+export function todosFile(): string { return join(gitlabDir(), 'todos.json'); }
+export function readTodos(): TodosCache | null { return readJson<TodosCache>(todosFile()); }
+export function writeTodos(c: TodosCache): void { writeJsonAtomic(todosFile(), c); }
+
+export interface ProofCache { fetchedAt: number; pipelineId: number; jobId: number; report: ProofReport }
+export function proofFile(pipelineId: number): string { return join(gitlabDir(), 'proof', pipelineId + '.json'); }
+export function readProof(pipelineId: number): ProofCache | null { return readJson<ProofCache>(proofFile(pipelineId)); }
+export function writeProof(c: ProofCache): void { writeJsonAtomic(proofFile(c.pipelineId), c); }
+
+/** An MR GitLab reported merged, until master's top commit carries its title (then confirmed, and the phase shows merged). */
+export interface MergedEntry {
+  iid: number;
+  projectPath: string;
+  sourceBranch: string;
+  targetBranch: string;
+  title: string;
+  url: string;
+  mergedAt: number | null;
+  seenAt: number;
+  confirmed: boolean;
+  checks: number;
+  /** false: the MR left the fleet but its state was not read yet (merged or closed). Absent = known merged. */
+  stateKnown?: boolean;
+  /** The commit GitLab says landed on the target branch (merge_commit_sha, else squash_commit_sha); null = none reported; absent = not read yet. */
+  commitSha?: string | null;
+}
+
+/** An unconfirmed merge still inside its window: the watcher stays up (and polls) until it is settled. */
+export function pendingMerge(now: number, windowMs = 30 * 60_000): boolean {
+  return Object.values(readMerged()).some((v) => !v.confirmed && now - v.seenAt < windowMs && v.checks < 30);
+}
+export function mergedFile(): string { return join(gitlabDir(), 'merged.json'); }
+export function readMerged(): Record<string, MergedEntry> { return readJson<Record<string, MergedEntry>>(mergedFile()) ?? {}; }
+export function updateMerged(fn: (m: Record<string, MergedEntry>) => void): void {
+  locked<Record<string, MergedEntry>>(mergedFile(), (cur) => {
+    const m = { ...(cur ?? {}) };
+    fn(m);
+    return m;
+  });
+}
+
+/** A car GitLab dropped from the train while the MR stayed open: the row offers the merge command again. */
+export interface DroppedEntry { carId: number; at: number; sha: string; iid: number }
+export function droppedFile(): string { return join(gitlabDir(), 'dropped.json'); }
+export function readDropped(): Record<string, DroppedEntry> { return readJson<Record<string, DroppedEntry>>(droppedFile()) ?? {}; }
+export function updateDropped(fn: (m: Record<string, DroppedEntry>) => void): void {
+  locked<Record<string, DroppedEntry>>(droppedFile(), (cur) => {
+    const m = { ...(cur ?? {}) };
+    fn(m);
+    return m;
+  });
+}
+
+/** until: epoch ms; sig: the MR state signature when snoozed ("until it changes"). Either one holding keeps it snoozed. */
+export interface Snooze { until: number | null; sig: string | null; at: number }
+export function snoozeFile(): string { return join(gitlabDir(), 'snooze.json'); }
+export function readSnoozes(): Record<string, Snooze> { return readJson<Record<string, Snooze>>(snoozeFile()) ?? {}; }
+export function setSnooze(mrKey: string, s: Snooze | null): void {
+  locked<Record<string, Snooze>>(snoozeFile(), (cur) => {
+    const m = { ...(cur ?? {}) };
+    if (s) m[mrKey] = s;
+    else delete m[mrKey];
+    return m;
+  });
+}
+
+/** Keys of one-shot nudges already sent (free-time cue per car, stale MR per day, ...), with when; pruned after a week. */
+export function onceFile(): string { return join(gitlabDir(), 'once.json'); }
+export function readOnce(): Record<string, number> { return readJson<Record<string, number>>(onceFile()) ?? {}; }
+/** True when the key was not taken yet (and takes it). */
+export function takeOnce(key: string, now: number): boolean {
+  if (key in readOnce()) return false; // the common case, every watcher pass: no lock, no write
+  let fresh = false;
+  locked<Record<string, number>>(onceFile(), (cur) => {
+    const m: Record<string, number> = {};
+    for (const [k, v] of Object.entries(cur ?? {})) if (now - v < 7 * 86_400_000) m[k] = v;
+    if (!(key in m)) {
+      m[key] = now;
+      fresh = true;
+    }
+    return m;
+  });
+  return fresh;
+}
+
+export function lot3CursorFile(): string { return join(gitlabDir(), 'alerts3-cursor.json'); }
+export function readLot3Cursor(): { id: string; at: number } | null { return readJson<{ id: string; at: number }>(lot3CursorFile()); }
+export function writeLot3Cursor(c: { id: string; at: number }): void { writeJsonAtomic(lot3CursorFile(), c); }
