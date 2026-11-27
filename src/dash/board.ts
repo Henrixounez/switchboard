@@ -14,6 +14,7 @@ import { releaseLine, type LaneView } from './lane.ts';
 import { shipOf, type Ship } from './ship.ts';
 import type { GlTabData } from './gltab.ts';
 import { clipW, padW, strWidth } from './text.ts';
+import { ccSplit } from './glrow.ts';
 import type { DashRow } from './view.ts';
 
 export type Paint = (code: string, s: string) => string;
@@ -132,7 +133,7 @@ export function boardView(rows: DashRow[], gl: GlTabData | null | undefined, now
     const link = rowLinks([{ session: '', project: m.mr.projectPath, iid: m.mr.iid, key, source: 'branch', at: now }], [m.mr], {})[0];
     const ship = shipOf({ link, mr: m.mr, merged: null, lane: null, masterPipes: null, now });
     out.push({
-      key: 'b:mr:' + key, kind: 'mr', sessionId: null, mrKey: key, number: null, glyph: '·', state: 'mr', name: '(no session)', now: one(m.mr.title),
+      key: 'b:mr:' + key, kind: 'mr', sessionId: null, mrKey: key, number: null, glyph: '·', state: 'mr', name: '(no session)', now: ccSplit(one(m.mr.title)).rest,
       mr: '!' + m.mr.iid, track: stationsOf(link, ship), where: wherePhrase(link, ship, m.ci?.view.line ?? null) + ' · ' + (m.mr.projectPath.split('/').pop() ?? ''),
       since: m.mr.updatedAt ?? null, url: m.mr.webUrl,
     });

@@ -23,6 +23,7 @@ import { logPaneLines, type LogData } from './logpane.ts';
 import { triageLines } from './gltab.ts';
 import { itemKey, RELEASE_PREFIX, selectableRows, type DashRow, type Item, type Tone } from './view.ts';
 import { laneDetail, type LaneView } from './lane.ts';
+import { alignedRow, ccSplit, GLYPH_CODE as STATUS_CODE, headingLine, paintGlyphs, REF_W, ROW_FIXED } from './glrow.ts';
 import { jobGridLines } from './jobgrid.ts';
 import { boardLines } from './board.ts';
 import { boardAs } from './board-keys.ts';
@@ -37,6 +38,8 @@ import { CHANNEL_MARK, canReply, channelRequest } from './channel.ts';
 /** GitLab facts for the header; null when the module is off. */
 export interface GlHealth {
   master: { glyphs: string; tone: 'ok' | 'bad' | 'wait' } | null;
+  /** Every project's default-branch strip, by short name (pinned first); two or more are drawn named, so none is mistaken for another. */
+  masters?: Array<{ project: string; glyphs: string; tone: 'ok' | 'bad' | 'wait' }>;
   reviews: number;
   /** Age of the watcher's data; null before its first poll. */
   ageMs: number | null;
@@ -108,7 +111,8 @@ export function listWidth(cols: number, need = 0, max = LIST_MAX): number {
 /** What the drawn list needs to show every title whole: the row's columns (sized to these rows) + the longest title (Agents), or a cursor + the longest line (GitLab). */
 export function listNeed(tab: 'agents' | 'gitlab', items: Item[], gitlab: SectionLine[] = [], glTab?: GlItem[] | null): number {
   if (tab === 'gitlab' && glTab) {
-    return glTab.reduce((m, it) => Math.max(m, it.kind === 'mr' ? MR_ROW_FIXED + strWidth('!' + it.m.mr.iid) + strWidth(it.m.mr.title) + (stageStrip(it.m.mr.pipeline) ? 2 + strWidth(stageStrip(it.m.mr.pipeline)) : 0) : it.kind === 'line' ? 5 + strWidth(it.line.text) : it.kind === 'group' ? 14 + strWidth(it.label) : 0), 0);
+    const row = (ref: string, mid: string, strip: string) => ROW_FIXED + Math.max(REF_W, strWidth(ref)) + strWidth(mid) + (strip ? 2 + strWidth(strip) : 0);
+    return glTab.reduce((m, it) => Math.max(m, it.kind === 'mr' ? row('!' + it.m.mr.iid, mrListTitle(it.m.mr.title), stageStrip(it.m.mr.pipeline)) : it.kind === 'line' ? (it.line.master ? row(it.line.master.ref, it.phrase ?? '', it.line.master.glyphs) : 5 + strWidth(it.line.text)) : it.kind === 'group' ? 14 + strWidth(it.label) : 0), 0);
   }
   if (tab === 'gitlab') return 3 + gitlab.reduce((m, l) => Math.max(m, strWidth(l.text)), 0);
   const rows = items.flatMap((it) => (it.kind === 'row' ? [it.row] : []));
@@ -181,7 +185,8 @@ export function headerLine(h: HeaderInput, cols: number, c: Paint): string {
     const waiting = [need ? c('1;33', '✋' + need + ' need you') : null, h.queue ? c('1', '⎵' + h.queue) : null].filter((x): x is string => x !== null);
     const left = (waiting.length ? waiting.join(' · ') : c('90', 'all clear')) + (h.pending ? c('36', ' ↻') : '');
     const parts: string[] = [left];
-    if (g?.master) parts.push('master ' + c(notFresh ? '90' : CI_TONE[g.master.tone], g.master.glyphs.replace(/\s+/g, '')));
+    if ((g?.masters?.length ?? 0) > 1) parts.push(g!.masters!.map((m) => m.project + ' ' + paintGlyphs(drop < 4 ? m.glyphs : [...m.glyphs][0] ?? '', c, notFresh)).join('  '));
+    else if (g?.master) parts.push('master ' + paintGlyphs(g.master.glyphs.replace(/\s+/g, ''), c, notFresh));
     if (drop < 6) {
       const bad = n('failed') + n('stuck');
       parts.push(c('32', '●') + n('working') + ' working ' + '✓' + n('done') + ' done' + (bad ? ' ' + c('31', '!' + bad) : ''));
@@ -607,28 +612,35 @@ export function glDetail(p: GlPeek | null | undefined, w: number, h: number, c: 
 
 // ---------- the GitLab tab (MR rows, master, groups) ----------
 
-/** The columns of an MR row that are not its id, title or strip: dot, cursor, glyph, the spaces and the age (5). */
-export const MR_ROW_FIXED = 13;
-/** Under this many title columns the stage strip gives its room back to the title. */
-const MR_TITLE_MIN = 16;
+/** The columns of an MR row that are not its ref, title or strip (glrow.ts ROW_FIXED). */
+export const MR_ROW_FIXED = ROW_FIXED;
 
-/** One MR line of the GitLab tab, exactly `width` columns: "•▸✗ !227 rebalance the e2e shards…  lint ✓ test 4/12   14m". */
+/** One MR line of the GitLab tab, exactly `width` columns: "•▸✗ !227    rebalance the e2e shards…  lint ✓ test 4/12   14m" (the conventional-commit prefix left to the detail). */
 export function mrRowLine(m: GlMr, selected: boolean, width: number, c: Paint, o: { unseen?: boolean; stale?: boolean; now: number }): string {
   const { mr } = m;
   const g = mrRowGlyph(mr);
-  const dot = o.unseen ? c('1;36', '•') : ' ';
-  const marker = selected ? c('1;36', '▸') : ' ';
-  const glyph = c(o.stale ? '90' : TONE_CODE[g.tone], g.glyph);
-  const bang = '!' + mr.iid;
-  const age = padW(pipelineAge(mr.pipeline, o.now), 5, true);
-  const room = Math.max(4, width - MR_ROW_FIXED - strWidth(bang));
   // a car on a merge train says so (and where it rides) before its stage strip
   const strip = sanitize([mr.train ? 'train ' + mr.train.position : '', stageStrip(mr.pipeline)].filter(Boolean).join('  '));
-  const withStrip = !!strip && room - strWidth(strip) - 2 >= MR_TITLE_MIN;
-  const titleW = withStrip ? room - strWidth(strip) - 2 : room;
-  const title = padW(clipW(sanitize(mr.title).replace(/\s+/g, ' '), titleW), titleW);
-  const mid = (selected ? c('1', title) : title) + (withStrip ? '  ' + c(o.stale ? '90' : '2', strip) : '');
-  return padW(truncateVisible(' ' + dot + marker + glyph + ' ' + c('1', bang) + ' ' + mid + '  ' + c('90', age), width), width);
+  return alignedRow({
+    dot: o.unseen ? c('1;36', '•') : ' ', cursor: selected ? c('1;36', '▸') : ' ', glyph: c(o.stale ? '90' : STATUS_CODE[g.glyph] ?? TONE_CODE[g.tone], g.glyph),
+    ref: '!' + mr.iid, mid: mrListTitle(mr.title), midPaint: selected ? (s) => c('1', s) : undefined,
+    strip, stripPaint: (s) => paintGlyphs(s, c, !!o.stale, '90'), age: pipelineAge(mr.pipeline, o.now), width, c,
+  });
+}
+
+/** An MR title as the list shows it: one line, its conventional-commit prefix dropped (the detail keeps the whole title). */
+export const mrListTitle = (title: string): string => ccSplit(sanitize(title).replace(/\s+/g, ' ')).rest;
+
+/** A project's default-branch row, aligned with the MR rows: "⏸ master  waits on approve:staging · 30 not in prod   ⏸⏸⏸⏸⏸  12m". */
+export function masterRowLine(l: SectionLine, phrase: string, selected: boolean, width: number, c: Paint, o: { stale?: boolean; now: number }): string {
+  const f = l.master!;
+  const head = [...f.glyphs][0] ?? '?';
+  const stale = !!o.stale;
+  return alignedRow({
+    dot: ' ', cursor: selected ? c('1;36', '▸') : ' ', glyph: c(stale ? '90' : STATUS_CODE[head] ?? '', head), ref: f.ref,
+    mid: sanitize(phrase), midPaint: (s) => paintGlyphs(s, c, stale),
+    strip: f.glyphs, stripPaint: (s) => paintGlyphs(s, c, stale), age: f.at !== null ? formatAge(Math.max(0, o.now - f.at)) : '', width, c, minMid: phrase ? 12 : 0,
+  });
 }
 
 function glTabLines(items: GlItem[], ui: UiState, width: number, c: Paint, o: { stale: boolean; now: number; known: Record<string, string> }): { lines: string[]; sel: number; keys: Array<string | null> } {
@@ -641,9 +653,15 @@ function glTabLines(items: GlItem[], ui: UiState, width: number, c: Paint, o: { 
     if (isSel) sel = lines.length;
     keys.push(key);
     const mark = isSel ? c('1;36', '▸') : ' ';
-    if (it.kind === 'header') lines.push(padW(truncateVisible(' ' + c('1;90', clipW(it.label, width - 2)) + (it.pinned ? c('90', '  pinned') : ''), width), width));
+    if (it.kind === 'header') {
+      // a blank line between projects: it holds no key, the cursor and the mouse skip it
+      if (lines.length) { lines.push(' '.repeat(width)); keys.splice(keys.length - 1, 0, null); }
+      if (isSel) sel = lines.length;
+      lines.push(headingLine(it.label, !!it.pinned, width, c));
+    }
     else if (it.kind === 'mr') lines.push(mrRowLine(it.m, isSel, width, c, { unseen: isUnseenGl(o.known, { key: it.key, sig: mrSig(it.m.mr) }), stale: o.stale, now: o.now }));
     else if (it.kind === 'group') lines.push(padW(truncateVisible('  ' + mark + ' ' + c('1;90', it.label + ' (' + it.count + ')') + c('90', it.open ? '  ← fold' : '  → open'), width), width));
+    else if (it.line.master) lines.push(masterRowLine(it.line, it.phrase ?? '', isSel, width, c, { stale: o.stale, now: o.now }));
     else {
       const l = it.line;
       const code = l.dim || o.stale ? '90' : CI_TONE[l.tone ?? ''] ?? '';
@@ -721,6 +739,9 @@ const GLOBAL_KEYS = [
   'tab switch tab · / filter · ? this menu · esc back · q quit · 1-9 focus a session · m session ↔ MR (again: back) · T day timeline',
 ];
 
+/** The GitLab tab's glyphs, in the ? menu (the list rows carry no inline legend). */
+export const GITLAB_LEGEND = '✓ green · ✗ red · ● running · ⇡ merge train · ⏸ green, stopped on a manual job (a gate such as approve:staging or release): healthy · ○ other';
+
 /** A pane line that is a clickable entry: its row inside the pane and the value it stands for (a Cmd, or a phase argument). */
 interface Entry { y: number; value: string }
 interface Pane { lines: string[]; entries: Entry[] }
@@ -736,7 +757,7 @@ function menuPane(ui: UiState, ctx: DashCtx, w: number, h: number, c: Paint): Pa
   const list = filterMenu(menuEntries(ui, ctx), m.q);
   const tw = Math.max(10, w - 2);
   const out: string[] = [' ' + c('1', 'actions & keys') + c('90', '  type to filter · enter run · esc close'), ' ' + c('36', '› ') + m.q + c('36', '▏')];
-  const foot = ['', ...GLOBAL_KEYS.map((g) => ' ' + c('90', clipW(g, tw)))];
+  const foot = ['', ...(ui.tab === 'gitlab' ? [GITLAB_LEGEND] : []), ...GLOBAL_KEYS].map((g) => (g ? ' ' + c('90', clipW(g, tw)) : ''));
   const room = Math.max(1, h - out.length - foot.length);
   const idx = Math.max(0, list.findIndex((e) => e.cmd === m.cmd));
   const entries: Entry[] = [];

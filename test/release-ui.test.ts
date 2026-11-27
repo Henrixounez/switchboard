@@ -40,22 +40,22 @@ test('lane, lokki-caisse (real reads): positions, NOT ON STAGING with MR and own
   const rows = laneRows(v, NOW);
   const text = rows.map((r) => r.text);
   const pos = (k: string) => rows.find((r) => r.key === 'pos:' + k)!.text;
-  assert.match(pos('master'), /^master {6}⏸ f0caaff3 #1381 · 25m ago · waiting on a manual gate \(healthy\)$/);
+  assert.match(pos('master'), /^master {6}⏸ f0caaff3 #1381 · 25m ago · waiting on approve:staging \(manual · healthy\)$/);
   assert.equal(pos('staging'), 'staging     ✓ d06534a8 v1.107.0 · 6 behind master');
   assert.match(pos('production'), /^production  ✓ v1\.107\.0 d06534a8 · \d+h ago$/, 'its age from the tag pipeline\'s deploy:production');
-  assert.ok(text.includes('NOT ON STAGING (6)'));
-  const c228 = rows.find((r) => r.key === 'c:s:f0caaff3171e637577b666a151ac446a833da8ab')!;
-  assert.match(c228.text, /^ {2}f0caaff3 feat\(ci\): run the whole-tree specs.*  !228  6 CI whole-tree specs$/);
+  assert.ok(text.includes('6 not on staging · nothing waiting for production (production = staging)'), 'the counts, the rail being the list');
+  const c228 = rows.find((r) => r.key === 'r:f0caaff3171e637577b666a151ac446a833da8ab')!;
+  assert.match(c228.text, /^● f0caaff3 feat  run the whole-tree specs.* !228 .*  6 CI whole-tree specs$/);
   assert.equal(c228.url, 'https://gitlab.com/lokki-app/lokki-caisse/-/merge_requests/228');
-  assert.equal(rows.find((r) => r.key === 'c:s:7763ba57d840ea538c71b3b27d8c014492ce86c7')!.agent, undefined, 'nobody owns that one');
+  assert.equal(rows.find((r) => r.key === 'r:7763ba57d840ea538c71b3b27d8c014492ce86c7')!.agent, undefined, 'nobody owns that one');
   const gate = rows.find((r) => r.key === 'gate:staging')!;
-  assert.match(gate.text, /^⏸ approve:staging on master #1381 · waiting · o opens the job · y copies the play command \(you run it\)$/);
-  assert.ok(text.includes('NOT ON PRODUCTION: nothing waiting (production = staging)'));
+  assert.match(gate.text, /^⏸ approve:staging \(manual\) on master #1381 · waiting · o opens the job · y copies the play command \(you run it\)$/);
+  assert.ok(rows.findIndex((r) => r.key === 'gate:staging') < rows.findIndex((r) => r.key?.startsWith('r:')), 'the gate above the rail');
   const t = laneTreeCtx(v, NOW);
   assert.equal(t.initial, 'gate:staging');
   assert.deepEqual(t.copies!['gate:staging'], { text: PLAY, label: 'the play command of approve:staging (staging)' });
   assert.equal(t.urls['gate:staging'], 'https://gitlab.com/lokki-app/lokki-caisse/-/jobs/18434651125');
-  assert.equal(t.agents!['c:s:f0caaff3171e637577b666a151ac446a833da8ab'], OWNER.id);
+  assert.equal(t.agents!['r:f0caaff3171e637577b666a151ac446a833da8ab'], OWNER.id);
   assert.equal(releaseLine(v, NOW).text, 'lokki-caisse   master ⏸ f0caaff3 25m  staging v1.107.0 · 6 waiting');
 });
 
@@ -70,9 +70,9 @@ test('lane keys: y copies the play command (copy only); o opens the gate job; en
   assert.deepEqual(y.action, { t: 'copy', text: PLAY, label: 'the play command of approve:staging (staging)' });
   assert.deepEqual(reduceDash(ui, { t: 'char', ch: 'o' }, frame(ui), NOW).action, { t: 'gl-link', kind: 'open', url: 'https://gitlab.com/lokki-app/lokki-caisse/-/jobs/18434651125', label: 'job approve:staging' });
   assert.deepEqual(itemKeys(ui, frame(ui)).map((k) => k.key + ' ' + k.label), ['o open job', 'y copy play command']);
-  // up to the newest commit (the list sits above the gate)
-  for (let i = 0; i < 6; i++) ui = reduceDash(ui, { t: 'up' }, frame(ui), NOW).ui;
-  assert.equal(ui.glTree, 'c:s:f0caaff3171e637577b666a151ac446a833da8ab');
+  // down to the newest commit (the rail sits under the gate)
+  ui = reduceDash(ui, { t: 'down' }, frame(ui), NOW).ui;
+  assert.equal(ui.glTree, 'r:f0caaff3171e637577b666a151ac446a833da8ab');
   assert.deepEqual(reduceDash(ui, { t: 'enter' }, frame(ui), NOW).action, { t: 'gl-link', kind: 'open', url: 'https://gitlab.com/lokki-app/lokki-caisse/-/merge_requests/228', label: 'commit f0caaff3' });
   assert.deepEqual(itemKeys(ui, frame(ui)).map((k) => k.key), ['m', 'o']);
   const m = reduceDash(ui, { t: 'char', ch: 'm' }, frame(ui), NOW).ui;
@@ -82,8 +82,8 @@ test('lane keys: y copies the play command (copy only); o opens the gate job; en
   assert.equal(reduceDash(down, { t: 'char', ch: 'y' }, frame(down), NOW).action?.t, 'gl-link', 'y on a commit copies its link');
   // the drawn detail: the cursor on the commit
   const lines = renderDashboard({ items: [], quota: { five: null, seven: null }, warning: null, quiet: false, now: NOW, peek: [], hiddenArchived: 0, ctx: frame(ui), glTab: { items: glItems(d), data: d } }, ui, { cols: 180, rows: 30 }, false);
-  assert.ok(lines.some((l) => /▸ {2}f0caaff3 feat\(ci\)/.test(l)), lines.join('\n'));
-  assert.ok(lines.some((l) => /NOT ON STAGING \(6\)/.test(l)));
+  assert.ok(lines.some((l) => /▸ ● f0caaff3 feat  run the whole-tree/.test(l)), lines.join('\n'));
+  assert.ok(lines.some((l) => /6 not on staging/.test(l)));
 });
 
 test('lane, LokkiApp (real reads): no staging gate, 30 commits not on production cut to 10, the manual release job is the production gate', async () => {
@@ -91,13 +91,17 @@ test('lane, LokkiApp (real reads): no staging gate, 30 commits not on production
   const rows = laneRows(v, NOW);
   const text = rows.map((r) => r.text);
   assert.match(rows.find((r) => r.key === 'pos:staging')!.text, /^staging {5}✓ d714de48 · 30m ago$/, 'the deployment carries its time');
-  assert.ok(text.includes('NOT ON STAGING: nothing, master is on staging'));
+  assert.equal(rows[1].text, 'staging = master · 30 not in production');
   assert.ok(!rows.some((r) => r.key === 'gate:staging'));
-  assert.ok(text.includes('NOT ON PRODUCTION (30) · staging d714de48'));
-  assert.equal(rows.filter((r) => r.key?.startsWith('c:p:')).length, 10);
-  assert.ok(text.includes('  … 20 more'));
+  // the rail is the not-in-production list (15 commits read), the rest counted under it; no second list
+  assert.equal(rows.filter((r) => r.key?.startsWith('r:')).length, 15);
+  assert.ok(!rows.some((r) => r.key?.startsWith('c:')));
+  assert.ok(text.includes('⋮ 15 more not in production'));
+  // a merge commit shows its MR title (the message's first body line), not "Merge branch '…' into 'master'"
+  assert.match(rows.find((r) => r.key === 'r:d714de485671ecbd43fefcb37e74fa09baf106dc')!.text, /^● d714de48 +\[BEL 2\.0\] Donner un lien/);
+  assert.ok(!text.some((t) => t.includes('Merge branch')));
   const g = rows.find((r) => r.key === 'gate:production')!;
-  assert.match(g.text, /^⏸ release on master #9001 · waiting/);
+  assert.match(g.text, /^⏸ release \(manual\) on master #9001 · waiting/);
   assert.equal(g.copy!.text, 'glab api -X POST projects/lokki-app%2FLokkiApp/jobs/18434651137/play');
   assert.equal(releaseLine(v, NOW).text, 'LokkiApp       master ✓ d714de48 38m  staging ✓ 30m ago · 30 not in prod');
 });
@@ -157,7 +161,7 @@ test('Agents: RELEASES (pinned) close the list; enter and m jump to the lane; th
   const lines = renderDashboard({ items: fr(ui).av.items, quota: { five: null, seven: null }, warning: null, quiet: false, now: NOW, peek: [], hiddenArchived: 0, ctx: fr(ui).ctx, glTab: { items: glItems(d), data: d } }, ui, { cols: 170, rows: 30 }, false);
   assert.ok(lines.some((l) => /▸ lokki-caisse ⏸ 25m · v1\.107\.0 · 6 waiting/.test(l)), 'the short form beside the detail:\n' + lines.join('\n'));
   assert.equal(releaseLine(a, NOW).short, 'LokkiApp ✓ 38m · ✓ 30m ago · 30 not in prod');
-  assert.ok(lines.some((l) => /│.*NOT ON STAGING \(6\)/.test(l)), 'the detail beside it is the lane');
+  assert.ok(lines.some((l) => /│.*6 not on staging/.test(l)), 'the detail beside it is the lane');
   for (const k of [{ t: 'enter' } as const, { t: 'char', ch: 'm' } as const]) {
     const go = reduceDash(ui, k, fr(ui).ctx, NOW).ui;
     assert.deepEqual([go.tab, go.glSel, go.focus], ['gitlab', 'master:' + CAISSE, 'list']);

@@ -83,6 +83,32 @@ export function mrFromMessage(message: string): { path: string; iid: number } | 
   return m ? { path: m[1], iid: Number(m[2]) } : null;
 }
 
+const MERGE_SUBJECT = /^Merge branch '([^']+)' into '[^']+'\s*$/;
+
+/**
+ * The title a lane or rail shows for a commit: a GitLab merge commit ("Merge branch 'x' into 'master'") carries the MR title as
+ * the first body line of its message, so that line; any other commit its own subject.
+ */
+export function commitTitle(c: Pick<CommitLite, 'message' | 'title'>): string {
+  if (!MERGE_SUBJECT.test(c.title)) return c.title;
+  const body = c.message.split('\n').slice(1).map((l) => l.trim()).find((l) => l && !/^See merge request /.test(l) && !MERGE_SUBJECT.test(l));
+  return body || c.title;
+}
+
+/**
+ * A title stored before commitTitle existed (or a merge commit with no body): "Merge branch 'fix/bug-rp-x-3d6686f6' into 'master'"
+ * reads as its branch in words, "fix: bug rp x" (the 8-hex suffix GitLab issue branches carry dropped). Any other title as is.
+ */
+export function readableTitle(title: string): string {
+  const m = MERGE_SUBJECT.exec(title);
+  if (!m) return title;
+  const branch = m[1].replace(/-[0-9a-f]{8}$/, '');
+  const at = branch.indexOf('/');
+  const words = (s: string) => s.replace(/[-_]+/g, ' ').trim();
+  // "fix/bug-bel-20-x" → "fix: bug bel 20 x", the branch type as a conventional-commit type
+  return at > 0 && /^[a-z]+$/i.test(branch.slice(0, at)) ? branch.slice(0, at) + ': ' + words(branch.slice(at + 1)) : words(branch);
+}
+
 /** "title (!123)": the GitLab squash default of some projects. Second choice, still no call. */
 export function mrFromTitle(title: string): number | null {
   const m = /\(!(\d+)\)\s*$/.exec(title);

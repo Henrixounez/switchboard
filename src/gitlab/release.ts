@@ -1,11 +1,12 @@
 import type { GlabDeps } from './glab.ts';
 import type { Fetched } from './api.ts';
 import { jobProgress, PROGRESS_MIN_SAMPLES } from './graph.ts';
+import { latestAttempts } from './rules.ts';
 import type { JobRun } from './parse.ts';
 import type { CiStatus, Job } from './types.ts';
 import { gitopsTarget, releaseProfile, type ReleaseProfile } from './release-profile.ts';
 import {
-  fetchCommitMr, fetchCommits, fetchCompare, fetchGitopsTag, fetchLatestDeployment, fetchTags, firstParentLine, mrIidOf, resolvePosition, semver, semverCmp,
+  commitTitle, fetchCommitMr, fetchCommits, fetchCompare, fetchGitopsTag, fetchLatestDeployment, fetchTags, firstParentLine, mrIidOf, resolvePosition, semver, semverCmp,
   type CommitLite, type TagLite,
 } from './release-read.ts';
 
@@ -87,7 +88,7 @@ const emptyData = (project: string): ReleaseData => ({
   notOnStaging: null, candidate: null, tags: [], mrBySha: {}, errors: [],
 });
 
-const lane = (c: CommitLite, mr: number | null | undefined): LaneCommit => (mr == null ? { sha: c.sha, title: c.title } : { sha: c.sha, title: c.title, mrIid: mr });
+const lane = (c: CommitLite, mr: number | null | undefined): LaneCommit => (mr == null ? { sha: c.sha, title: commitTitle(c) } : { sha: c.sha, title: commitTitle(c), mrIid: mr });
 
 /**
  * Refresh one project's release data into the cache (at most every 5 min idle, every minute while a chain is in flight)
@@ -229,7 +230,7 @@ export async function refreshReleaseLane(project: string, glab: GlabDeps, now: n
   if (commitsR.ok && d.masterSha) {
     d.rail = firstParentLine(commits, d.masterSha).commits.slice(0, RAIL_MAX).map((c) => {
       const iid = mrIidOf(c) ?? mr[c.sha] ?? d.mrBySha[c.sha] ?? null;
-      return { sha: c.sha, title: c.title, at: c.at, ...(iid !== null ? { mrIid: iid } : {}) };
+      return { sha: c.sha, title: commitTitle(c), at: c.at, ...(iid !== null ? { mrIid: iid } : {}) };
     });
   }
 
@@ -274,9 +275,31 @@ export interface ReleaseLane {
   notOnStagingKnown: boolean;
   candidate: { tag: string | null; sha: string; notOnProduction: LaneCommit[]; known: boolean; gate: LaneGate | null } | null;
   chainInFlight: ChainJob[];
+  /**
+   * A chain that finished red more than FLIGHT_FRESH_MS ago on a version that is not the one deployed: no longer "in flight",
+   * still a failed release. null: none (a failure that was retried green, or a deployed tag, is not one).
+   */
+  failedRelease?: FailedRelease | null;
 }
+export interface FailedRelease {
+  pipeline: 'master' | 'tag';
+  /** The tag the pipeline ships (null on master). */
+  version: string | null;
+  /** Latest-attempt failed jobs, oldest failure first. */
+  jobs: string[];
+  /** When the last of them ended. */
+  at: number | null;
+}
+/** A finished chain stays in "in flight" (its failure is news) for this long. */
+export const FLIGHT_FRESH_MS = 30 * 60_000;
 
-export interface PipelineInput { status: CiStatus; jobs: Job[] }
+export interface PipelineInput {
+  status: CiStatus;
+  jobs: Job[];
+  /** The ref (a tag pipeline: the version) and the commit it ships: when production / staging already sit there, a failed attempt was retried green. */
+  ref?: string;
+  sha?: string;
+}
 export interface LaneInputs {
   project: string;
   data: ReleaseData | null;
@@ -297,10 +320,7 @@ const TERMINAL: ReadonlySet<CiStatus> = new Set(['success', 'failed', 'canceled'
 const ACTIVE: ReadonlySet<CiStatus> = new Set(['running', 'pending', 'preparing', 'waiting_for_resource', 'scheduled', 'canceling']);
 
 /** The latest attempt of a named job. */
-const latest = (jobs: Job[], name: string): Job | null => {
-  const same = jobs.filter((j) => j.name === name);
-  return same.find((j) => !j.retried) ?? same[0] ?? null;
-};
+const latest = (jobs: Job[], name: string): Job | null => latestAttempts(jobs).find((j) => j.name === name) ?? jobs.find((j) => j.name === name) ?? null;
 const gateOf = (jobs: Job[] | undefined, name: string | undefined): LaneGate | null => {
   const j = jobs && name ? latest(jobs, name) : null;
   return j ? { job: j.name, status: j.status } : null;
@@ -318,19 +338,29 @@ function medianOf(xs: number[]): number | null {
  * No gate named (the stage is not gated), or the gate approved: the chain runs. The gate still manual: nothing is in flight,
  * the pipeline is blocked, which is healthy.
  */
-function chainOf(which: 'master' | 'tag', p: PipelineInput | null | undefined, gateName: string | undefined, history: JobRun[] | null | undefined, now: number): ChainJob[] {
-  if (!p) return [];
+function chainOf(which: 'master' | 'tag', p: PipelineInput | null | undefined, gateName: string | undefined, history: JobRun[] | null | undefined, now: number, deployed = false): { chain: ChainJob[]; failedRelease: FailedRelease | null } {
+  const none = { chain: [] as ChainJob[], failedRelease: null };
+  if (!p) return none;
   if (gateName) {
     const g = latest(p.jobs, gateName);
-    if (!g || !APPROVED.has(g.status)) return [];
+    if (!g || !APPROVED.has(g.status)) return none;
   }
   const out: ChainJob[] = [];
-  for (const j of p.jobs) {
-    if (j.retried || j.name === gateName) continue;
+  // REST lists every attempt of a job: only the newest of a name counts (a failed attempt that was retried is not a failure)
+  const jobs = latestAttempts(p.jobs);
+  // a finished pipeline is in flight only for FLIGHT_FRESH_MS: after that a failure is a failed release, not a running one
+  const endedAt = TERMINAL.has(p.status) ? jobs.reduce<number | null>((m, j) => (j.finishedAt !== null && (m === null || j.finishedAt > m) ? j.finishedAt : m), null) : null;
+  const stale = endedAt !== null && now - endedAt > FLIGHT_FRESH_MS;
+  const old: Job[] = [];
+  for (const j of jobs) {
+    if (j.name === gateName) continue;
     const running = ACTIVE.has(j.status);
     const waiting = j.status === 'created' && !TERMINAL.has(p.status);
     const failed = j.status === 'failed' && !j.allowFailure;
     if (!running && !failed && !(waiting && !j.allowFailure)) continue;
+    // the version is already deployed: the failed attempt was retried and the retry went through
+    if (failed && deployed) continue;
+    if (failed && stale) { old.push(j); continue; }
     const prog = jobProgress(j, history, now);
     const med = prog.median ?? medianOf((history ?? []).filter((r) => r.name === j.name && Number.isFinite(r.duration) && r.duration > 0).map((r) => r.duration));
     out.push({
@@ -341,7 +371,11 @@ function chainOf(which: 'master' | 'tag', p: PipelineInput | null | undefined, g
       webUrl: j.webUrl,
     });
   }
-  return out.sort((a, b) => (a.startedAt ?? Infinity) - (b.startedAt ?? Infinity));
+  const lastEnd = old.reduce<number | null>((m, j) => (j.finishedAt !== null && (m === null || j.finishedAt > m) ? j.finishedAt : m), null);
+  const failedRelease: FailedRelease | null = old.length
+    ? { pipeline: which, version: which === 'tag' ? p.ref ?? null : null, jobs: old.sort((a, b) => (a.finishedAt ?? 0) - (b.finishedAt ?? 0)).map((j) => j.name), at: lastEnd }
+    : null;
+  return { chain: out.sort((a, b) => (a.startedAt ?? Infinity) - (b.startedAt ?? Infinity)), failedRelease };
 }
 
 /** The pure lane model, from the cached reads plus the live pipelines. null: the project has no release profile. */
@@ -352,6 +386,11 @@ export function buildReleaseLane(i: LaneInputs): ReleaseLane | null {
   const masterSha = i.masterSha ?? d?.masterSha ?? null;
   const masterGateName = profile.stagingGate ?? (profile.productionGateOn === 'master' ? profile.productionGate : undefined);
   const pos = (p: ReleasePosition | null | undefined) => ({ sha: p?.sha ?? null, ...(p?.tag ? { tag: p.tag } : {}), ...(p?.at !== undefined ? { at: p.at } : {}) });
+  // a tag whose version production already runs, a master whose commit staging already runs: it went through, whatever failed on the way
+  const tagDeployed = !!i.tag && ((!!i.tag.ref && d?.production?.tag === i.tag.ref) || (!!i.tag.sha && d?.production?.sha === i.tag.sha));
+  const masterDeployed = !!i.master?.sha && d?.staging?.sha === i.master.sha;
+  const mChain = chainOf('master', i.master, profile.stagingGate, i.jobHistory, i.now, masterDeployed);
+  const tChain = chainOf('tag', i.tag, profile.productionGateOn === 'tag' ? profile.productionGate : undefined, i.jobHistory, i.now, tagDeployed);
   const prodGate = profile.productionGateOn === 'tag' ? gateOf(i.tag?.jobs, profile.productionGate) : gateOf(i.master?.jobs, profile.productionGate);
   return {
     project: i.project,
@@ -365,9 +404,7 @@ export function buildReleaseLane(i: LaneInputs): ReleaseLane | null {
     notOnStaging: d?.notOnStaging ?? [],
     notOnStagingKnown: d?.notOnStaging != null,
     candidate: d?.candidate ? { tag: d.candidate.tag, sha: d.candidate.sha, notOnProduction: d.candidate.notOnProduction ?? [], known: d.candidate.notOnProduction != null, gate: prodGate } : null,
-    chainInFlight: [
-      ...chainOf('master', i.master, profile.stagingGate, i.jobHistory, i.now),
-      ...chainOf('tag', i.tag, profile.productionGateOn === 'tag' ? profile.productionGate : undefined, i.jobHistory, i.now),
-    ],
+    chainInFlight: [...mChain.chain, ...tChain.chain],
+    failedRelease: tChain.failedRelease ?? mChain.failedRelease,
   };
 }

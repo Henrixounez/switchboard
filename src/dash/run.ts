@@ -232,12 +232,17 @@ export function glHealth(cfg: Config, now: number): GlHealth | null {
     const auth = fc?.status === 'auth';
     let master: GlHealth['master'] = null;
     const beyond = readBeyond();
-    for (const p of gitlabProjects(cfg)) {
+    const masters: NonNullable<GlHealth['masters']> = [];
+    // pinned projects first, the GitLab tab's order: every project's strip is named, so the header and each lane agree
+    for (const p of [...gitlabProjects(cfg)].sort((a, b) => Number(!!b.cfg.pinned) - Number(!!a.cfg.pinned))) {
       const pipes = beyond[p.projectPath]?.master?.pipelines;
-      if (pipes?.length) { const h = masterHealth(pipes); master = { glyphs: h.glyphs, tone: h.tone }; break; }
+      if (!pipes?.length) continue;
+      const h = masterHealth(pipes);
+      master ??= { glyphs: h.glyphs, tone: h.tone };
+      masters.push({ project: p.projectPath.split('/').pop() || p.projectPath, glyphs: h.glyphs.replace(/\s+/g, ''), tone: h.tone });
     }
     const reviews = reviewRequests(visibleTodos(readTodos()?.todos ?? [], cfg.gitlab?.todos ?? 'own', fc?.fleet?.username ?? '')).length;
-    return { master, reviews, ageMs, stale: staleness(ageMs, interval, auth), auth };
+    return { master, masters, reviews, ageMs, stale: staleness(ageMs, interval, auth), auth };
   } catch {
     return null;
   }

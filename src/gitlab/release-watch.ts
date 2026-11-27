@@ -192,9 +192,9 @@ export function laneFrom(project: string, s: ReleaseState, beyond: BeyondEntry |
   const m = w.master && (!top || top.id === w.master.id || w.master.listedAt >= (beyond?.master?.fetchedAt ?? 0)) ? w.master : null;
   return buildReleaseLane({
     project, data: s.lanes[project] ?? null, now, profiles,
-    master: m ? { status: top?.id === m.id && (beyond?.master?.fetchedAt ?? 0) > m.listedAt ? top.status : m.status, jobs: m.jobs ?? [] } : top ? { status: top.status, jobs: [] } : null,
+    master: m ? { status: top?.id === m.id && (beyond?.master?.fetchedAt ?? 0) > m.listedAt ? top.status : m.status, jobs: m.jobs ?? [], sha: m.sha } : top ? { status: top.status, jobs: [] } : null,
     masterSha: m?.sha ?? top?.sha ?? null,
-    tag: w.tag ? { status: w.tag.status, jobs: w.tag.jobs ?? [] } : null,
+    tag: w.tag ? { status: w.tag.status, jobs: w.tag.jobs ?? [], ref: w.tag.ref, sha: w.tag.sha } : null,
     jobHistory: beyond?.jobHistory?.runs ?? null,
   });
 }

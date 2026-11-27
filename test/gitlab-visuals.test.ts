@@ -43,16 +43,20 @@ test('rail (real reads): ● head waiting on the gate, ↷ the commits riding wi
   assert.equal(v.rail?.length, 15, 'the 15 newest first-parent commits of the commits page the lane reads anyway');
   const rows = laneRows(v, NOW);
   const rail = rows.filter((x) => x.key?.startsWith('r:'));
-  assert.equal(rows[1].text, 'RAIL  master ━▶ staging ━▶ production');
-  assert.match(rail[0].text, /^● f0caaff3 feat\(ci\): run the whole-tree … !228 {3}\d+m +✓ \S+ +‖ approve:staging waiting +6 CI whole-tree specs$/);
+  assert.ok(rows.some((x) => x.text === 'RAIL  master ━▶ staging ━▶ production'));
+  // the conventional-commit type in its own column, the title after it
+  assert.match(rail[0].text, /^● f0caaff3 feat  run the whole-tree specs CI runs … !228 {3}\d+m +✓ \S+ +‖ approve:staging waiting +6 CI whole-tree specs$/);
   assert.equal(rail[0].url, 'https://gitlab.com/lokki-app/lokki-caisse/-/merge_requests/228');
   assert.equal(rail[0].agent?.id, 'id-6', 'm jumps to the owning session from the rail too');
   for (const x of rail.slice(1, 6)) assert.match(x.text, /↷ rides with f0caaff3$/, x.text);
   const staging = rail.find((x) => x.key === 'r:d06534a8ee89d06ed1b5b31dd8ef5ea0ab6d2d4b' || x.text.includes('d06534a8'))!;
-  assert.match(staging.text, /^◆ d06534a8 .*✓ on staging +v1\.107\.0 ◀ STAGING ◀ PROD {2}pkg ✓+ deploy ✓+$/);
+  // the ◀ STAGING marker says it: no "✓ on staging" beside it
+  assert.match(staging.text, /^◆ d06534a8 .*· +v1\.107\.0 ◀ STAGING ◀ PROD {2}pkg ✓+ deploy ✓+$/);
+  assert.doesNotMatch(staging.text, /on staging/);
   assert.match(rail.find((x) => x.text.includes('bb3689da'))!.text, /^◆ bb3689da .* v1\.106\.0$/);
-  // the NOT ON STAGING list stays under the rail, with the same keys as before
-  assert.ok(rows.some((x) => x.key === 'c:s:f0caaff3171e637577b666a151ac446a833da8ab'));
+  // the rail IS the not-on-staging list: no second list of the same commits, its count in the summary line
+  assert.ok(!rows.some((x) => x.key?.startsWith('c:')));
+  assert.equal(rows[1].text, '6 not on staging · nothing waiting for production (production = staging)');
   assert.equal(laneTreeCtx(v, NOW).initial, 'gate:staging', 'nothing failed: the cursor still opens on the gate');
 });
 

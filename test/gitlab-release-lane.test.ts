@@ -371,3 +371,51 @@ test('lane: the model is plain JSON (it can be cached or sent)', async () => {
   const lane = buildReleaseLane({ project: CAISSE, data: cache[CAISSE], now: NOW });
   assert.deepEqual(JSON.parse(JSON.stringify(lane)), lane);
 });
+
+// ---- a finished release chain: the old attempts that were retried green are not failures ----------------------------
+
+/** The real LokkiApp tag pipeline of v1.236.0 (#12765): 65 jobs listed with include_retried, 13 of them failed attempts that a retry later turned green. */
+const tagApp = () => json('release-tag-pipeline-jobs-app.real.json');
+const FINISHED = Date.parse('2026-11-27T08:47:29Z');
+
+test('lane, LokkiApp v1.236.0 (real #12765): 13 failed attempts were retried green: not in flight, not red, whatever the clock or the refs', async () => {
+  const cache: ReleaseCache = {};
+  await refreshReleaseLane(APP, router(appRoutes()).deps, NOW, cache);
+  const raw = tagApp();
+  assert.equal(raw.jobs.filter((j: any) => j.status === 'failed').length, 13, 'the real list: 13 failed attempts');
+  assert.ok(raw.jobs.some((j: any) => j.status === 'failed' && j.name === 'deploy:api:prod') && raw.jobs.some((j: any) => j.status === 'success' && j.name === 'deploy:api:prod'));
+  const jobs = parseJobs(raw.jobs);
+  assert.ok(jobs.every((j) => !j.retried), 'REST gives no retried flag: only the ids tell the attempts apart');
+  for (const at of [FINISHED + 60_000, NOW]) {
+    for (const refs of [{}, { ref: raw.pipeline.ref, sha: raw.pipeline.sha }]) {
+      const lane = buildReleaseLane({ project: APP, data: cache[APP], tag: { status: 'success', jobs, ...refs }, now: at })!;
+      assert.deepEqual(lane.chainInFlight, []);
+      assert.equal(lane.failedRelease ?? null, null);
+    }
+  }
+  assert.equal(cache[APP].production?.tag, 'v1.236.0', 'production is on that tag');
+});
+
+test('lane: a latest attempt that failed - in flight while fresh, a failed release after 30 min, nothing once the tag is deployed', async () => {
+  const cache: ReleaseCache = {};
+  await refreshReleaseLane(APP, router(appRoutes()).deps, NOW, cache);
+  const raw = tagApp();
+  // the retry of deploy:api:prod failed too: its newest attempt (highest id) is red
+  const newest = raw.jobs.find((j: any) => j.id === 18422304802);
+  Object.assign(newest, { status: 'failed', finished_at: '2026-11-27T08:38:00.000Z', duration: 45 });
+  Object.assign(raw.pipeline, { status: 'failed' });
+  const jobs = parseJobs(raw.jobs);
+  const at = Date.parse('2026-11-27T08:38:00Z');
+  const next = { ref: 'v1.237.0', sha: 'e'.repeat(40) };
+  const fresh = buildReleaseLane({ project: APP, data: cache[APP], tag: { status: 'failed', jobs, ...next }, now: at + 5 * 60_000 })!;
+  assert.deepEqual(fresh.chainInFlight.map((j) => [j.job, j.status]), [['deploy:api:prod', 'failed']], 'one job: the older attempts do not count');
+  assert.equal(fresh.failedRelease ?? null, null);
+  const old = buildReleaseLane({ project: APP, data: cache[APP], tag: { status: 'failed', jobs, ...next }, now: NOW })!;
+  assert.deepEqual(old.chainInFlight, [], 'finished long ago: not in flight');
+  assert.deepEqual(old.failedRelease, { pipeline: 'tag', version: 'v1.237.0', jobs: ['deploy:api:prod'], at: at });
+  const deployed = buildReleaseLane({ project: APP, data: cache[APP], tag: { status: 'failed', jobs, ref: 'v1.236.0', sha: raw.pipeline.sha }, now: NOW })!;
+  assert.deepEqual(deployed.chainInFlight, [], 'production already runs v1.236.0');
+  assert.equal(deployed.failedRelease ?? null, null);
+  const byTag = buildReleaseLane({ project: APP, data: cache[APP], tag: { status: 'failed', jobs, ref: 'v1.236.0', sha: next.sha }, now: at + 60_000 })!;
+  assert.deepEqual(byTag.chainInFlight, [], 'the tag alone is enough');
+});

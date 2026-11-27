@@ -19,6 +19,8 @@ import type { MasterRun } from '../gitlab/release-watch.ts';
 import type { RailCommit } from '../gitlab/release.ts';
 import type { PipelineRef } from '../gitlab/types.ts';
 import { clipW, truncateVisible, visibleWidth } from './text.ts';
+import { PAUSE } from '../gitlab/rules.ts';
+import { readableTitle } from '../gitlab/release-read.ts';
 
 export interface LaneView {
   project: string;
@@ -46,6 +48,8 @@ export interface LaneRow extends TreeLine {
   retry?: { target: RetryTarget; verdict: string };
   /** Drawn with its spaces kept (the rail's columns). */
   raw?: boolean;
+  /** The text in painted pieces ([text, SGR code]; '' = default colour): only glyphs coloured, secondary facts dim. Joined, they are `text`. */
+  spans?: Array<[string, string]>;
 }
 
 /** Lines shown per commit list; the rest is "… n more". */
@@ -126,79 +130,47 @@ export function chainJobText(j: ChainJob): string {
 
 const jobRef = (project: string, j: Job): JobRef => ({ id: j.id, projectPath: project, name: j.name, status: j.status });
 
-/** Pure: the lane's lines, in display order. Keys: "pos:master", "c:s:<sha>" / "c:p:<sha>" (commits), "gate:staging" / "gate:production", "job:<name>@chain-<pipeline>". */
-export function laneRows(v: LaneView, now: number): LaneRow[] {
+/**
+ * Pure: the lane's lines, in display order (readability pass 2026-11-27): the head, one summary line of counts, the gates, a release
+ * chain in flight (what is abnormal first), the rail (it IS the not-on-staging / not-in-production list, with its markers), then the
+ * three positions. Without a rail the two commit lists come back. Keys: "pos:master", "c:s:<sha>" / "c:p:<sha>" (commits),
+ * "r:<sha>" (rail), "gate:staging" / "gate:production", "job:<name>@chain-<pipeline>".
+ */
+export function laneRows(v: LaneView, now: number, w?: number): LaneRow[] {
   const L = v.lane;
   const out: LaneRow[] = [];
   const read = L.fetchedAt === null ? 'not read yet' : 'read ' + ago(now, L.fetchedAt) + (L.complete ? '' : ' (still reading)') + (L.stale ? ' · master moved since' : '');
-  out.push({ key: null, text: short(v.project) + ' · release lane · ' + read, bold: true });
+  out.push({ key: null, text: short(v.project) + ' · release lane · ' + read, bold: true, spans: [[short(v.project) + ' · release lane', '1'], [' · ' + read, '90']] });
   for (const e of L.errors.slice(0, 2)) out.push({ key: null, text: '⚠ ' + clean(e), tone: 'wait' });
-  // the release rail first (rail.ts): what the lists below say, as one picture
-  const rail = railRows({ project: v.project, rail: v.rail, runs: v.runs, pipelines: v.pipelines, master: v.master, tag: v.tag, tags: v.tags, base: v.base, staging: L.staging, production: L.production, notOnStaging: L.notOnStaging, notOnStagingKnown: L.notOnStagingKnown, chainJobs: L.chainInFlight.map((j) => j.job), owners: v.owners }, now);
-  if (rail.length) out.push(...rail, { key: null, text: '' });
-  // positions
-  const m = v.master;
-  const mStatus = L.master.pipelineStatus;
-  out.push({ key: 'pos:master', text: 'master      ' + statusGlyph(mStatus) + ' ' + sha8(L.master.sha) + (m ? ' #' + (m.iid ?? m.id) + (m.createdAt ? ' · ' + ago(now, m.createdAt) : '') : '') + (mStatus === 'manual' ? ' · waiting on a manual gate (healthy)' : mStatus ? ' · ' + mStatus : ''), tone: toneOf(mStatus), url: m?.webUrl ?? null });
-  const sAt = deployedAt(v, 'staging');
-  const onStaging = L.notOnStagingKnown && L.notOnStaging.length === 0;
-  const behind = L.notOnStagingKnown && L.notOnStaging.length ? ' · ' + L.notOnStaging.length + ' behind master' : '';
-  out.push({ key: 'pos:staging', text: 'staging     ' + (L.staging.sha ? '✓ ' + sha8(L.staging.sha) + (L.staging.tag ? ' ' + L.staging.tag : '') + (sAt ? ' · ' + ago(now, sAt) : '') + behind : '? not read yet'), tone: L.staging.sha && onStaging ? 'ok' : undefined, dim: !L.staging.sha, url: L.staging.sha && v.base ? v.base + '/-/commit/' + L.staging.sha : null });
-  const pAt = deployedAt(v, 'production');
-  out.push({ key: 'pos:production', text: 'production  ' + (L.production.sha ? '✓ ' + (L.production.tag ?? sha8(L.production.sha)) + (L.production.tag ? ' ' + sha8(L.production.sha) : '') + (pAt ? ' · ' + ago(now, pAt) : '') : '? not read yet'), dim: !L.production.sha, url: L.production.tag && v.base ? v.base + '/-/tags/' + L.production.tag : L.production.sha && v.base ? v.base + '/-/commit/' + L.production.sha : null });
+  const profile = releaseProfile(v.project);
+  const cand = L.candidate;
 
-  const commit = (prefix: string, c: LaneCommit): LaneRow => {
-    const a = c.mrIid !== undefined ? v.owners[c.mrIid] : undefined;
-    const tail = (c.mrIid !== undefined ? '  !' + c.mrIid : '') + (a ? '  ' + a.number + ' ' + clean(a.title) : '');
-    const url = v.base ? (c.mrIid !== undefined ? v.base + '/-/merge_requests/' + c.mrIid : v.base + '/-/commit/' + c.sha) : null;
-    return { key: prefix + c.sha, text: '  ' + sha8(c.sha) + ' ' + clean(c.title) + tail, url, ...(a ? { agent: a } : {}) };
-  };
-  const list = (prefix: string, cs: LaneCommit[]) => {
-    for (const c of cs.slice(0, LANE_LIST_MAX)) out.push(commit(prefix, c));
-    if (cs.length > LANE_LIST_MAX) out.push({ key: null, text: '  … ' + (cs.length - LANE_LIST_MAX) + ' more', dim: true });
-  };
+  // one line of counts: what the two lists below the rail used to spell out
+  const counts: string[] = [];
+  if (L.notOnStagingKnown) counts.push(L.notOnStaging.length ? L.notOnStaging.length + ' not on staging' : 'staging = master');
+  if (cand?.known) counts.push(cand.notOnProduction.length + ' not in production' + (cand.tag ? ' · candidate ' + cand.tag : ''));
+  else if (!cand && L.production.sha) counts.push('nothing waiting for production' + (L.production.sha === L.staging.sha ? ' (production = staging)' : ''));
+  if (counts.length) out.push({ key: null, text: counts.join(' · ') });
+
   const gateRow = (key: string, side: string, j: Job | null, gate: string | undefined, where: string): void => {
     if (!gate) return;
-    if (!j) { out.push({ key: null, text: '⏸ ' + gate + ' ' + where + ': its pipeline\'s jobs are not read yet', dim: true }); return; }
+    if (!j) { out.push({ key: null, text: PAUSE + ' ' + gate + ' (manual) ' + where + ': its pipeline\'s jobs are not read yet', dim: true }); return; }
     const waiting = j.status === 'manual';
     const what = waiting ? 'waiting · o opens the job · y copies the play command (you run it)' : j.status === 'success' ? 'played' + (j.finishedAt ? ' ' + ago(now, j.finishedAt) : '') : j.status;
-    out.push({ key, text: statusGlyph(j.status) + ' ' + j.name + ' ' + where + ' · ' + what, tone: waiting ? 'wait' : toneOf(j.status), url: j.webUrl, job: jobRef(v.project, j), ...(waiting && j.id !== null ? { copy: { text: playCommand(v.project, j.id), label: 'the play command of ' + j.name + ' (' + side + ')' } } : {}) });
+    out.push({ key, text: statusGlyph(j.status) + ' ' + j.name + (waiting ? ' (manual)' : '') + ' ' + where + ' · ' + what, tone: waiting ? 'wait' : toneOf(j.status), url: j.webUrl, job: jobRef(v.project, j), ...(waiting && j.id !== null ? { copy: { text: playCommand(v.project, j.id), label: 'the play command of ' + j.name + ' (' + side + ')' } } : {}) });
   };
-
-  // not on staging, and its gate
-  out.push({ key: null, text: '' });
-  if (!L.notOnStagingKnown) out.push({ key: null, text: 'NOT ON STAGING: ' + (L.staging.sha ? 'not worked out yet' : 'staging position unknown'), dim: true });
-  else if (L.notOnStaging.length === 0) out.push({ key: null, text: 'NOT ON STAGING: nothing, master is on staging', tone: 'ok' });
-  else {
-    out.push({ key: null, text: 'NOT ON STAGING (' + L.notOnStaging.length + ')', bold: true });
-    list('c:s:', L.notOnStaging);
-  }
-  const profile = releaseProfile(v.project);
   const sGate = profile?.stagingGate;
   if (sGate) gateRow('gate:staging', 'staging', v.master ? jobNamed(v.master.jobs, sGate) : null, sGate, 'on master #' + (v.master?.iid ?? v.master?.id ?? '?'));
   else if (L.notOnStaging.length) out.push({ key: null, text: 'staging deploys by itself after each master pipeline (no gate)', dim: true });
-
-  // the production candidate
-  const cand = L.candidate;
-  out.push({ key: null, text: '' });
-  if (!cand) out.push({ key: null, text: 'NOT ON PRODUCTION: ' + (L.production.sha ? 'nothing waiting' + (L.production.sha === L.staging.sha ? ' (production = staging)' : '') : 'production position unknown'), tone: L.production.sha ? 'ok' : undefined, dim: !L.production.sha });
-  else {
-    const label = cand.tag ? 'candidate ' + cand.tag : 'staging ' + sha8(cand.sha);
-    if (!cand.known) out.push({ key: null, text: 'NOT ON PRODUCTION · ' + label + ': not worked out yet', dim: true });
-    else {
-      out.push({ key: null, text: 'NOT ON PRODUCTION (' + cand.notOnProduction.length + ') · ' + label, bold: true });
-      list('c:p:', cand.notOnProduction);
-    }
-    const pg = profile?.productionGate ? { name: profile.productionGate, on: profile.productionGateOn } : null;
-    if (pg) {
-      const onTag = pg.on === 'tag';
-      // the tag pipeline read is the candidate's only when its ref is the candidate's tag
-      const pipe = onTag ? (v.tag && (!cand.tag || v.tag.ref === cand.tag) ? v.tag : null) : v.master;
-      gateRow('gate:production', 'production', pipe ? jobNamed(pipe.jobs, pg.name) : null, pg.name, onTag ? 'on tag ' + (cand.tag ?? '?') + (pipe ? ' #' + (pipe.iid ?? pipe.id) : '') : 'on master #' + (v.master?.iid ?? v.master?.id ?? '?'));
-    }
+  const pg = cand && profile?.productionGate ? { name: profile.productionGate, on: profile.productionGateOn } : null;
+  if (cand && pg) {
+    const onTag = pg.on === 'tag';
+    // the tag pipeline read is the candidate's only when its ref is the candidate's tag
+    const pipe = onTag ? (v.tag && (!cand.tag || v.tag.ref === cand.tag) ? v.tag : null) : v.master;
+    gateRow('gate:production', 'production', pipe ? jobNamed(pipe.jobs, pg.name) : null, pg.name, onTag ? 'on tag ' + (cand.tag ?? '?') + (pipe ? ' #' + (pipe.iid ?? pipe.id) : '') : 'on master #' + (v.master?.iid ?? v.master?.id ?? '?'));
   }
 
-  // a chain in flight, as one block
+  // a chain in flight, as one block, before the rail: a failed release is the first thing to see
   const chain = L.chainInFlight;
   if (chain.length) {
     out.push({ key: null, text: '' });
@@ -208,20 +180,87 @@ export function laneRows(v: LaneView, now: number): LaneRow[] {
       const p = side === 'master' ? v.master : v.tag;
       const eta = chainEta(js);
       const failed = js.filter((j) => j.status === 'failed');
-      const head = 'RELEASE IN FLIGHT → ' + (side === 'master' ? 'staging' : 'production') + ' · ' + (side === 'master' ? 'master' : p?.ref ?? 'tag') + (p ? ' #' + (p.iid ?? p.id) : '') + ' · ' + js.map((j) => statusGlyph(j.status)).join('') + (failed.length ? ' · ' + failed.length + ' failed' : eta !== null ? ' · ETA ~' + fmtDuration(eta) + ' (' + hhmm(now + eta * 1000) + ')' : '');
+      const over = !!p && ['success', 'failed', 'canceled', 'skipped'].includes(p.status) && js.every((j) => j.status === 'failed');
+      const head = (over ? 'RELEASE FAILED → ' : 'RELEASE IN FLIGHT → ') + (side === 'master' ? 'staging' : 'production') + ' · ' + (side === 'master' ? 'master' : p?.ref ?? 'tag') + (p ? ' #' + (p.iid ?? p.id) : '') + ' · ' + js.map((j) => statusGlyph(j.status)).join('') + (failed.length ? ' · ' + failed.length + ' failed' : eta !== null ? ' · ETA ~' + fmtDuration(eta) + ' (' + hhmm(now + eta * 1000) + ')' : '');
       out.push({ key: null, text: head, bold: true, tone: failed.length ? 'bad' : 'wait' });
+      const verdictOf = (j: ChainJob) => heuristicVerdict((p ? jobNamed(p.jobs, j.job) : null)?.failureReason ?? null).text;
+      // one verdict for the lot when every failed job has the same one (13 identical lines buried the rail)
+      const verdicts = new Set(failed.map(verdictOf));
+      const shared = failed.length > 1 && verdicts.size === 1 ? [...verdicts][0] : null;
       for (const j of js) {
         const real = p ? jobNamed(p.jobs, j.job) : null;
         out.push({ key: 'job:' + j.job + '@chain-' + side, text: '  ' + statusGlyph(j.status) + ' ' + j.job + '  ' + chainJobText(j), tone: j.status === 'failed' ? 'bad' : j.status === 'running' ? 'wait' : undefined, dim: j.status === 'created', url: j.webUrl, ...(real ? { job: jobRef(v.project, real) } : {}) });
-        if (j.status === 'failed') {
-          out.push({ key: null, text: '    verdict: ' + heuristicVerdict(real?.failureReason ?? null).text + ' · v reads its log · o opens the job', tone: 'bad' });
+        if (j.status === 'failed' && shared === null) {
+          out.push({ key: null, text: '    verdict: ' + verdictOf(j) + ' · v reads its log · o opens the job', tone: 'bad' });
         }
+      }
+      if (shared !== null) out.push({ key: null, text: '    verdict (all ' + failed.length + '): ' + shared + ' · v reads a job\'s log · o opens it', tone: 'bad' });
+    }
+  }
+
+  // a chain that ended red a while ago and whose version is not deployed: not in flight, still a failed release
+  const fr = L.failedRelease;
+  if (fr && !chain.some((j) => j.pipeline === fr.pipeline)) {
+    const p = fr.pipeline === 'master' ? v.master : v.tag;
+    out.push({ key: null, text: '' });
+    out.push({ key: null, text: 'RELEASE FAILED → ' + (fr.pipeline === 'master' ? 'staging' : 'production') + ' · ' + (fr.version ?? 'master') + (p ? ' #' + (p.iid ?? p.id) : '') + ' · ' + (fr.jobs.length === 1 ? fr.jobs[0] : fr.jobs.length + ' jobs') + ' failed' + (fr.at !== null ? ' ' + hhmm(fr.at) : ''), bold: true, tone: 'bad', ...(p?.webUrl ? { url: p.webUrl } : {}) });
+  }
+
+  // the release rail (rail.ts): the commit lists as one picture, staging and production marked on it
+  const rail = railRows({ project: v.project, rail: v.rail, runs: v.runs, pipelines: v.pipelines, master: v.master, tag: v.tag, tags: v.tags, base: v.base, staging: L.staging, production: L.production, notOnStaging: L.notOnStaging, notOnStagingKnown: L.notOnStagingKnown, chainJobs: L.chainInFlight.map((j) => j.job), owners: v.owners }, now, w);
+  if (rail.length) {
+    out.push({ key: null, text: '' }, ...rail);
+    const onRail = new Set((v.rail ?? []).map((c) => c.sha));
+    const off = cand?.known ? cand.notOnProduction.filter((c) => !onRail.has(c.sha)).length : 0;
+    if (off) out.push({ key: null, text: '⋮ ' + off + ' more not in production', dim: true });
+  }
+
+  // positions
+  out.push({ key: null, text: '' });
+  const m = v.master;
+  const mStatus = L.master.pipelineStatus;
+  const gates = [...new Set(latestJobs(m?.jobs).filter((j) => j.status === 'manual' && !j.allowFailure).map((j) => j.name))];
+  out.push({ key: 'pos:master', text: 'master      ' + statusGlyph(mStatus) + ' ' + sha8(L.master.sha) + (m ? ' #' + (m.iid ?? m.id) + (m.createdAt ? ' · ' + ago(now, m.createdAt) : '') : '') + (mStatus === 'manual' ? ' · waiting on ' + (gates.length ? gates.join(', ') : 'a manual job') + ' (manual · healthy)' : mStatus ? ' · ' + mStatus : ''), tone: toneOf(mStatus), url: m?.webUrl ?? null });
+  const sAt = deployedAt(v, 'staging');
+  const onStaging = L.notOnStagingKnown && L.notOnStaging.length === 0;
+  const behind = L.notOnStagingKnown && L.notOnStaging.length ? ' · ' + L.notOnStaging.length + ' behind master' : '';
+  out.push({ key: 'pos:staging', text: 'staging     ' + (L.staging.sha ? '✓ ' + sha8(L.staging.sha) + (L.staging.tag ? ' ' + L.staging.tag : '') + (sAt ? ' · ' + ago(now, sAt) : '') + behind : '? not read yet'), tone: L.staging.sha && onStaging ? 'ok' : undefined, dim: !L.staging.sha, url: L.staging.sha && v.base ? v.base + '/-/commit/' + L.staging.sha : null });
+  const pAt = deployedAt(v, 'production');
+  out.push({ key: 'pos:production', text: 'production  ' + (L.production.sha ? '✓ ' + (L.production.tag ?? sha8(L.production.sha)) + (L.production.tag ? ' ' + sha8(L.production.sha) : '') + (pAt ? ' · ' + ago(now, pAt) : '') : '? not read yet'), dim: !L.production.sha, url: L.production.tag && v.base ? v.base + '/-/tags/' + L.production.tag : L.production.sha && v.base ? v.base + '/-/commit/' + L.production.sha : null });
+  if (mStatus === 'manual') out.push({ key: null, text: PAUSE + ' = the pipeline passed and stops on a manual job (a gate you play): healthy', dim: true });
+
+  // no rail read yet: the two lists, as before it existed
+  if (!rail.length) {
+    const commit = (prefix: string, c: LaneCommit): LaneRow => {
+      const a = c.mrIid !== undefined ? v.owners[c.mrIid] : undefined;
+      const tail = (c.mrIid !== undefined ? '  !' + c.mrIid : '') + (a ? '  ' + a.number + ' ' + clean(a.title) : '');
+      const url = v.base ? (c.mrIid !== undefined ? v.base + '/-/merge_requests/' + c.mrIid : v.base + '/-/commit/' + c.sha) : null;
+      return { key: prefix + c.sha, text: '  ' + sha8(c.sha) + ' ' + clean(readableTitle(c.title)) + tail, url, ...(a ? { agent: a } : {}) };
+    };
+    const list = (prefix: string, cs: LaneCommit[]) => {
+      for (const c of cs.slice(0, LANE_LIST_MAX)) out.push(commit(prefix, c));
+      if (cs.length > LANE_LIST_MAX) out.push({ key: null, text: '  … ' + (cs.length - LANE_LIST_MAX) + ' more', dim: true });
+    };
+    out.push({ key: null, text: '' });
+    if (!L.notOnStagingKnown) out.push({ key: null, text: 'NOT ON STAGING: ' + (L.staging.sha ? 'not worked out yet' : 'staging position unknown'), dim: true });
+    else if (L.notOnStaging.length === 0) out.push({ key: null, text: 'NOT ON STAGING: nothing, master is on staging', tone: 'ok' });
+    else {
+      out.push({ key: null, text: 'NOT ON STAGING (' + L.notOnStaging.length + ')', bold: true });
+      list('c:s:', L.notOnStaging);
+    }
+    out.push({ key: null, text: '' });
+    if (!cand) out.push({ key: null, text: 'NOT ON PRODUCTION: ' + (L.production.sha ? 'nothing waiting' + (L.production.sha === L.staging.sha ? ' (production = staging)' : '') : 'production position unknown'), tone: L.production.sha ? 'ok' : undefined, dim: !L.production.sha });
+    else {
+      const label = cand.tag ? 'candidate ' + cand.tag : 'staging ' + sha8(cand.sha);
+      if (!cand.known) out.push({ key: null, text: 'NOT ON PRODUCTION · ' + label + ': not worked out yet', dim: true });
+      else {
+        out.push({ key: null, text: 'NOT ON PRODUCTION (' + cand.notOnProduction.length + ') · ' + label, bold: true });
+        list('c:p:', cand.notOnProduction);
       }
     }
   }
   return out;
 }
-
 
 /** What the reducer needs of a lane: its selectable keys, urls, jobs (the log pane), owners (m) and play commands (y). */
 export function laneTreeCtx(v: LaneView, now: number): TreeCtx {
@@ -242,18 +281,26 @@ export function laneTreeCtx(v: LaneView, now: number): TreeCtx {
     if (r.retry) retry[r.key] = r.retry;
   }
   // the cursor opens on what waits on you: a failed chain job, else a gate, else the first commit not on staging
-  const initial = keys.find((k) => (k.startsWith('job:') || k.startsWith('rj:')) && rows.find((r) => r.key === k)?.tone === 'bad') ?? keys.find((k) => k.startsWith('gate:') && copies[k]) ?? keys.find((k) => k.startsWith('c:')) ?? keys[0] ?? null;
+  const initial = keys.find((k) => (k.startsWith('job:') || k.startsWith('rj:')) && rows.find((r) => r.key === k)?.tone === 'bad') ?? keys.find((k) => k.startsWith('gate:') && copies[k]) ?? keys.find((k) => k.startsWith('c:') || k.startsWith('r:')) ?? keys[0] ?? null;
   return { keys, shards: [], parent: {}, initial, urls, mrKey: 'lane:' + v.project, jobs, lane: v.project, agents, copies, ...(Object.keys(retry).length ? { retry } : {}) };
 }
 
 type Paint = (code: string, s: string) => string;
 const CODE: Record<string, string> = { ok: '32', bad: '31', wait: '33' };
 
+/** Painted pieces clipped to w columns (an ellipsis where they were cut). */
+export function paintSpans(spans: Array<[string, string]>, c: Paint, w: number): string {
+  const full = spans.map(([t, code]) => (code && t ? c(code, t) : t)).join('');
+  const plain = spans.map(([t]) => t).join('');
+  if (visibleWidth(plain) <= w) return full;
+  return truncateVisible(full, w - 1).replace(/\x1b\[0m$/, '') + '…';
+}
+
 /** The lane as detail lines (cursor ▸ when focused), and the key of each line for the mouse. */
 export function laneDetail(v: LaneView, o: { w: number; h: number; cursor: string | null; c: Paint; now: number; stale: boolean; hint?: string }): { lines: string[]; keys: Array<string | null> } {
   const { c } = o;
   const tw = Math.max(10, o.w - 3);
-  const rows = laneRows(v, o.now);
+  const rows = laneRows(v, o.now, tw);
   if (o.hint) rows.push({ key: null, text: '' }, { key: null, text: o.hint, dim: true });
   const clip = (s: string, raw?: boolean) => (!raw ? clipW(s, tw) : visibleWidth(s) <= tw ? s : truncateVisible(s, tw - 1).replace(/\x1b\[0m$/, '') + '…');
   const paint = (r: LaneRow, t: string) => {
@@ -268,7 +315,7 @@ export function laneDetail(v: LaneView, o: { w: number; h: number; cursor: strin
   const keys: Array<string | null> = [];
   for (const r of rows.slice(start, start + room)) {
     const cur = !!r.key && r.key === o.cursor;
-    lines.push(' ' + (cur ? c('1;36', '▸') : ' ') + ' ' + paint(r, clip(r.text, r.raw)));
+    lines.push(' ' + (cur ? c('1;36', '▸') : ' ') + ' ' + (r.spans && !r.dim && !o.stale ? paintSpans(r.spans, c, tw) : paint(r, clip(r.text, r.raw))));
     keys.push(r.key);
   }
   return { lines, keys };

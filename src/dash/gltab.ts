@@ -4,7 +4,7 @@
  * when red, a triage block under the failing job. Pure: the runner reads the caches once per refresh into GlTabData.
  */
 import type { CiEntry } from '../gitlab/rows.ts';
-import type { SectionLine } from '../gitlab/lot3.ts';
+import type { MasterFacts, SectionLine } from '../gitlab/lot3.ts';
 import type { JobRun } from '../gitlab/parse.ts';
 import { latestAttempts, trainEtaSeconds, trainText } from '../gitlab/rules.ts';
 import { sanitize } from '../gitlab/sanitize.ts';
@@ -142,7 +142,7 @@ export function pipelineAge(p: Pipeline | null, now: number): string {
 export type GlItem =
   | { kind: 'header'; label: string; project?: string; pinned?: boolean }
   | { kind: 'mr'; key: string; m: GlMr }
-  | { kind: 'line'; key: string | null; line: SectionLine; parent?: string }
+  | { kind: 'line'; key: string | null; line: SectionLine; parent?: string; /** A default-branch row's state phrase (masterPhrase). */ phrase?: string }
   | { kind: 'group'; key: string; label: string; count: number; open: boolean };
 
 export const GROUP_REVIEWS = 'grp:reviews';
@@ -159,7 +159,8 @@ export function glItems(d: GlTabData, open: readonly string[] = []): GlItem[] {
   const mrs = sortMrs(d.mrs);
   if (mrs.length === 0) out.push({ kind: 'line', key: null, line: { text: 'no open merge request in the fleet', dim: true } });
   // a "stale: !iid" line is about an MR already listed; review and todo lines go to their groups
-  const side = d.lines.filter((l) => l.ref?.kind !== 'todo' && l.ref?.kind !== 'todos' && l.ref?.kind !== 'mr');
+  // the manual and deploy lines are the detail's (the release lane or the peek of the default-branch row), not list rows
+  const side = d.lines.filter((l) => l.ref?.kind !== 'todo' && l.ref?.kind !== 'todos' && l.ref?.kind !== 'mr' && !l.detailOnly);
   const projectOf = (l: SectionLine): string | null => l.project ?? (l.ref && (l.ref.kind === 'master' || l.ref.kind === 'manual') ? l.ref.id : null);
   const projects: string[] = [];
   const pinned = new Set((d.pinned ?? []).map((p) => p.toLowerCase()));
@@ -167,9 +168,11 @@ export function glItems(d: GlTabData, open: readonly string[] = []): GlItem[] {
   for (const p of [...mrs.map((m) => m.mr.projectPath), ...side.map(projectOf), ...(d.pinned ?? [])]) if (p && !projects.some((x) => x.toLowerCase() === p.toLowerCase())) projects.push(p);
   const lineItem = (l0: SectionLine): GlItem => {
     // a failed job of a release chain turns the project's default-branch line red (the attention queue then lands on its lane)
-    const failed = l0.ref?.kind === 'master' ? d.lanes?.[l0.ref.id]?.lane.chainInFlight.find((j) => j.status === 'failed') : undefined;
-    const l: SectionLine = failed ? { ...l0, tone: 'bad', text: l0.text + '  ✗ ' + failed.job + ' failed', releaseFailed: failed.job } : l0;
-    return { kind: 'line', key: l.ref ? refKey(l.ref) : null, line: l };
+    const ml = l0.ref?.kind === 'master' ? d.lanes?.[l0.ref.id]?.lane : undefined;
+    const failed = ml?.chainInFlight.find((j) => j.status === 'failed')?.job ?? ml?.failedRelease?.jobs[0];
+    const l: SectionLine = failed ? { ...l0, tone: 'bad', text: l0.text + '  ✗ ' + failed + ' failed', releaseFailed: failed } : l0;
+    const phrase = l.master ? masterPhrase(l.master, l.ref ? d.lanes?.[l.ref.id] : undefined) : '';
+    return { kind: 'line', key: l.ref ? refKey(l.ref) : null, line: l, ...(phrase ? { phrase } : {}) };
   };
   for (const p of projects) {
     const isPinned = pinned.has(p.toLowerCase());
@@ -198,6 +201,30 @@ export function glItems(d: GlTabData, open: readonly string[] = []): GlItem[] {
   group(GROUP_REVIEWS, 'Reviews for me', Math.max(d.counts.reviews, reviews.length), reviews);
   group(GROUP_TODOS, 'Todos', d.counts.todos, d.lines.filter((l) => l.ref?.kind === 'todos'));
   return out;
+}
+
+const CHAIN_GLYPH: Record<string, string> = { success: '✓', failed: '✗', running: '●', manual: '⏸', canceled: '⊘', skipped: '·' };
+
+/**
+ * What a default-branch row says between its name and its pipeline strip, most urgent first: a release chain that failed
+ * ("release ✗ 13 failed") or runs ("→ production ●●○"), the manual jobs the newest pipeline waits on ("waits on approve:staging",
+ * optional ones left out), then the lane's counts ("3 not on staging · 30 not in prod"). '' when there is nothing to say.
+ */
+export function masterPhrase(m: MasterFacts, lane?: LaneView | null): string {
+  const out: string[] = [];
+  const chain = lane?.lane.chainInFlight ?? [];
+  const failed = chain.filter((j) => j.status === 'failed');
+  const fr = lane?.lane.failedRelease;
+  if (failed.length) out.push(failed.length === 1 ? '✗ ' + failed[0].job + ' failed' : 'release ✗ ' + failed.length + ' failed');
+  else if (fr) out.push('release ' + (fr.version ?? 'master') + ' ✗ ' + (fr.jobs.length === 1 ? fr.jobs[0] + ' failed' : fr.jobs.length + ' failed') + (fr.at !== null ? ' ' + new Date(fr.at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : ''));
+  else if (chain.length) out.push('→ ' + (chain.some((j) => j.pipeline === 'tag') ? 'production' : 'staging') + ' ' + chain.map((j) => CHAIN_GLYPH[j.status] ?? '○').join('').slice(0, 8));
+  const laneGates = lane?.master?.jobs?.filter((j) => j.status === 'manual' && !j.allowFailure).map((j) => j.name) ?? [];
+  const gates = m.gates.length ? m.gates : m.head === 'manual' ? laneGates : [];
+  if (!chain.length && gates.length) out.push('waits on ' + [...new Set(gates)].join(', '));
+  const L = lane?.lane;
+  if (L?.notOnStagingKnown && L.notOnStaging.length) out.push(L.notOnStaging.length + ' not on staging');
+  if (L?.candidate?.known && L.candidate.notOnProduction.length) out.push(L.candidate.notOnProduction.length + ' not in prod');
+  return out.join(' · ');
 }
 
 /** The lines the cursor can stand on, in display order. */

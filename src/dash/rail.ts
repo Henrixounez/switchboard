@@ -15,6 +15,8 @@ import { formatAge } from '../render.ts';
 import type { RetryTarget } from '../gitlab/retry.ts';
 import type { JobRef } from './gltab.ts';
 import { clipW, padW } from './text.ts';
+import { ccSplit, GLYPH_CODE } from './glrow.ts';
+import { readableTitle } from '../gitlab/release-read.ts';
 
 /** What the rail reads of a lane (a structural slice of LaneView, so lane.ts and rail.ts do not import each other). */
 export interface RailView {
@@ -47,7 +49,20 @@ export interface RailRow {
   retry?: { target: RetryTarget; verdict: string };
   /** Drawn as is: its columns line up (the lane's other lines collapse their spaces). */
   raw?: boolean;
+  /** The text in painted pieces ([text, SGR code]): only glyphs coloured, sha / type / !mr / age dim. */
+  spans?: Array<[string, string]>;
 }
+
+/** The rail's title column (the conventional-commit type has its own). */
+export const RAIL_TITLE_W = 34;
+/** Under this many columns the rail is drawn narrow. */
+export const RAIL_WIDE = 110;
+
+/** The gate cell: its leading glyph coloured, the words default. */
+const gateSpans = (s: string): Array<[string, string]> => {
+  const g = [...s][0] ?? '';
+  return GLYPH_CODE[g] ? [[g, GLYPH_CODE[g]], [s.slice(g.length) + ' ', '']] : [[s + ' ', '']];
+};
 
 const sha8 = (s: string | null | undefined) => (s ? s.slice(0, 8) : '?');
 const hhmm = (ms: number) => new Date(ms).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
@@ -74,7 +89,10 @@ export function masterVerdict(name: string, runs: MasterRun[] | undefined, pipel
 }
 
 /** Pure: the rail's lines (header, one per commit, the head's failed jobs). Keys "r:<sha>" and "rj:<job name>". */
-export function railRows(v: RailView, now: number): RailRow[] {
+export function railRows(v: RailView, now: number, w?: number): RailRow[] {
+  // a pane under RAIL_WIDE columns drops the sha and type columns and narrows the title, so the gate and ◀ markers stay in view
+  const narrow = w !== undefined && w < RAIL_WIDE;
+  const titleW = narrow ? Math.max(12, Math.min(RAIL_TITLE_W, w - 40)) : RAIL_TITLE_W;
   const rail = v.rail ?? [];
   if (!rail.length) return [];
   const profile = releaseProfile(v.project);
@@ -105,21 +123,35 @@ export function railRows(v: RailView, now: number): RailRow[] {
         else if (g.status === 'success') { gateText = '✓ approved' + (g.finishedAt ? ' ' + hhmm(g.finishedAt) : '') + ' · deploying'; tone = 'wait'; }
         else gateText = glyph(g.status) + ' ' + gate + ' ' + g.status;
       } else if (notOnStaging) gateText = '↷ rides with ' + sha8(head.sha);
-      else if (i === sIdx) { gateText = '✓ on staging' + (v.staging.at ? ' since ' + hhmm(v.staging.at) : ''); tone = 'ok'; }
+      else if (i === sIdx) tone = 'ok'; // the ◀ STAGING marker says it
       else if (sIdx >= 0 && i > sIdx) gateText = status === 'manual' ? '↷ not approved' : status === 'success' ? '✓ approved' : '—';
-    } else if (i === sIdx) { gateText = '✓ on staging'; tone = 'ok'; }
+    } else if (i === sIdx) tone = 'ok';
     // the package / deploy cells of a pipeline we hold the jobs of
     const cells = headSnap && headSnap.sha === c.sha ? chainCells(headSnap.jobs) : v.tag && v.tag.sha === c.sha ? chainCells(v.tag.jobs) : '';
-    const marks = [i === sIdx ? '◀ STAGING' : '', i === pIdx ? '◀ PROD' : ''].filter(Boolean).join(' ');
+    const marks = [i === sIdx ? '◀ STAGING' + (gate && v.staging.at ? ' since ' + hhmm(v.staging.at) : '') : '', i === pIdx ? '◀ PROD' : ''].filter(Boolean).join(' ');
     const rail0 = i === 0 ? '●' : tags.length ? '◆' : '│';
     const mr = c.mrIid !== undefined ? '!' + c.mrIid : '';
     const age = c.at !== null ? formatAge(Math.max(0, now - c.at)) : '';
     const a = c.mrIid !== undefined ? v.owners[c.mrIid] : undefined;
+    // a merge commit's "Merge branch 'x' into 'master'" reads as its branch; the conventional-commit type gets its own dim column
+    const cc = ccSplit(clean(readableTitle(c.title)));
+    // a type wider than its column ("refactor", "tolgee") stays in the title
+    const { type, rest } = cc.type.length <= 5 ? cc : { type: '', rest: clean(readableTitle(c.title)) };
+    const ciGlyph = status ? glyph(status) : '·';
     // what matters most first: a narrow pane clips from the right
-    const text = rail0 + ' ' + sha8(c.sha) + ' ' + padW(clipW(clean(c.title), 30), 30) + ' ' + padW(mr, 6) + ' ' + padW(age, 4) + ' ' + padW(ci, 7) + ' ' + padW(gateText, 26)
-      + (tags.length ? ' ' + tags.join(' ') : '') + (marks ? ' ' + marks : '') + (cells ? '  ' + cells : '') + (a ? '  ' + a.number + ' ' + clean(a.title) : '');
+    const spans: Array<[string, string]> = [
+      [rail0 + ' ', rail0 === '│' ? '90' : ''], ...(narrow ? [] : [[sha8(c.sha) + ' ', '90'], [padW(type, 5) + ' ', '90']] as Array<[string, string]>), [padW(clipW(narrow ? cc.rest : rest, titleW), titleW) + ' ', ''],
+      [padW(mr, 6) + ' ', '90'], [padW(age, 4) + ' ', '90'], [ciGlyph, GLYPH_CODE[ciGlyph] ?? ''], [padW(ci.slice(ciGlyph.length), 6) + ' ', '90'],
+      ...gateSpans(narrow ? gateText : padW(gateText, 26)),
+      ...(tags.length ? [[' ' + tags.join(' '), ''] as [string, string]] : []), ...(marks ? [[' ' + marks, '1'] as [string, string]] : []),
+      ...(cells ? [['  ' + cells, '90'] as [string, string]] : []), ...(a ? [['  ' + a.number + ' ' + clean(a.title), '36'] as [string, string]] : []),
+    ];
+    while (spans.length && !spans[spans.length - 1][0].trim()) spans.pop();
+    const last = spans[spans.length - 1];
+    if (last) last[0] = last[0].replace(/\s+$/, '');
+    const text = spans.map(([t]) => t).join('');
     const url = v.base ? (c.mrIid !== undefined ? v.base + '/-/merge_requests/' + c.mrIid : v.base + '/-/commit/' + c.sha) : null;
-    out.push({ key: 'r:' + c.sha, raw: true, text: text.replace(/\s+$/, ''), tone: status === 'failed' ? 'bad' : tone, url, ...(a ? { agent: a } : {}) });
+    out.push({ key: 'r:' + c.sha, raw: true, text, spans, tone: status === 'failed' ? 'bad' : tone, url, ...(a ? { agent: a } : {}) });
     // the head's failed jobs (the chain's own show in RELEASE IN FLIGHT)
     if (i === 0 && headSnap) {
       for (const j of latestJobs(headSnap.jobs)) {

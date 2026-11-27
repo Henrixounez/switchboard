@@ -380,7 +380,17 @@ export function loadLot3Context(): Lot3Context {
 /** The item behind a section line, for the dashboard's cursor: `kind:id` is unique per line. Information-only lines have none. */
 export interface SectionRef { kind: 'master' | 'manual' | 'mr' | 'todo' | 'todos' | 'project'; id: string }
 /** project: the project a line belongs to (default branch, manual jobs, deploys, warnings), for the GitLab tab's per-project groups. */
-export interface SectionLine { text: string; tone?: CiTone; dim?: boolean; url?: string; ref?: SectionRef; project?: string; /** A release chain job of the project failed (the release lane): the attention queue names it. */ releaseFailed?: string }
+export interface SectionLine {
+  text: string; tone?: CiTone; dim?: boolean; url?: string; ref?: SectionRef; project?: string;
+  /** A release chain job of the project failed (the release lane): the attention queue names it. */
+  releaseFailed?: string;
+  /** A default-branch line's facts, for the GitLab tab's aligned row (the menu bar keeps reading `text`): newest pipeline first. */
+  master?: MasterFacts;
+  /** Not a row of the GitLab tab's list: the manual and deploy lines, which the project's release lane or peek shows instead. */
+  detailOnly?: boolean;
+}
+/** ref "master", glyphs "✓✓✗⏸⏸" (newest first, no spaces), the newest pipeline's status and creation time, the manual jobs it waits on (optional ones left out). */
+export interface MasterFacts { ref: string; glyphs: string; head: string | null; at: number | null; gates: string[] }
 
 const shortPath = (p: string) => p.split('/').pop() || p;
 const ago = (now: number, at: number | null) => (at === null ? '' : fmtDuration(Math.max(0, now - at) / 1000) + ' ago');
@@ -399,14 +409,16 @@ export function gitlabSection(cfg: Pick<Config, 'projects' | 'gitlab'>, now: num
       const name = shortPath(p.projectPath);
       if (b.master?.pipelines.length) {
         const h = masterHealth(b.master.pipelines);
-        out.push({ text: name + ' ' + b.master.ref + ' ' + h.glyphs + (h.manual ? '  (' + PAUSE + ' = green, waiting on a manual step)' : ''), tone: h.tone, url: b.master.pipelines[0].webUrl || undefined, ref: { kind: 'master', id: p.projectPath } });
+        const top = b.master.pipelines[0];
+        const gates = b.manual && b.manual.pipelineId === top.id ? b.manual.jobs.filter((j) => !j.allowFailure).map((j) => j.name) : [];
+        out.push({ text: name + ' ' + b.master.ref + ' ' + h.glyphs + (h.manual ? '  (' + PAUSE + ' = green, waiting on a manual step)' : ''), tone: h.tone, url: top.webUrl || undefined, ref: { kind: 'master', id: p.projectPath }, master: { ref: b.master.ref, glyphs: h.glyphs.replace(/\s+/g, ''), head: top.status ?? null, at: top.createdAt ?? null, gates } });
       }
       if (b.manual?.jobs.length) {
         const list = b.manual.jobs.map((j) => j.name + (j.allowFailure ? ' (optional)' : '')).join(', ');
-        out.push({ text: '  manual waiting on ' + (b.master?.ref ?? 'master') + ' #' + (b.manual.pipelineIid ?? b.manual.pipelineId) + ': ' + list + ' — play it yourself in GitLab', tone: 'wait', url: b.master?.pipelines[0]?.webUrl || undefined, ref: { kind: 'manual', id: p.projectPath } });
+        out.push({ text: '  manual waiting on ' + (b.master?.ref ?? 'master') + ' #' + (b.manual.pipelineIid ?? b.manual.pipelineId) + ': ' + list + ' — play it yourself in GitLab', tone: 'wait', url: b.master?.pipelines[0]?.webUrl || undefined, ref: { kind: 'manual', id: p.projectPath }, detailOnly: true });
       }
       const deploys = lastDeploys(b.deploys?.list ?? [], p.cfg.deployEnvironments);
-      if (deploys.length) out.push({ text: '  deploys: ' + deploys.map((d) => d.environment + ' ' + (d.status === 'success' ? '✓' : d.status === 'failed' ? '✗' : d.status) + ' ' + ago(now, d.createdAt) + ' ' + d.sha.slice(0, 8)).join(' · '), dim: true });
+      if (deploys.length) out.push({ text: '  deploys: ' + deploys.map((d) => d.environment + ' ' + (d.status === 'success' ? '✓' : d.status === 'failed' ? '✗' : d.status) + ' ' + ago(now, d.createdAt) + ' ' + d.sha.slice(0, 8)).join(' · '), dim: true, detailOnly: true });
       const pr = p.cfg.proof;
       const days = proofTokenDays(pr?.tokenExpires, pr?.warnDays ?? 30, now);
       if (days !== null) out.push({ text: '  ⚠ ' + (pr!.tokenName || 'proof token') + ' ' + (days > 0 ? 'expires ' + pr!.tokenExpires + ' (in ' + days + ' day' + (days === 1 ? '' : 's') + ')' : 'EXPIRED on ' + pr!.tokenExpires) + ': renew it and replace the CI variable', tone: days > 0 ? 'wait' : 'bad' });
