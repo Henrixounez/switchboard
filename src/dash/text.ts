@@ -71,11 +71,14 @@ export function truncateVisible(s: string, cols: number): string {
     }
     const cp = s.codePointAt(i) as number;
     const ch = String.fromCodePoint(cp);
-    const cw = codeWidth(ch, cp);
+    // a character followed by the emoji variation selector is two cells wide, like visibleWidth counts it
+    const vs = s.codePointAt(i + ch.length) === 0xfe0f;
+    const base = codeWidth(ch, cp);
+    const cw = vs && base === 1 ? 2 : base;
     if (used + cw > cols) break;
-    out += ch;
+    out += vs ? ch + '\u{FE0F}' : ch;
     used += cw;
-    i += ch.length;
+    i += ch.length + (vs ? 1 : 0);
   }
   return out + '\x1b[0m';
 }
@@ -94,4 +97,58 @@ export function wrapText(s: string, w: number): string[] {
     lines.push(cur);
   }
   return lines;
+}
+
+const RESET = '\x1b[0m';
+
+/**
+ * Word-wrap text that carries SGR colour codes to `w` cells. Widths ignore the codes; a colour open at a break is closed at the
+ * end of that line and reopened at the start of the next, so every returned line is self-contained. A word wider than `w` is
+ * cut with an ellipsis. Spaces at a break are dropped; newlines start a new paragraph.
+ */
+export function wrapAnsi(s: string, w: number): string[] {
+  const out: string[] = [];
+  const width = Math.max(1, w);
+  const apply = (state: string, str: string): string => {
+    for (const m of str.matchAll(/\x1b\[[0-9;]*m/g)) state = m[0] === RESET || m[0] === '\x1b[m' ? '' : state + m[0];
+    return state;
+  };
+  let active = '';
+  for (const para of s.split('\n')) {
+    let line = active;
+    let lineW = 0;
+    let word = '';
+    let wordW = 0;
+    const place = () => {
+      if (!word) return;
+      let wd = word;
+      let ww = wordW;
+      if (ww > width) {
+        const cut = truncateVisible(wd, Math.max(0, width - 1));
+        wd = (wd.includes('\x1b') ? cut : stripSgr(cut)) + '…';
+        ww = width;
+      }
+      if (ww === 0) line += wd;
+      else if (lineW === 0) { line += wd; lineW = ww; }
+      else if (lineW + 1 + ww <= width) { line += ' ' + wd; lineW += 1 + ww; }
+      else {
+        out.push(line + (active ? RESET : ''));
+        line = active + wd;
+        lineW = ww;
+      }
+      active = apply(active, wd);
+      word = '';
+      wordW = 0;
+    };
+    for (const m of para.matchAll(/(\x1b\[[0-9;]*m)|(\s+)|([^\s\x1b]+|\x1b)/g)) {
+      if (m[2]) place();
+      else {
+        word += m[0];
+        if (m[3]) wordW += strWidth(m[3]);
+      }
+    }
+    place();
+    out.push(line + (active ? RESET : ''));
+  }
+  return out;
 }

@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import type { TabInfo } from '../reconcile.ts';
 import type { TerminalAdapter } from './adapter.ts';
 
@@ -160,7 +160,9 @@ export function validTty(tty: string): boolean {
 
 function osascript(script: string, args: string[] = [], timeoutMs = 8000): Promise<{ code: number | null; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
-    const child = spawn('osascript', ['-', ...args], { stdio: ['pipe', 'pipe', 'pipe'] });
+    // detached = its own session: osascript is then never the foreground process of the caller's terminal, whose tab would
+    // otherwise flicker to "osascript" at every poll (Terminal.app shows the foreground process name)
+    const child = spawn('osascript', ['-', ...args], { stdio: ['pipe', 'pipe', 'pipe'], detached: true });
     let stdout = '';
     let stderr = '';
     const timer = setTimeout(() => child.kill('SIGKILL'), timeoutMs);
@@ -168,6 +170,7 @@ function osascript(script: string, args: string[] = [], timeoutMs = 8000): Promi
     child.stderr.on('data', (d) => (stderr += d));
     child.on('error', () => { clearTimeout(timer); resolve({ code: null, stdout, stderr: stderr || 'spawn failed' }); });
     child.on('close', (code) => { clearTimeout(timer); resolve({ code, stdout, stderr }); });
+    child.stdin.on('error', () => {}); // an EPIPE from an osascript that died before reading must not become an uncaught exception
     child.stdin.end(script);
   });
 }
@@ -190,6 +193,13 @@ export class TerminalApp implements TerminalAdapter {
     if (!validTty(tty)) return false;
     const r = await osascript(SET_TITLE_SCRIPT, [tty, title]);
     return r.code === 0 && r.stdout.trim() === 'ok';
+  }
+
+  /** Blocking twin of setTitle for a process 'exit' handler, where nothing async can finish. */
+  setTitleSync(tty: string, title: string): boolean {
+    if (!validTty(tty)) return false;
+    const r = spawnSync('osascript', ['-', tty, title], { input: SET_TITLE_SCRIPT, encoding: 'utf8', timeout: 4000 });
+    return r.status === 0 && String(r.stdout).trim() === 'ok';
   }
 
   async getBackground(tty: string): Promise<[number, number, number] | null> {

@@ -1,12 +1,12 @@
 import { loadConfig, phaseConfigFor, projectConfigFor, type Config, type PhaseConfig } from './config.ts';
 import { TRUNKS } from './autoname.ts';
-import { advance, compileRules, forgeFactsOf, knownEmoji, nameUpdate, type ForgeFacts, type PhaseFacts } from './phase.ts';
+import { advance, compileRules, forgeFactsOf, knownEmoji, nameUpdate, type ForgeFacts, type GitFacts, type PhaseFacts } from './phase.ts';
 import { forgeFromRemote, markRefreshing, needsRefresh, readForgeCache, spawnRefresh, type ForgeCache, type ForgeKind } from './project/forge.ts';
 import { readFleetCache } from './gitlab/cache.ts';
 import { readMerged, type MergedEntry } from './gitlab/lot3-cache.ts';
 import { mrFor, projectPathOf } from './gitlab/session.ts';
 import type { CiStatus, Fleet } from './gitlab/types.ts';
-import { readGitFs, type GitFs } from './project/gitfs.ts';
+import { readGitFs, readHeadSha, type GitFs } from './project/gitfs.ts';
 import type { HookEvent, HookRecord } from './state/model.ts';
 
 /**
@@ -18,6 +18,8 @@ export interface PhaseDeps {
   config?: Partial<Pick<Config, 'phases' | 'projects' | 'forge'>>;
   gitFs?: (cwd: string) => GitFs | null;
   readForge?: (root: string, branch: string) => ForgeCache | null;
+  /** HEAD's commit, read from files. Replaced in tests. */
+  headSha?: (cwd: string) => string | null;
   /** The GitLab watcher's fleet cache (lot 2): fresher than the per-branch forge cache. Replaced in tests. */
   readFleet?: () => { fetchedAt: number; fleet: Fleet | null } | null;
   /** The watcher's confirmed merges (lot 3): merged on GitLab and on top of the target branch. Replaced in tests. */
@@ -79,11 +81,21 @@ function withFleet(forge: ForgeFacts | null, forgeAt: number | null, originUrl: 
     // an open MR of the branch (the fleet may not list it: a limit, another author) wins over an older merge of the same branch name
     const hit = Object.values(merged).filter((m) => m.confirmed && now - m.seenAt < MERGED_FACT_MS && m.sourceBranch === branch && !!project && m.projectPath.toLowerCase() === project.toLowerCase() && (!forge?.open || forge.open.number === m.iid))
       .sort((a, b) => b.seenAt - a.seenAt)[0];
-    if (hit) return { open: null, merged: { number: hit.iid, url: hit.url, mergedAt: hit.mergedAt } };
+    // the watcher's entry has no head sha: the forge cache's answer for the same MR has it
+    const headSha = hit && forge?.merged?.number === hit.iid ? forge.merged.headSha : undefined;
+    if (hit) return { open: null, merged: { number: hit.iid, url: hit.url, mergedAt: hit.mergedAt, ...(headSha !== undefined ? { headSha } : {}) } };
     return forge;
   }
   const open = { number: mr.iid, pipeline: pipelineOf(mr.pipeline?.status), conflicts: mr.conflicts || mr.mergeStatus === 'conflict' };
   return { open, merged: forge?.merged ?? null };
+}
+
+/** The cached git read, valid only while HEAD has not moved since; else everything but head is unknown. Pure. */
+export function gitFactsOf(entry: ForgeCache | null, head: string | null): GitFacts | null {
+  const l = entry?.local;
+  if (!l && !head) return null;
+  if (l && (!head || l.head === head)) return { head: l.head, dirty: l.dirty, ahead: l.ahead, mergedAncestor: l.mergedAncestor };
+  return { head, dirty: null, ahead: null, mergedAncestor: null };
 }
 
 export interface Gathered { git: GitFs | null; pc: PhaseConfig; facts: PhaseFacts }
@@ -99,9 +111,11 @@ export function gatherFacts(cwd: string, cfg: Partial<Pick<Config, 'phases' | 'p
     const kind: ForgeKind | null = project?.forge === 'none' ? null : project?.forge ?? forgeFromRemote(git.originUrl);
     if (kind) {
       const entry = (deps.readForge ?? readForgeCache)(git.repoRoot, git.branch);
+      const head = (deps.headSha ?? readHeadSha)(cwd);
       facts.forge = forgeFactsOf(entry);
+      facts.git = gitFactsOf(entry, head);
       if (kind === 'gitlab') facts.forge = withFleet(facts.forge, entry?.fetchedAt ?? null, git.originUrl, git.branch, deps, now);
-      if (refresh && needsRefresh(entry, now, forgeCfg)) (deps.refresh ?? defaultRefresh)(git.repoRoot, git.branch, kind, now);
+      if (refresh && needsRefresh(entry, now, forgeCfg, head)) (deps.refresh ?? defaultRefresh)(git.repoRoot, git.branch, kind, now);
     }
   }
   return { git, pc, facts };

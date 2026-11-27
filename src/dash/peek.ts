@@ -90,7 +90,15 @@ export function peekItems(lines: string[]): PeekItem[] {
   return [...items.filter((_, i) => !dropped.has(i)), ...pending];
 }
 
-/** Items from the end of a transcript file. */
+/** When the usual tail holds no assistant text (a long run of tool calls with big results), look this far back for one. */
+const WIDE_TAIL_BYTES = 8 * 1024 * 1024;
+
+/** Items from the end of a transcript file. A mid-turn tail can be all tool calls and their results: look further back for the last assistant text. */
 export function readPeek(path: string | null): PeekItem[] {
-  return path ? peekItems(readTailLines(path)) : [];
+  if (!path) return [];
+  const items = peekItems(readTailLines(path));
+  if (items.some((i) => i.k === 'assistant')) return items;
+  const wide = peekItems(readTailLines(path, WIDE_TAIL_BYTES));
+  const at = wide.map((i) => i.k).lastIndexOf('assistant');
+  return at < 0 ? wide.slice(-50) : wide.slice(Math.max(0, at - 4));
 }

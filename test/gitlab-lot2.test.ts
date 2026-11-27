@@ -25,7 +25,7 @@ import type { CliResult } from '../src/project/forge.ts';
 import { handleHook } from '../src/hooks/handle.ts';
 import { buildRow } from '../src/dash/view.ts';
 import { DASH_DEFAULTS } from '../src/dash/settings.ts';
-import { peekPanel, rowLine } from '../src/dash/layout.ts';
+import { detailPane, rowLine } from '../src/dash/layout.ts';
 import { renderMenubar } from '../src/menubar.ts';
 import { formatRow } from '../src/render.ts';
 import type { Session } from '../src/state/model.ts';
@@ -741,14 +741,14 @@ function sessOf(state: Session['state']): Session {
   return { id: 's1', number: 3, pid: 1, tty: 'ttys009', cwd: '/repo', project: 'repo', name: 'etat', title: 'etat', state, reason: null, since: T, ageMs: 60_000, ageing: 'fresh', stuck: false, unseen: false, workers: 0, backgroundTasks: 0, lastMessage: null, lastActivityAt: T, transcriptPath: null, startedAt: T, tab: null, sources: { hook: true, proc: true, agent: false }, healed: null };
 }
 
-test('a row, its peek, the menu bar line and sb list all carry the CI line', () => {
+test('a row, its detail pane, the menu bar line and sb list all carry the CI line', () => {
   const m = red219();
   const ci = { view: ciView(inputs(m, { report: report(), jobs: jobsFailed() })), mr: m, root: '/repo', logPath: '/state/trace/1.log' };
   const r = buildRow(sessOf('idle'), { sl: null, cost: null, info: null, pinned: false, archived: false, settings: DASH_DEFAULTS, now: T, ci });
   assert.deepEqual(r.pr, { label: '!219', tone: 'bad' });
   const plain = (_c: string, s: string) => s;
   assert.match(rowLine(r, false, 200, plain), /!219 ✗ test:e2e 4\/6 · fix/);
-  const peek = peekPanel(r, [], 200, 30, plain, ['ERROR: Job failed: exit code 1']).join('\n');
+  const peek = detailPane(r, [], 200, 30, plain, { focused: true, ciLog: ['ERROR: Job failed: exit code 1'] }).join('\n');
   assert.match(peek, /verdict: fix/);
   assert.match(peek, /✘ settings\.spec\.ts › Réglages/);
   assert.match(peek, /│ ERROR: Job failed/);

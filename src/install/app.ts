@@ -187,6 +187,8 @@ export function selfUpdate(args: string[], log: (s: string) => void, err: (s: st
     log('sb self-update --dry-run: nothing was copied. ' + dest + ' does not exist yet: the first run would create it with a full copy of the repo');
     return 0;
   }
+  // macOS rsync creates the last directory only: a first install into ~/.local/share/switchboard/app needs its parents
+  if (!dry) try { mkdirSync(dirname(resolve(dest)), { recursive: true }); } catch { /* rsync reports it */ }
   const r = deps.rsync(repo, dest, dry);
   if (r.code !== 0) {
     err('rsync failed (exit ' + r.code + '): ' + r.out.trim().slice(0, 300));

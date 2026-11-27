@@ -61,6 +61,8 @@ export interface EnrichDeps {
   cfg: Config;
   now: number;
   ci?: (id: string) => CiEntry | null;
+  /** Train ETA (epoch ms) of the session's MR, when it rides a merge train. */
+  eta?: (id: string) => number | null;
 }
 
 /** Impure: read the statusline snapshot, the transcript cost and the prefs of every session into dashboard rows. */
@@ -78,6 +80,6 @@ export function enrichSessions(sessions: Session[], d: EnrichDeps): DashRow[] {
       }
       if (path) cost = sessionCost(d.idx, s.id, path, d.now);
     }
-    return buildRow(s, { sl: snap?.data ?? null, slMtimeMs: snap?.mtimeMs, cost, info: d.info(s.id), pinned: prefs.pinned.includes(s.id), archived: prefs.archived.includes(s.id), settings, now: d.now, ci: d.ci?.(s.id) ?? null });
+    return buildRow(s, { sl: snap?.data ?? null, slMtimeMs: snap?.mtimeMs, cost, info: d.info(s.id), pinned: prefs.pinned.includes(s.id), archived: prefs.archived.includes(s.id), settings, now: d.now, ci: d.ci?.(s.id) ?? null, etaAt: d.eta?.(s.id) ?? null });
   });
 }

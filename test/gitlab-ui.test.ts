@@ -4,7 +4,7 @@ import { afterEach, beforeEach, test } from 'node:test';
 import type { Session } from '../src/state/model.ts';
 import { buildRow, layoutItems, selectableRows, type DashRow } from '../src/dash/view.ts';
 import { DASH_DEFAULTS } from '../src/dash/settings.ts';
-import { ensureSelection, initialUi, reduceDash, type UiState } from '../src/dash/keys.ts';
+import { ensureSelection, initialUi, reduceDash, runCmd, toCtx, type Cmd, type UiState, type Key } from '../src/dash/keys.ts';
 import { renderDashboard, type LayoutInput } from '../src/dash/layout.ts';
 import { snoozeDecision, threadChoice } from '../src/dash/run.ts';
 import { renderMenubar } from '../src/menubar.ts';
@@ -14,7 +14,6 @@ import { stateSig } from '../src/gitlab/rules.ts';
 import type { CiEntry } from '../src/gitlab/rows.ts';
 import type { SectionLine } from '../src/gitlab/lot3.ts';
 import type { Thread } from '../src/gitlab/cache.ts';
-import type { Key } from '../src/picker.ts';
 import { cleanup, tempDir } from './helpers.ts';
 
 const NOW = 1_795_700_000_000;
@@ -55,32 +54,70 @@ const selectedId = (ui: UiState) => ui.selectedId;
 
 /* ---------- reducer ---------- */
 
-test('writes off: d R l L t open no prompt, return no action and say why', () => {
-  for (const k of ['d', 'R', 'l', 'L', 't']) {
+const WRITE_CMDS: Cmd[] = ['write:draft', 'write:reviewer', 'write:label-add', 'write:label-remove', 'write:resolve'];
+
+test('writes off: R t and every write the ? menu holds open no prompt, return no action and say why', () => {
+  for (const k of ['R', 't']) {
     const r = press(start(false), k);
     assert.equal(r.action, null, k);
     assert.equal(r.ui.prompt, null, k);
     assert.equal(r.ui.flash, WRITES_OFF, k);
   }
+  for (const cmd of WRITE_CMDS) {
+    const r = runCmd(cmd, start(false), toCtx(order()), null);
+    assert.equal(r.action, null, cmd);
+    assert.equal(r.ui.prompt, null, cmd);
+    assert.equal(r.ui.flash, WRITES_OFF, cmd);
+  }
+  // draft and label removal have no direct key any more: a press points at the menu, the guard is not reached
+  for (const k of ['d', 'L']) {
+    const r = press(start(false), k);
+    assert.equal(r.action, null, k);
+    assert.match(r.ui.flash ?? '', /is in the \? menu now$/, k);
+  }
+  // through the menu itself: ? , filter on "draft", enter
+  const viaMenu = press(start(false), '?', 'd', 'r', 'a', 'f', 't', { t: 'enter' });
+  assert.equal(viaMenu.ui.flash, WRITES_OFF);
+  assert.equal(viaMenu.ui.menu, null, 'the menu closed');
+  assert.equal(viaMenu.action, null);
 });
 
-test('writes on: d acts at once, R l L t open a prompt with their label', () => {
-  assert.deepEqual(press(start(true), 'd').action, { t: 'write', id: 'id-1', kind: 'draft', arg: null });
-  const labels: Record<string, string> = { R: 'reviewer @', l: 'label +', L: 'label -', t: 'thread # (1)' };
-  for (const [k, label] of Object.entries(labels)) {
-    const r = press(start(true), k);
-    assert.equal(r.action, null);
-    assert.deepEqual(r.ui.prompt, { kind: k === 'R' ? 'reviewer' : k === 'l' ? 'label-add' : k === 'L' ? 'label-remove' : 'resolve', id: 'id-1', label, buf: '' });
+test('writes on: draft (menu) acts at once, R t and the label entries (menu) open a prompt with their label', () => {
+  assert.deepEqual(runCmd('write:draft', start(true), toCtx(order()), null).action, { t: 'write', id: 'id-1', kind: 'draft', arg: null });
+  assert.deepEqual(press(start(true), '?', 'd', 'r', 'a', 'f', 't', { t: 'enter' }).action, { t: 'write', id: 'id-1', kind: 'draft', arg: null });
+  const kinds: Record<string, { kind: string; label: string }> = {
+    'write:reviewer': { kind: 'reviewer', label: 'reviewer @' },
+    'write:label-add': { kind: 'label-add', label: 'label +' },
+    'write:label-remove': { kind: 'label-remove', label: 'label -' },
+    'write:resolve': { kind: 'resolve', label: 'thread # (1)' },
+  };
+  for (const [cmd, want] of Object.entries(kinds)) {
+    const r = runCmd(cmd as Cmd, start(true), toCtx(order()), null);
+    assert.equal(r.action, null, cmd);
+    assert.deepEqual(r.ui.prompt, { ...want, id: 'id-1', buf: '' });
   }
+  for (const [k, kind, label] of [['R', 'reviewer', 'reviewer @'], ['t', 'resolve', 'thread # (1)']]) {
+    assert.deepEqual(press(start(true), k).ui.prompt, { kind, id: 'id-1', label, buf: '' }, k);
+  }
+  const l = press(start(true), 'l');
+  assert.equal(l.ui.prompt, null, 'l is "into detail" now, not label add');
+  assert.equal(l.ui.focus, 'detail');
 });
 
 test('writes on, no merge request on the row: nothing opens', () => {
   const ui = { ...start(true), selectedId: 'id-2' };
   // M is left out: like s/m/c/r it still reaches ciAction, which flashes "no merge request for this row"
-  for (const k of ['d', 'R', 'l', 'L', 't', 'z', 'Z', 'o', 'y']) {
+  for (const k of ['R', 't', 'z', 'Z', 'o', 'y']) {
     const r = press(ui, k);
     assert.equal(r.action, null, k);
     assert.equal(r.ui.prompt ?? null, null, k);
+  }
+  for (const k of ['R', 't']) assert.equal(press(ui, k).ui.flash, 'no merge request for this row', k);
+  for (const cmd of WRITE_CMDS) {
+    const r = runCmd(cmd, ui, toCtx(order()), null);
+    assert.equal(r.action, null, cmd);
+    assert.equal(r.ui.prompt, null, cmd);
+    assert.equal(r.ui.flash, 'no merge request for this row', cmd);
   }
 });
 
@@ -94,20 +131,23 @@ test('prompt: R types bob, backspace edits, Enter returns the write and closes t
 });
 
 test('prompt: digits and j/k type, they never focus or move a row', () => {
-  const r = press(start(true), 'l', '1', '2', 'j', 'k', ' ', 'q', 'a');
-  assert.equal(r.ui.prompt?.buf, '12jk qa');
+  const r = press(start(true), 'R', '1', '2', 'j', 'k', ' ', 'q', 'a');
+  assert.equal(r.ui.prompt?.buf, '12jk qa', 'space and q are text too: they neither jump to the queue nor quit');
   assert.equal(r.action, null);
   assert.equal(selectedId(r.ui), 'id-1');
-  assert.equal(r.ui.peek, false);
+  assert.equal(r.ui.focus, 'list');
+  assert.equal(r.ui.flash, null);
 });
 
-test('prompt: Esc and Ctrl-C cancel the prompt only, a second Esc quits', () => {
-  for (const k of [{ t: 'cancel' } as Key]) {
-    const open = press(start(true), 'L', 'x');
+test('prompt: Esc and Ctrl-C both close the prompt only; afterwards Esc is a no-op at the top and Ctrl-C quits', () => {
+  for (const k of [{ t: 'esc' } as Key, { t: 'cancel' } as Key]) {
+    const open = press(start(true), 'R', 'x');
+    assert.equal(open.ui.prompt?.buf, 'x');
     const r = press(open.ui, k);
     assert.equal(r.action, null, 'must not quit while a prompt is open');
     assert.equal(r.ui.prompt, null);
-    assert.deepEqual(press(r.ui, k).action, { t: 'quit' });
+    const again = press(r.ui, k);
+    assert.deepEqual(again.action, k.t === 'cancel' ? { t: 'quit' } : null, k.t + ' once the prompt is closed');
   }
 });
 
@@ -164,44 +204,51 @@ function frame(rows: number, lines: SectionLine[] | undefined, ui: Partial<UiSta
   return renderDashboard(inp, { ...start(false), ...ui }, { cols: 100, rows }, false);
 }
 
-test('layout: GitLab header and lines sit after the sessions and before the footer', () => {
-  const out = frame(30, gl(3));
-  const h = out.indexOf(' GitLab');
-  assert.ok(h > 0, 'header line');
-  assert.ok(out.findIndex((l) => l.includes('gamma')) < h);
-  assert.deepEqual(out.slice(h + 1, h + 4).map((l) => l.trim()), ['gitlab line 1', 'gitlab line 2', 'gitlab line 3']);
-  assert.match(out[out.length - 1], /enter jump/);
+test('layout: the GitLab lines are on the GitLab tab, not under the sessions', () => {
+  const agents = frame(30, gl(3));
+  assert.ok(!agents.some((l) => l.includes('gitlab line')), 'the Agents tab carries no GitLab line');
+  assert.match(agents[1], /^ +Agents +GitLab$/);
+  const out = frame(30, gl(3), { tab: 'gitlab' });
+  assert.ok(!out.some((l) => l.includes('gamma')), 'the GitLab tab carries no session');
+  const at = out.findIndex((l) => l.includes('gitlab line 1'));
+  assert.ok(at > 1, 'below the tab bar');
+  assert.deepEqual(out.slice(at, at + 3).map((l) => l.split('│')[0].trim()), ['gitlab line 1', 'gitlab line 2', 'gitlab line 3']);
+  assert.match(out[out.length - 1], /space next {2}\? actions {2}q quit/);
 });
 
-test('layout: no lines, no section; at most 8 lines; colour by tone', () => {
-  assert.ok(!frame(30, []).some((l) => l.includes('GitLab')));
-  assert.ok(!frame(30, undefined).some((l) => l.includes('GitLab')));
-  assert.equal(frame(40, gl(20)).filter((l) => l.includes('gitlab line')).length, 8);
+test('layout: no lines, an empty tab; the tab shows every line (no cap); colour by tone', () => {
+  assert.ok(frame(30, [], { tab: 'gitlab' }).some((l) => l.includes('nothing from GitLab')));
+  assert.ok(frame(30, undefined, { tab: 'gitlab' }).some((l) => l.includes('nothing from GitLab')));
+  assert.equal(frame(40, gl(20), { tab: 'gitlab' }).filter((l) => l.includes('gitlab line')).length, 20, 'not capped at 8');
   const items = layoutItems(fleet(), 'state', false);
-  const coloured = renderDashboard({ items, quota: { five: null, seven: null }, warning: null, quiet: false, now: NOW, peek: [], hiddenArchived: 0, gitlab: [{ text: 'a', tone: 'ok' }, { text: 'b', tone: 'bad' }, { text: 'c', tone: 'wait' }, { text: 'd', dim: true, tone: 'ok' }] }, start(false), { cols: 100, rows: 30 }, true).join('\n');
+  const coloured = renderDashboard({ items, quota: { five: null, seven: null }, warning: null, quiet: false, now: NOW, peek: [], hiddenArchived: 0, gitlab: [{ text: 'a', tone: 'ok' }, { text: 'b', tone: 'bad' }, { text: 'c', tone: 'wait' }, { text: 'd', dim: true, tone: 'ok' }] }, { ...start(false), tab: 'gitlab' }, { cols: 100, rows: 30 }, true).join('\n');
   for (const [code, t] of [['32', 'a'], ['31', 'b'], ['33', 'c'], ['90', 'd']]) assert.ok(coloured.includes('   \x1b[' + code + 'm' + t + '\x1b[0m'), t);
 });
 
-test('layout: in a small terminal the footer stays the last line and the section shrinks, then goes', () => {
+test('layout: in a small terminal the footer stays the last line, whatever the tab, the focus and the width', () => {
   for (const rows of [30, 20, 16, 14, 12, 11, 10, 8, 6]) {
-    for (const peek of [false, true]) {
-      const out = frame(rows, gl(8), { peek });
-      assert.ok(out.length <= rows, rows + ' rows: ' + out.length);
-      assert.match(out[out.length - 1], /enter jump/, rows + ' rows, peek ' + peek + ': footer last');
+    for (const tab of ['agents', 'gitlab'] as const) {
+      for (const focus of ['list', 'detail'] as const) {
+        const out = frame(rows, gl(8), { tab, focus });
+        assert.ok(out.length <= rows, rows + ' rows: ' + out.length);
+        assert.match(out[out.length - 1], /space next {2}\? actions {2}q quit/, rows + ' rows, ' + tab + ', ' + focus + ': footer last');
+      }
     }
   }
-  const tight = frame(12, gl(8));
-  const h = tight.indexOf(' GitLab');
-  assert.ok(h >= 0, 'at 12 rows the section is kept');
-  assert.ok(tight.length - 1 - h - 1 >= 1, 'header plus at least one line');
-  assert.ok(tight.some((l) => l.includes('alpha')), 'sessions keep their room');
-  assert.ok(!frame(11, gl(8)).some((l) => l.includes('GitLab')), 'below 12 rows the section is dropped');
 });
 
 test('layout: the prompt replaces the key hints in the footer while it is open', () => {
   const out = frame(30, null as unknown as undefined, { prompt: { kind: 'reviewer', id: 'id-1', label: 'reviewer @', buf: 'bo' } });
   assert.match(out[out.length - 1], /reviewer @bo/);
-  assert.ok(!out[out.length - 1].includes('enter jump'));
+  assert.ok(!out[out.length - 1].includes('space next'));
+  assert.match(out[out.length - 1], /enter ok · esc cancel/);
+});
+
+test('layout: the footer offers the item keys of the row with a merge request (y copy url, o open)', () => {
+  const none = frame(30, undefined, { selectedId: 'id-2' });
+  assert.doesNotMatch(none[none.length - 1], /copy url/, 'a row without a merge request has none');
+  const out = frame(30, undefined, { selectedId: 'id-1' });
+  assert.match(out[out.length - 1], /^ y copy url {2}o open +space next {2}\? actions {2}q quit/);
 });
 
 /* ---------- menu bar ---------- */

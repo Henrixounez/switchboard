@@ -2,10 +2,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import type { Session } from '../src/state/model.ts';
+import type { SectionLine } from '../src/gitlab/lot3.ts';
 import { buildRow, layoutItems, projectKey, selectableRows, type DashRow } from '../src/dash/view.ts';
 import { DASH_DEFAULTS, dashSettings } from '../src/dash/settings.ts';
+import { buildFrame } from '../src/dash/cockpit.ts';
 import { commitDigits, ensureSelection, initialUi, reduceDash, type UiState } from '../src/dash/keys.ts';
-import { fmtTokens, fmtUsd, quotaText, renderDashboard, rowLine, peekPanel } from '../src/dash/layout.ts';
+import { quotaBar, resetText } from '../src/dash/layout.ts';
+import { fmtTokens, fmtUsd, quotaText, renderDashboard, rowLine, detailPane, metersLine } from '../src/dash/layout.ts';
 import { diffFrame } from '../src/dash/screen.ts';
 import { peekItems } from '../src/dash/peek.ts';
 import { clipW, strWidth, truncateVisible, visibleWidth, wrapText } from '../src/dash/text.ts';
@@ -103,17 +106,55 @@ test('keys: j/k and arrows move inside the list, enter focuses the selection', (
   assert.equal(ui.selectedId, 'id-1', 'clamped at the top');
 });
 
-test('keys: space peeks, g groups, A shows archived, p / a / q act on the selection, esc quits', () => {
+test('keys: space walks the attention queue, g groups, p acts, q quits, esc is back (no-op at the top), Ctrl-C quits', () => {
+  const rows = fleet();
+  const order = selectableRows(layoutItems(rows, 'state', false));
+  // delta (done) changed since the user last landed on it: it has the unseen dot
+  const ui = ensureSelection({ ...initialUi(), known: { 'id-4': 'working|' } }, order, 0);
+  // the old (rows) form carries no queue: space has nothing to go to
+  const empty = reduceDash(ui, { t: 'char', ch: ' ' }, order, NOW);
+  assert.equal(empty.ui.flash, 'nothing waiting');
+  assert.equal(empty.ui.selectedId, 'id-1');
+  assert.equal(empty.action, null);
+  // a real frame: the two sessions that need you, then the unseen done one, then round again
+  const { ctx } = buildFrame(rows, undefined, ui, NOW, null);
+  assert.deepEqual(ctx.queue.map((e) => e.id), ['id-1', 'id-2', 'id-4']);
+  let u = ui;
+  const walk: Array<string | null> = [];
+  for (let i = 0; i < 4; i++) { u = reduceDash(u, { t: 'char', ch: ' ' }, ctx, NOW).ui; walk.push(u.selectedId); }
+  assert.deepEqual(walk, ['id-2', 'id-4', 'id-1', 'id-2']);
+  assert.equal(u.tab, 'agents');
+  assert.equal(reduceDash(ui, { t: 'char', ch: 'g' }, order, NOW).ui.group, 'project');
+  assert.deepEqual(reduceDash(ui, { t: 'char', ch: 'p' }, order, NOW).action, { t: 'pin', id: 'id-1' });
+  assert.deepEqual(reduceDash(ui, { t: 'char', ch: 'q' }, order, NOW).action, { t: 'quit' }, 'q quits now');
+  assert.deepEqual(reduceDash(ui, { t: 'cancel' }, order, NOW).action, { t: 'quit' });
+  assert.equal(reduceDash(ui, { t: 'esc' }, order, NOW).action, null, 'a lone Esc is not quit');
+  assert.equal(reduceDash(ui, { t: 'char', ch: 'x' }, order, NOW).action, null);
+});
+
+test('keys: a A d r L moved to the ? menu: a direct press says so and does nothing', () => {
   const order = selectableRows(layoutItems(fleet(), 'state', false));
   const ui = ensureSelection(initialUi(), order, 0);
-  assert.equal(reduceDash(ui, { t: 'char', ch: ' ' }, order, NOW).ui.peek, true);
-  assert.equal(reduceDash(ui, { t: 'char', ch: 'g' }, order, NOW).ui.group, 'project');
-  assert.equal(reduceDash(ui, { t: 'char', ch: 'A' }, order, NOW).ui.showArchived, true);
-  assert.deepEqual(reduceDash(ui, { t: 'char', ch: 'p' }, order, NOW).action, { t: 'pin', id: 'id-1' });
-  assert.deepEqual(reduceDash(ui, { t: 'char', ch: 'a' }, order, NOW).action, { t: 'archive', id: 'id-1' });
-  assert.deepEqual(reduceDash(ui, { t: 'char', ch: 'q' }, order, NOW).action, { t: 'quiet' });
-  assert.deepEqual(reduceDash(ui, { t: 'cancel' }, order, NOW).action, { t: 'quit' });
-  assert.equal(reduceDash(ui, { t: 'char', ch: 'z' }, order, NOW).action, null);
+  const moved: Record<string, string> = { a: 'archive', A: 'show archived', d: 'draft', r: 'retry command', L: 'remove label' };
+  for (const [k, name] of Object.entries(moved)) {
+    const r = reduceDash(ui, { t: 'char', ch: k }, order, NOW);
+    assert.equal(r.action, null, k);
+    assert.equal(r.ui.flash, k + ': ' + name + ' is in the ? menu now');
+    assert.equal(r.ui.showArchived, false, k + ' changes nothing');
+  }
+  // the menu reaches them: ? opens it, typing filters, enter runs the highlighted entry, esc closes
+  let m = reduceDash(ui, { t: 'char', ch: '?' }, order, NOW);
+  assert.deepEqual(m.ui.menu, { q: '', cmd: 'focus' });
+  for (const c of 'archive') m = reduceDash(m.ui, { t: 'char', ch: c }, order, NOW);
+  assert.equal(m.ui.menu?.q, 'archive');
+  assert.equal(m.action, null, 'typing filters, it does not act');
+  const run = reduceDash(m.ui, { t: 'enter' }, order, NOW);
+  assert.deepEqual(run.action, { t: 'archive', id: 'id-1' });
+  assert.equal(run.ui.menu, null);
+  const shown = reduceDash({ ...ui, menu: { q: '', cmd: null } }, { t: 'char', ch: 'A' }, order, NOW);
+  assert.equal(shown.ui.menu?.q, 'A', 'inside the menu a key is text');
+  assert.equal(reduceDash(m.ui, { t: 'esc' }, order, NOW).ui.menu, null);
+  assert.equal(reduceDash(ui, { t: 'esc' }, order, NOW).ui.menu, null);
 });
 
 test('keys: a digit focuses that row number; with 10+ rows it waits for a second digit', () => {
@@ -170,40 +211,87 @@ test('layout: no line is wider than the terminal at any width, with emoji titles
   ];
   const items = layoutItems(rows, 'state', false);
   for (const cols of [60, 80, 84, 92, 100, 118, 140, 200]) {
-    const ui = ensureSelection({ ...initialUi(), peek: true }, selectableRows(items), 0);
-    const lines = renderDashboard({ items, quota: { five: { pct: 34, resetsAt: 1, ratePerHour: 20, hitAt: NOW + 3600_000 }, seven: { pct: 78, resetsAt: 1, ratePerHour: null, hitAt: null } }, warning: 'a warning', quiet: true, now: NOW, peek: [{ k: 'assistant', text: 'hello '.repeat(40) }, { k: 'pending', text: 'waiting on Bash: pnpm' }], hiddenArchived: 2 }, ui, { cols, rows: 30 });
-    for (const l of lines) assert.ok(visibleWidth(l) <= cols, cols + ' cols: ' + visibleWidth(l) + ' wide: ' + JSON.stringify(l.slice(0, 60)));
-    assert.ok(lines.length <= 30);
+    for (const focus of ['list', 'detail'] as const) {
+      const ui = ensureSelection({ ...initialUi(), focus }, selectableRows(items), 0);
+      const lines = renderDashboard({ items, quota: { five: { pct: 34, resetsAt: 1, ratePerHour: 20, hitAt: NOW + 3600_000 }, seven: { pct: 78, resetsAt: 1, ratePerHour: null, hitAt: null } }, warning: 'a warning', quiet: true, now: NOW, peek: [{ k: 'assistant', text: 'hello '.repeat(40) }, { k: 'pending', text: 'waiting on Bash: pnpm' }], hiddenArchived: 2 }, ui, { cols, rows: 30 });
+      for (const l of lines) assert.ok(visibleWidth(l) <= cols, cols + ' cols, focus ' + focus + ': ' + visibleWidth(l) + ' wide: ' + JSON.stringify(l.slice(0, 60)));
+      assert.ok(lines.length <= 30);
+    }
   }
 });
 
-test('layout: header summary, quota with projection, notification warning, footer keys, selection marker', () => {
-  const items = layoutItems(fleet(), 'state', false);
-  const ui = ensureSelection(initialUi(), selectableRows(items), 0);
-  const lines = renderDashboard({ items, quota: { five: { pct: 34, resetsAt: 1, ratePerHour: 20, hitAt: new Date(2026, 10, 26, 16, 40).getTime() }, seven: { pct: 78, resetsAt: 1, ratePerHour: null, hitAt: null } }, warning: blockedWarning({ ok: false, backend: 'terminal-notifier', reason: 'x', checkedAt: 1 }), quiet: false, now: NOW, peek: [], hiddenArchived: 0 }, ui, { cols: 130, rows: 30 }, false);
-  assert.match(lines[0], /switchboard\s+✋ 2 need you · ● 1 working · ✅ 1 done/);
-  assert.match(lines[0], /5h 34% → limit ~16:40 · 7d 78%/);
+test('layout: header summary, quota with projection, warning, tab bar, list beside detail, footer, selection marker', () => {
+  const rows = fleet();
+  const base = ensureSelection({ ...initialUi(), known: { 'id-4': 'working|' } }, selectableRows(layoutItems(rows, 'state', false)), 0);
+  const { av, ctx } = buildFrame(rows, undefined, base, NOW, null);
+  const quota = { five: { pct: 34, resetsAt: 1, ratePerHour: 20, hitAt: new Date(2026, 10, 26, 16, 40).getTime() }, seven: { pct: 78, resetsAt: 1, ratePerHour: null, hitAt: null } };
+  const warning = blockedWarning({ ok: false, backend: 'terminal-notifier', reason: 'x', checkedAt: 1 });
+  const lines = renderDashboard({ items: av.items, ctx, quota, warning, quiet: false, now: NOW, peek: [], hiddenArchived: 0 }, base, { cols: 130, rows: 30 }, false);
+  assert.match(lines[0], /^ ✋2 need you · ⎵3 │ ●1 working ✓1 done │ 5h ▰▰▱▱▱▱ 34% ↻\d\d:\d\d → ~16:40 · 7d ▰▰▰▰▰▱ 78% ↻\d\d:\d\d │ \d\d:\d\d$/);
   assert.equal(lines[1].trim(), '⚠ notifications blocked — System Settings › Notifications › terminal-notifier (sb doctor)');
-  assert.ok(lines.some((l) => l.trim() === 'NEEDS YOU'));
-  assert.ok(lines.some((l) => /^▸ 1 ✋ alpha\s+permission: Bash pnpm tool db-reset/.test(l)), 'row 1 selected with its waiting reason');
-  assert.ok(lines.some((l) => /^ {2}3 ● +gamma/.test(l)));
-  assert.ok(lines.some((l) => /✅ delta/.test(l)));
-  assert.match(lines[lines.length - 1], /enter jump · 1-9 jump · space peek · g group:state/);
+  assert.equal(lines[2].trim(), 'Agents   GitLab', 'the tab bar sits under the header and the warning');
+  assert.ok(lines.some((l) => l.startsWith(' NEEDS YOU') && l.includes('│')), 'list and detail side by side');
+  assert.ok(lines.some((l) => /^ ▸ 1 ✋ alpha {2,}.*│/.test(l)), 'row 1 selected in the 34 columns list (blank phase cell: phases off)');
+  assert.ok(lines.some((l) => /^ {3}3 ● +gamma/.test(l)));
+  assert.ok(lines.some((l) => /^•  4 ✓ +delta/.test(l)), 'the unseen done row carries the dot');
+  assert.ok(lines.some((l) => l.includes('│') && l.includes('Wants')), 'the detail of the selection is always shown');
+  assert.match(lines[lines.length - 1], /^ +space next {2}\? actions {2}q quit *$/, 'no item key for a row without a merge request');
   assert.equal(quotaText({ five: null, seven: null }, (_c, s) => s), '');
+  // narrow: the header drops parts, the tab bar carries the extras
+  const narrow = renderDashboard({ items: av.items, ctx, quota, warning: null, quiet: true, now: NOW, peek: [], hiddenArchived: 2 }, { ...base, group: 'project' }, { cols: 60, rows: 20 }, false);
+  assert.ok(visibleWidth(narrow[0]) <= 60);
+  assert.match(narrow[0], /✋2 need you · ⎵3/);
+  assert.match(narrow[1], /Agents +GitLab +quiet · 2 archived · by project$/);
 });
 
-test('layout: context warning colours (orange 250k, red 600k), cold-cache flag and cost columns', () => {
-  const paint = (r: DashRow) => rowLine(r, false, 140, (code, s) => '<' + code + '>' + s + '</>');
-  const ok = paint(row(sess(1, 'a', 'idle'), { ctxPct: 19, ctxTokens: 190_000, ctxLevel: 'ok', costUsd: 4.1 }));
-  assert.match(ok, /19% ctx/);
+test('layout: the GitLab tab is highlighted in the tab bar, and the Agents list does not carry the GitLab lines', () => {
+  const rows = fleet();
+  const items = layoutItems(rows, 'state', false);
+  const lines: SectionLine[] = [{ text: 'lokki-caisse master ✓ ✓ ✓', tone: 'ok', url: 'https://gitlab.com/p/-/pipelines/1', ref: { kind: 'master', id: 'a/b' } }];
+  const inp = { items, quota: { five: null, seven: null }, warning: null, quiet: false, now: NOW, peek: [], hiddenArchived: 0, gitlab: lines };
+  const agents = renderDashboard(inp, ensureSelection(initialUi(), selectableRows(items), 0), { cols: 110, rows: 20 }, true).join('\n');
+  assert.ok(agents.includes('\x1b[1;7m Agents \x1b[0m'));
+  assert.ok(!agents.includes('lokki-caisse master'));
+  const gl = renderDashboard(inp, { ...initialUi(), tab: 'gitlab', glSel: 'master:a/b' }, { cols: 110, rows: 20 }, true).join('\n');
+  assert.ok(gl.includes('\x1b[1;7m GitLab \x1b[0m'));
+  assert.ok(gl.includes('lokki-caisse master'));
+  assert.ok(!/\x1b/.test(renderDashboard(inp, { ...initialUi(), tab: 'gitlab' }, { cols: 110, rows: 20 }, false).join('\n')), 'color=false: no escape code at all');
+});
+
+test('layout: under 100 columns the list is alone and the detail replaces it when focused; the row detail text follows the title from width 60', () => {
+  const rows = fleet();
+  const items = layoutItems(rows, 'state', false);
+  const inp = { items, quota: { five: null, seven: null }, warning: null, quiet: false, now: NOW, peek: [], hiddenArchived: 0 };
+  const sel = ensureSelection(initialUi(), selectableRows(items), 0);
+  const list = renderDashboard(inp, sel, { cols: 80, rows: 20 }, false);
+  assert.ok(list.every((l) => !l.includes('│') || l === list[0]), 'no detail column');
+  assert.ok(list.some((l) => l.startsWith(' NEEDS YOU')));
+  assert.ok(!list.some((l) => l.includes('Wants')));
+  const detail = renderDashboard(inp, { ...sel, focus: 'detail' }, { cols: 80, rows: 20 }, false);
+  assert.ok(detail.some((l) => l.includes('Wants')), 'the detail takes the full width');
+  assert.ok(!detail.some((l) => l.startsWith(' NEEDS YOU')));
+  const r = rows[0];
+  assert.match(rowLine(r, true, 100, (_c, s) => s), /^ ▸ 1 ✋ alpha +permission: Bash pnpm tool db-reset/);
+  assert.doesNotMatch(rowLine(r, true, 50, (_c, s) => s), /permission/);
+});
+
+test('layout: context warning colours (orange 250k, red 600k), cold-cache flag and cost sit in the meters line, the list row keeps only the cold mark', () => {
+  const paint = (code: string, s: string) => '<' + code + '>' + s + '</>';
+  const ok = metersLine(row(sess(1, 'a', 'idle'), { ctxPct: 19, ctxTokens: 190_000, ctxLevel: 'ok', costUsd: 4.1 }), paint);
+  assert.match(ok, /ctx <>▰▰▱{8} 19%<\/> 190k/);
   assert.match(ok, /\$4\.10/);
-  const warn = paint(row(sess(1, 'a', 'idle'), { ctxPct: 31, ctxTokens: 312_000, ctxLevel: 'warn' }));
-  assert.match(warn, /<38;5;208>\s*312k ctx<\/>/);
-  const red = paint(row(sess(1, 'a', 'idle'), { ctxPct: 61, ctxTokens: 612_000, ctxLevel: 'red' }));
-  assert.match(red, /<1;31>\s*612k ctx<\/>/);
-  assert.match(paint(row(sess(1, 'a', 'done'), { coldMin: 9 })), /<36>❄ 9m\s*<\/>/);
-  assert.match(paint(row(sess(1, 'a', 'done'), { coldMin: 125 })), /❄ 2h/);
-  assert.match(paint(row(sess(1, 'a', 'idle'), { costUsd: null })), /…/);
+  const warn = metersLine(row(sess(1, 'a', 'idle'), { ctxPct: 31, ctxTokens: 312_000, ctxLevel: 'warn' }), paint);
+  assert.match(warn, /<38;5;208>▰▰▰▱{7} 31%<\/> 312k/);
+  const red = metersLine(row(sess(1, 'a', 'idle'), { ctxPct: 61, ctxTokens: 612_000, ctxLevel: 'red' }), paint);
+  assert.match(red, /<1;31>▰{6}▱{4} 61%<\/> 612k/);
+  assert.match(metersLine(row(sess(1, 'a', 'idle'), { ctxTokens: 312_000, ctxLevel: 'warn' }), paint), /ctx <38;5;208>312k<\/>/, 'no percentage: tokens alone');
+  assert.match(metersLine(row(sess(1, 'a', 'done'), { coldMin: 9 }), paint), /<36>❄ cold 9m<\/>/);
+  assert.match(metersLine(row(sess(1, 'a', 'done'), { coldMin: 125 }), paint), /❄ cold 2h/);
+  assert.equal(metersLine(row(sess(1, 'a', 'idle'), { costUsd: null }), paint), '', 'nothing known, nothing shown');
+  // the list row: the cold mark after the age, no meters
+  const line = rowLine(row(sess(1, 'a', 'done'), { coldMin: 9, ctxPct: 61, ctxTokens: 612_000, ctxLevel: 'red', costUsd: 4.1 }), false, 140, (code, s) => '\x1b[' + code + 'm' + s + '\x1b[0m');
+  assert.match(line, /4m\x1b\[2;36m❄\x1b\[0m/);
+  assert.doesNotMatch(line, /612k|\$4\.10/);
   assert.equal(fmtTokens(250_000), '250k');
   assert.equal(fmtTokens(1_500_000), '1.5M');
   assert.equal(fmtUsd(1234), '$1.2k');
@@ -216,27 +304,36 @@ test('layout: with ten rows more than the screen, the selected row stays visible
   const ui: UiState = { ...initialUi(), selectedId: 'id-33' };
   const lines = renderDashboard({ items, quota: { five: null, seven: null }, warning: null, quiet: false, now: NOW, peek: [], hiddenArchived: 0 }, ui, { cols: 100, rows: 12 }, false);
   assert.equal(lines.length, 12);
-  assert.ok(lines.some((l) => l.startsWith('▸') && l.includes('s33')));
+  assert.ok(lines.some((l) => l.startsWith(' ▸') && l.includes('s33')));
 });
 
-test('layout: the peek panel shows the waiting reason, project info when there is some, and at most 15 transcript lines', () => {
+test('layout: the detail pane shows the waiting reason, project info when there is some, and the end of the transcript', () => {
   const r = row(sess(1, 'alpha', 'needs-you', { reason: { kind: 'permission', detail: 'Bash pnpm tool db-reset' } }), {
     info: { repoRoot: '/r', branch: 'reprise', worktree: 'reprise-occasion', devStack: { ports: { api: 3335, till: 1422 }, running: true, startedBy: 'this-session' }, review: { kind: 'mr', number: 8812, url: 'https://x/8812', pipeline: 'failed', review: 'pending', conflicts: true }, handoff: { path: 'h', nextStep: 'Henri reviews', ageMs: 7_200_000, stale: false }, collision: { otherSessionIds: ['z'], sharedFiles: ['a.ts'] } },
   });
   const many = Array.from({ length: 30 }, (_, i) => ({ k: 'assistant' as const, text: 'line ' + i }));
-  const p = peekPanel(r, [...many, { k: 'pending', text: 'waiting on Bash: pnpm tool db-reset' }], 100, 40, (_c, s) => s).join('\n');
-  assert.match(p, /─ peek: alpha/);
-  assert.match(p, /waiting: permission — Bash pnpm tool db-reset/);
+  const plain = (_c: string, s: string) => s;
+  const out = detailPane(r, [...many, { k: 'pending', text: 'waiting on Bash: pnpm tool db-reset' }], 100, 40, plain, { focused: true });
+  assert.ok(out.length <= 40);
+  const p = out.join('\n');
+  assert.match(p, /^ 1 alpha/);
+  assert.match(p, /✋ needs-you/);
+  assert.match(p, /Wants\n +permission: Bash pnpm tool db-reset/);
+  assert.match(p, /waiting on Bash: pnpm tool db-reset/, 'the pending call shows under Wants');
   assert.match(p, /branch reprise · worktree reprise-occasion/);
-  assert.match(p, /dev stack: api :3335, till :1422 \(running, started by this session\)/);
-  assert.match(p, /!8812 pipeline failed · review pending · conflicts/);
-  assert.match(p, /handoff: Henri reviews/);
+  assert.match(p, /ports api :3335, till :1422/);
+  assert.match(p, /!8812 +pipeline failed · review pending · conflicts/);
   assert.match(p, /same tree as 1 other/);
-  assert.match(p, /⏳ waiting on Bash: pnpm tool db-reset/);
-  assert.equal((p.match(/line \d+/g) ?? []).length, 14, '15 lines minus the pending one');
-  assert.ok(!p.includes('line 0'));
-  // no project info: nothing but the reason and the transcript
-  assert.doesNotMatch(peekPanel(row(sess(1, 'a', 'idle')), [], 100, 20, (_c, s) => s).join('\n'), /branch|dev stack/);
+  assert.match(p, /Last from agent/);
+  assert.match(p, /line 29/);
+  assert.ok(!p.includes(' line 0\n') && !p.includes(' line 1\n'), 'the end of the transcript, not its start');
+  assert.match(p, /⚙ 1 tool call/, 'a call still running is a tool call in the transcript block');
+  // idle or done: the handoff next step closes the pane
+  assert.match(detailPane({ ...r, s: { ...r.s, state: 'idle' } }, [], 100, 40, plain).join('\n'), /next: Henri reviews \(handoff 2h00 old\)/);
+  // no project info: nothing but the state line and the transcript
+  assert.doesNotMatch(detailPane(row(sess(1, 'a', 'idle')), [], 100, 20, plain).join('\n'), /branch|ports|Wants/);
+  assert.match(detailPane(row(sess(1, 'a', 'idle')), [], 100, 20, plain).join('\n'), /\(no transcript yet\)/);
+  assert.match(detailPane(null, [], 100, 20, plain)[0], /no session selected/);
 });
 
 test('peek: real transcript lines give assistant text, the tool call and its result; virtual tool calls never count as pending', () => {
@@ -286,4 +383,16 @@ test('layout: a flash built from CI text cannot inject escape sequences, control
   assert.doesNotMatch(joined, /[\x00-\x08\x0B-\x1F\x7F-\x9F\u{202A}-\u{202E}]/u);
   assert.ok(lines.every((l) => !l.includes('\n')));
   assert.match(lines[lines.length - 1], /^ copied: +job ?name second line/);
+});
+
+test('header quota: reset time within 24 h is a clock time, further away carries the weekday; seconds and ms agree', () => {
+  const now = Date.parse('2026-11-27T12:07:00');
+  const in2h = Date.parse('2026-11-27T14:20:00');
+  assert.equal(resetText(in2h, now), '14:20');
+  assert.equal(resetText(in2h / 1000, now), '14:20');
+  const sunday = Date.parse('2026-11-29T20:00:00');
+  assert.equal(resetText(sunday / 1000, now), 'Sun 20:00');
+  assert.equal(quotaBar(0), '▱▱▱▱▱▱');
+  assert.equal(quotaBar(50), '▰▰▰▱▱▱');
+  assert.equal(quotaBar(100), '▰▰▰▰▰▰');
 });

@@ -1,32 +1,59 @@
 import type { QuotaView } from './data.ts';
 import type { Projection } from '../cost/quota.ts';
-import { detailOf, detailWithCi, displayTitle, formatAge, formatSummary, stateGlyph } from '../render.ts';
-import type { Session } from '../state/model.ts';
-import type { UiState } from './keys.ts';
+import { detailOf, detailWithCi, displayTitle, formatAge, listGlyph } from '../render.ts';
+import { stripLeadingEmoji } from '../phase.ts';
+import type { UiState, DashCtx } from './keys.ts';
+import { filterMenu, filterPhases, itemKeys, menuEntries, toCtx } from './keys.ts';
+import type { Geometry } from './mouse.ts';
+import { renderMarkdown } from './markdown.ts';
 import type { PeekItem } from './peek.ts';
 import type { GlPeek } from './glpeek.ts';
-import { glTargets, refKey, SECTION_MAX_LINES, SECTION_MIN_ROWS } from './gltarget.ts';
+import { refKey, tabTargets } from './gltarget.ts';
 import { sanitize } from '../gitlab/sanitize.ts';
 import type { SectionLine } from '../gitlab/lot3.ts';
-import { clipW, padW, truncateVisible, visibleWidth, wrapText } from './text.ts';
-import { selectableRows, type DashRow, type Item, type Tone } from './view.ts';
+import { clipW, padW, stripSgr, strWidth, truncateVisible, visibleWidth, wrapText } from './text.ts';
+import { isUnseen, isUnseenGl, type AttentionEntry, type Staleness } from './cockpit.ts';
+import { jobTree, mrGlyph as mrRowGlyph, mrHead, mrSig, pipelineAge, stageStrip, type GlItem, type GlMr, type GlTabData, type TreeLine } from './gltab.ts';
+import { treeCursor } from './keys.ts';
+import { itemKey, selectableRows, type DashRow, type Item, type Tone } from './view.ts';
+
+/** GitLab facts for the header; null when the module is off. */
+export interface GlHealth {
+  master: { glyphs: string; tone: 'ok' | 'bad' | 'wait' } | null;
+  reviews: number;
+  /** Age of the watcher's data; null before its first poll. */
+  ageMs: number | null;
+  stale: Staleness;
+  auth: boolean;
+}
 
 export interface LayoutInput {
+  /** The Agents list as drawn (frozen, filtered, folded). */
   items: Item[];
   quota: QuotaView;
   /** One-line warning under the header (notifications blocked), or null. */
   warning: string | null;
   quiet: boolean;
   now: number;
+  /** The selected session's transcript tail. */
   peek: PeekItem[];
-  /** Archived rows not shown, for the header. */
+  /** Archived rows not shown, for the tab bar. */
   hiddenArchived: number;
-  /** Last lines of the selected row's red job log (GitLab module), shown in the peek. */
+  /** Last lines of the selected row's red job log (GitLab module), shown when the detail is focused. */
   ciLog?: string[];
-  /** GitLab module: what happens beyond the sessions (default-branch health, reviews, todos); empty or absent = no section. */
+  /** GitLab module: the GitLab tab's lines (default-branch health, reviews, todos ...); empty or absent = nothing to show. */
   gitlab?: SectionLine[];
-  /** Details of the GitLab line the cursor is on (built from the watcher's caches), shown in the peek panel instead of a transcript. */
+  /** Details of the GitLab line the cursor is on (built from the watcher's caches). */
   glPeek?: GlPeek | null;
+  /** The attention queue (space); its length shows as ⎵ n. */
+  queue?: AttentionEntry[];
+  /** The list's order is frozen and the live one differs: ↻ in the header. */
+  pending?: boolean;
+  health?: GlHealth | null;
+  /** The reducer's view of the frame; built from `items` and `gitlab` when absent. */
+  ctx?: DashCtx;
+  /** The GitLab tab as MR rows, master and groups (the runner's caches); without it the tab lists the section lines. */
+  glTab?: { items: GlItem[]; data: GlTabData } | null;
 }
 
 export interface Size { cols: number; rows: number }
@@ -36,6 +63,32 @@ const painter = (on: boolean): Paint => (code, s) => (on ? '\x1b[' + code + 'm' 
 
 const ORANGE = '38;5;208';
 const TONE_CODE: Record<Tone, string> = { ok: '32', bad: '31', wait: '33', none: '90' };
+const CI_TONE: Record<string, string> = { ok: '32', bad: '31', wait: '33' };
+
+/** Under this many columns the list and the detail share no screen: → shows the detail full width. */
+export const SPLIT_MIN_COLS = 100;
+export const LIST_MIN = 34;
+export const LIST_MAX = 56;
+/** The GitLab tab's list may grow wider: an MR row carries a title and a stage strip. */
+export const GL_LIST_MAX = 72;
+
+/**
+ * The list's width beside the detail: the width its rows need (`need`: longest title + the fixed columns), within
+ * [LIST_MIN, LIST_MAX] and never over 40% of the columns. The detail gets the rest.
+ */
+export function listWidth(cols: number, need = 0, max = LIST_MAX): number {
+  return Math.min(Math.max(LIST_MIN, Math.min(max, need)), Math.floor(cols * 0.4));
+}
+
+/** What the drawn list needs to show every title whole: the row's columns (sized to these rows) + the longest title (Agents), or a cursor + the longest line (GitLab). */
+export function listNeed(tab: 'agents' | 'gitlab', items: Item[], gitlab: SectionLine[] = [], glTab?: GlItem[] | null): number {
+  if (tab === 'gitlab' && glTab) {
+    return glTab.reduce((m, it) => Math.max(m, it.kind === 'mr' ? MR_ROW_FIXED + strWidth('!' + it.m.mr.iid) + strWidth(it.m.mr.title) + (stageStrip(it.m.mr.pipeline) ? 2 + strWidth(stageStrip(it.m.mr.pipeline)) : 0) : it.kind === 'line' ? 5 + strWidth(it.line.text) : it.kind === 'group' ? 14 + strWidth(it.label) : 0), 0);
+  }
+  if (tab === 'gitlab') return 3 + gitlab.reduce((m, l) => Math.max(m, strWidth(l.text)), 0);
+  const rows = items.flatMap((it) => (it.kind === 'row' ? [it.row] : []));
+  return rowFixed(rowCols(rows)) + rows.reduce((m, r) => Math.max(m, strWidth(listTitle(r))), 0);
+}
 
 export function fmtTokens(n: number): string {
   if (n >= 1_000_000) return (n / 1_000_000).toFixed(1).replace(/\.0$/, '') + 'M';
@@ -51,6 +104,19 @@ export function fmtUsd(n: number): string {
 
 const hhmm = (ms: number) => new Date(ms).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 
+/** A 6-cell usage bar, like the statusline's. */
+export function quotaBar(pct: number, cells = 6): string {
+  const full = Math.max(0, Math.min(cells, Math.round((pct / 100) * cells)));
+  return '▰'.repeat(full) + '▱'.repeat(cells - full);
+}
+
+/** When a window resets: "14:20" within the next 24 h, else "Sun 20:00". Accepts epoch seconds (statusline resets_at) or ms. */
+export function resetText(at: number, now: number): string {
+  const ms = at < 1e12 ? at * 1000 : at;
+  if (ms - now < 24 * 3_600_000) return hhmm(ms);
+  return new Date(ms).toLocaleDateString('en-GB', { weekday: 'short' }) + ' ' + hhmm(ms);
+}
+
 export function quotaText(q: QuotaView, c: Paint): string {
   const part = (label: string, p: Projection | null): string | null => {
     if (!p) return null;
@@ -63,60 +129,207 @@ export function quotaText(q: QuotaView, c: Paint): string {
   return [part('5h', q.five), part('7d', q.seven)].filter((x): x is string => !!x).join(' · ');
 }
 
-function cell(text: string, width: number, right = false): string {
-  return padW(text, width, right);
+// ---------- header ----------
+
+export interface HeaderInput {
+  rows: DashRow[];
+  queue: number;
+  pending: boolean;
+  health: GlHealth | null;
+  quota: QuotaView;
+  now: number;
 }
 
-function glyphCell(s: Session): string {
-  return padW(stateGlyph(s), 2);
+/**
+ * The header, dropping parts until it fits, in this order: clock, 7d, reviews, the 5h projection, the 5h %, the
+ * working/done counts, then the GitLab data age (a lone red "!" when stale). Needs-you, ⎵ and master are never dropped.
+ */
+export function headerLine(h: HeaderInput, cols: number, c: Paint): string {
+  const n = (st: string) => h.rows.filter((r) => r.s.state === st).length;
+  const need = n('needs-you');
+  const pctCol = (p: number) => (p >= 80 ? '31' : p >= 50 ? '33' : '32');
+  const g = h.health;
+  const notFresh = !!g && g.stale !== 'fresh';
+  const build = (drop: number): string => {
+    const waiting = [need ? c('1;33', '✋' + need + ' need you') : null, h.queue ? c('1', '⎵' + h.queue) : null].filter((x): x is string => x !== null);
+    const left = (waiting.length ? waiting.join(' · ') : c('90', 'all clear')) + (h.pending ? c('36', ' ↻') : '');
+    const parts: string[] = [left];
+    if (g?.master) parts.push('master ' + c(notFresh ? '90' : CI_TONE[g.master.tone], g.master.glyphs.replace(/\s+/g, '')));
+    if (drop < 6) {
+      const bad = n('failed') + n('stuck');
+      parts.push(c('32', '●') + n('working') + ' working ' + '✓' + n('done') + ' done' + (bad ? ' ' + c('31', '!' + bad) : ''));
+    }
+    if (g && drop < 3) parts.push('reviews ' + g.reviews);
+    if (g) {
+      const code = g.stale === 'dead' ? '31' : g.stale === 'stale' ? '33' : '90';
+      if (drop < 7) parts.push(c(code, g.auth ? 'gl auth!' : 'gl ' + (g.ageMs === null ? '…' : formatAge(g.ageMs))));
+      else if (notFresh) parts.push(c('31', '!'));
+    }
+    const q: string[] = [];
+    const five = h.quota.five;
+    if (five && drop < 5) {
+      const pct = Math.round(five.pct);
+      q.push('5h ' + (drop < 3 ? c(pctCol(pct), quotaBar(pct)) + ' ' : '') + c(pctCol(pct), pct + '%') + (drop < 4 ? c('90', ' ↻' + resetText(five.resetsAt, h.now)) : '') + (five.hitAt !== null && drop < 4 ? c('31', ' → ~' + hhmm(five.hitAt)) : ''));
+    }
+    const seven = h.quota.seven;
+    if (seven && drop < 2) {
+      const pct = Math.round(seven.pct);
+      q.push('7d ' + (drop < 1 ? c(pctCol(pct), quotaBar(pct)) + ' ' : '') + c(pctCol(pct), pct + '%') + c('90', ' ↻' + resetText(seven.resetsAt, h.now)) + (seven.hitAt !== null ? c('31', ' → ~' + resetText(seven.hitAt, h.now)) : ''));
+    }
+    if (q.length) parts.push(q.join(' · '));
+    if (drop < 1) parts.push(hhmm(h.now));
+    return ' ' + parts.join(c('90', ' │ '));
+  };
+  for (let drop = 0; drop <= 7; drop++) {
+    const line = build(drop);
+    if (visibleWidth(line) <= cols) return line;
+  }
+  return truncateVisible(build(7), cols);
 }
 
-export function rowLine(r: DashRow, selected: boolean, cols: number, c: Paint): string {
+// ---------- the Agents list ----------
+
+export interface RowOpts { /** a detail pane sits beside the list: the title takes all the free width and the inline detail is dropped */ beside?: boolean; unseen?: boolean; attention?: boolean; stale?: boolean; now?: number; /** the frame's column widths (see rowCols); alone, the row sizes them to itself */ cols?: RowCols }
+
+/** The widths of a list row's columns, computed once per frame over the rows shown so the columns line up and no blank cell is reserved. */
+export interface RowCols { numW: number; glyphW: number; /** 0: phases are off, no cell and no separator */ phaseW: number; ageW: number; /** some row shown has a merge request */ mr: boolean }
+
+/** A glyph in a cell of `w` columns: measured, and one wider than its cell becomes "?". */
+function cell(g: string, w: number): string {
+  return padW(strWidth(g) > w ? '?' : g, w);
+}
+
+/** The column widths for `rows`: digits of the longest number, widest state glyph (1, 2 with a ✋ row) and phase emoji (both capped at 2), widest age cell, MR column only if some row has an MR. */
+export function rowCols(rows: DashRow[], now?: number): RowCols {
+  const plainPaint: Paint = (_c, s) => s;
+  const cols: RowCols = { numW: 1, glyphW: 1, phaseW: 0, ageW: 0, mr: false };
+  for (const r of rows) {
+    cols.numW = Math.max(cols.numW, String(r.s.number).length);
+    cols.glyphW = Math.max(cols.glyphW, Math.min(2, strWidth(listGlyph(r.s))));
+    cols.phaseW = Math.max(cols.phaseW, Math.min(2, strWidth(r.s.phase?.emoji ?? '')));
+    cols.ageW = Math.max(cols.ageW, visibleWidth(ageCell(r, plainPaint, { now })));
+    if (r.ci ? r.ci.view.tone : r.pr ? r.pr.tone : null) cols.mr = true;
+  }
+  return cols;
+}
+
+/** The columns of a row that are not its title: dot, cursor, number, glyph, phase cell, age, MR column, one separator each and a right margin. */
+export function rowFixed(k: RowCols): number {
+  return 7 + k.numW + k.glyphW + k.ageW + (k.phaseW ? 1 + k.phaseW : 0) + (k.mr ? 2 : 0);
+}
+
+/** The MR column: ✗ red · ● running or waiting · ✓ green · ⇡ on a merge train. */
+function mrGlyph(r: DashRow, c: Paint, stale: boolean): string {
+  const tone: Tone | null = r.ci ? r.ci.view.tone : r.pr ? r.pr.tone : null;
+  if (!tone) return ' ';
+  const g = r.ci?.mr.train ? '⇡' : tone === 'bad' ? '✗' : tone === 'ok' ? '✓' : '●';
+  return c(stale ? '90' : TONE_CODE[tone], g);
+}
+
+/** The age cell, as wide as its text (the list pads it to the widest): train ETA "⇡11:42" > "4m❄" when the cache is cold or about to be > plain age. */
+function ageCell(r: DashRow, c: Paint, o: RowOpts): string {
+  if (r.etaAt != null && (r.ci?.mr.train || r.s.phase?.id === 'shipping')) {
+    // past its ETA the car is late: a time that slides with the clock would promise a merge that is not coming
+    return o.now !== undefined && r.etaAt <= o.now ? c('33', '⇡late') : c('36', '⇡' + hhmm(r.etaAt));
+  }
+  const raw = formatAge(r.s.ageMs);
+  const idleish = r.s.state === 'idle' || r.s.state === 'done';
+  const cold = idleish && (r.coldMin !== null || (r.coldInMs != null && r.coldInMs <= 60_000));
+  if (cold) return raw + c(o.attention ? '1;36' : '2;36', '❄');
+  const t = r.s.ageing === 'stale' ? c('31', raw) : r.s.ageing === 'aging' ? c('33', raw) : raw;
+  return t;
+}
+
+const GLYPH_CODE: Record<string, string> = { 'needs-you': '33', working: '32', failed: '31', stuck: '31', done: '90', idle: '90' };
+
+/** A glyph cell of 2 columns: the glyph is measured, and one wider than its cell becomes "?". */
+export function glyphCell(g: string): string {
+  return cell(g, 2);
+}
+
+/** The list's title: the session's name without its leading emoji (the phase emoji has its own cell in the row). */
+export function listTitle(r: DashRow): string {
+  return (r.pinned ? '★ ' : '') + stripLeadingEmoji(r.s.title);
+}
+
+/**
+ * One session line of the list, exactly `width` columns: "• ▸ 1 ✋ Reprise occasion    4m ✗ ". The column widths come from
+ * `o.cols` (frame level, see rowCols), single spaces between columns and a space margin each side. The title takes all the
+ * free width; the age is right-aligned before the MR column (present only if some row has an MR). With no detail pane beside the list (`o.beside`
+ * unset) and from 60 columns, the row's detail (what it waits on, its CI line) follows the title, which keeps up to
+ * 60% of the free width.
+ */
+export function rowLine(r: DashRow, selected: boolean, width: number, c: Paint, o: RowOpts = {}): string {
   const s = r.s;
-  const showCtx = cols >= 84;
-  const showCost = cols >= 92;
-  const showCold = cols >= 96;
-  const showPr = cols >= 104;
-  const showProject = cols >= 118;
-  const ageRaw = formatAge(s.ageMs).padStart(5);
-  const age = s.ageing === 'stale' ? c('31', ageRaw) : s.ageing === 'aging' ? c('33', ageRaw) : ageRaw;
-  const right: string[] = [age];
-  if (showProject) right.push(c('90', cell(clipW(s.project, 16), 16)));
-  if (showCtx) {
-    let t = '';
-    if (r.ctxLevel !== 'ok' && r.ctxTokens !== null) t = c(r.ctxLevel === 'red' ? '1;31' : ORANGE, padW(fmtTokens(r.ctxTokens) + ' ctx', 8, true));
-    else if (r.ctxPct !== null) t = padW(r.ctxPct + '% ctx', 8, true);
-    else if (r.ctxTokens !== null) t = padW(fmtTokens(r.ctxTokens) + ' ctx', 8, true);
-    else t = ' '.repeat(8);
-    right.push(t);
-  }
-  if (showCold) {
-    const m = r.coldMin;
-    right.push(m === null ? ' '.repeat(5) : c('36', cell('❄ ' + (m >= 60 ? Math.floor(m / 60) + 'h' : m + 'm'), 5)));
-  }
-  if (showCost) right.push(r.costUsd === null ? c('90', padW('…', 7, true)) : padW(fmtUsd(r.costUsd), 7, true));
-  if (showPr) right.push(r.pr ? c(TONE_CODE[r.pr.tone], cell(r.pr.label + ' ●', 8)) : ' '.repeat(8));
-  const rightStr = right.join('  ');
-  const leftFixed = 7;
-  const avail = Math.max(10, cols - leftFixed - visibleWidth(rightStr) - 2);
-  const titleW = Math.max(8, Math.min(30, Math.floor(avail * 0.38)));
-  const detailW = Math.max(0, avail - titleW - 2);
+  const dot = o.unseen ? c('1;36', '•') : ' ';
   const marker = selected ? c('1;36', '▸') : ' ';
-  const titleText = (r.pinned ? '★ ' : '') + displayTitle(s);
-  const title = cell(clipW(titleText, titleW), titleW);
-  const detailPlain = clipW(rowDetail(r), detailW);
-  const ciTone = r.ci && s.state !== 'needs-you' ? r.ci.view.tone : null;
-  const dc = s.state === 'needs-you' ? '33' : s.state === 'failed' || s.state === 'stuck' || ciTone === 'bad' ? '31' : ciTone === 'wait' ? '33' : s.state === 'working' ? '' : '90';
-  const detail = cell(dc ? c(dc, detailPlain) : detailPlain, detailW);
-  const num = String(s.number).padStart(2);
-  const body = marker + num + ' ' + glyphCell(s) + ' ' + (selected ? c('1', title) : r.archived ? c('90', title) : title) + '  ' + detail + '  ' + rightStr;
-  return truncateVisible(body, cols);
+  const k = o.cols ?? rowCols([r], o.now);
+  const num = String(s.number).padStart(k.numW);
+  const glyph = c(GLYPH_CODE[s.state] ?? '', cell(listGlyph(s), k.glyphW));
+  // the lifecycle phase emoji, measured into its cell (no cell at all when phases are off)
+  const phase = k.phaseW ? cell(s.phase?.emoji ?? '', k.phaseW) + ' ' : '';
+  const right = ' ' + padW(ageCell(r, c, o), k.ageW, true) + (k.mr ? ' ' + mrGlyph(r, c, !!o.stale) : '') + ' ';
+  const fixed = 3 + k.numW + 1 + k.glyphW + 1 + (k.phaseW ? k.phaseW + 1 : 0) + visibleWidth(right);
+  const room = Math.max(4, width - fixed);
+  let mid: string;
+  const titleText = listTitle(r);
+  if (width >= 60 && !o.beside) {
+    const titleW = Math.max(8, Math.min(strWidth(titleText), Math.floor(room * 0.6)));
+    const detailW = Math.max(0, room - titleW - 2);
+    const title = padW(clipW(titleText, titleW), titleW);
+    const d = clipW(rowDetail(r), detailW);
+    const dc = s.state === 'needs-you' ? '33' : s.state === 'failed' || s.state === 'stuck' || r.ci?.view.tone === 'bad' ? '31' : '90';
+    mid = (selected ? c('1', title) : r.archived ? c('90', title) : title) + '  ' + padW(d ? c(dc, d) : '', detailW);
+  } else {
+    const title = padW(clipW(titleText, room), room);
+    mid = selected ? c('1', title) : r.archived ? c('90', title) : title;
+  }
+  return padW(truncateVisible(dot + marker + ' ' + num + ' ' + glyph + ' ' + phase + mid + right, width), width);
 }
 
 /** The row's detail text: what the session waits on first, then its merge request's CI line (or the other way round when nothing waits). */
 export function rowDetail(r: DashRow): string {
-  return detailWithCi(r.s, r.ci?.view.line);
+  return sanitize(detailWithCi(r.s, r.ci?.view.line));
 }
+
+function listLines(items: Item[], ui: UiState, width: number, c: Paint, o: { known: Record<string, string>; queue: Set<string>; stale: boolean; now: number; beside?: boolean }): { lines: string[]; sel: number; keys: Array<string | null> } {
+  const lines: string[] = [];
+  const keys: Array<string | null> = [];
+  let sel = 0;
+  const cols = rowCols(items.flatMap((it) => (it.kind === 'row' ? [it.row] : [])), o.now);
+  for (const it of items) {
+    keys.push(it.kind === 'header' ? null : itemKey(it));
+    if (it.kind === 'header') lines.push(padW(' ' + c('1;90', clipW(it.label, width - 2)), width));
+    else if (it.kind === 'fold') {
+      const isSel = ui.selectedId === itemKey(it);
+      if (isSel) sel = lines.length;
+      lines.push(padW(truncateVisible(' ' + (isSel ? c('1;36', '▸') : ' ') + ' ' + c('1;90', it.label + ' (' + it.count + ')') + c('90', '  → open'), width), width));
+    } else {
+      const isSel = it.row.s.id === ui.selectedId;
+      if (isSel) sel = lines.length;
+      lines.push(rowLine(it.row, isSel, width, c, { unseen: isUnseen(o.known, it.row), attention: o.queue.has(it.row.s.id), stale: o.stale, now: o.now, beside: o.beside, cols }));
+    }
+  }
+  return { lines, sel, keys };
+}
+
+/**
+ * The lines that fit in `h` rows with the selected one kept in view, and the key (session id, fold, GitLab line) of each.
+ * Sticky: `prev` is the previous first row and it moves only when the selection leaves the viewport (just far enough, a group
+ * header above the first row comes along), so a click does not slide the list under the cursor. Pure: the caller keeps `start`.
+ */
+export function scrollTo(lines: string[], keys: Array<string | null>, sel: number, h: number, prev = 0): { lines: string[]; keys: Array<string | null>; start: number } {
+  if (lines.length <= h) return { lines, keys, start: 0 };
+  let start = Math.max(0, Math.min(prev, lines.length - h));
+  if (sel < start) {
+    start = sel;
+    while (start > 0 && keys[start - 1] === null) start--;
+  } else if (sel >= start + h) start = sel - h + 1;
+  start = Math.max(0, Math.min(start, lines.length - h));
+  return { lines: lines.slice(start, start + h), keys: keys.slice(start, start + h), start };
+}
+
+// ---------- the Agents detail ----------
 
 function infoLines(r: DashRow): string[] {
   const i = r.info;
@@ -124,152 +337,423 @@ function infoLines(r: DashRow): string[] {
   const out: string[] = [];
   const where = [i.branch ? 'branch ' + i.branch : null, i.worktree ? 'worktree ' + i.worktree : null].filter(Boolean).join(' · ');
   if (where) out.push(where);
-  if (i.devStack) {
-    const ports = Object.entries(i.devStack.ports).map(([k, v]) => k + ' :' + v).join(', ');
-    const by = i.devStack.startedBy === 'this-session' ? 'started by this session' : i.devStack.startedBy === 'other-session' ? 'started by another session' : 'starter unknown';
-    out.push('dev stack: ' + (ports || 'no ports') + ' (' + (i.devStack.running ? 'running' : 'stopped') + ', ' + by + ')');
-  }
   if (i.merged) out.push('merged !' + i.merged.number + '  ' + i.merged.url);
   if (i.review && !r.ci) {
     const rv = i.review;
     out.push((rv.kind === 'mr' ? '!' : '#') + rv.number + '  pipeline ' + rv.pipeline + ' · review ' + rv.review + (rv.conflicts ? ' · conflicts' : '') + '  ' + rv.url);
   }
-  if (i.handoff) out.push('handoff: ' + (i.handoff.nextStep ?? 'no next step') + ' (' + formatAge(i.handoff.ageMs) + ' old' + (i.handoff.stale ? ', stale' : '') + ')');
   if (i.collision && i.collision.otherSessionIds.length) out.push('⚠ same tree as ' + i.collision.otherSessionIds.length + ' other session(s)' + (i.collision.sharedFiles.length ? ': ' + i.collision.sharedFiles.slice(0, 3).join(', ') : ''));
   return out;
 }
 
-/** The peek panel: waiting reason, project info when there is any, then the transcript tail (about 15 lines). */
-const CI_TONE: Record<string, string> = { ok: '32', bad: '31', wait: '33' };
+/** Transcript items as "Last from agent" lines: text only, a run of tool calls collapses to "⚙ N tool calls", never their input. */
+export function lastFromAgent(items: PeekItem[], w: number, c: Paint, opts: { showPending?: boolean } = {}): string[] {
+  // the runner hands back the same array until the transcript changes: markdown is rendered once per (items, width, colour), not every tick
+  const memoKey = w + '|' + !!opts.showPending + '|' + c('1', 'x');
+  const hit = lastMemo.get(items);
+  if (hit && hit.key === memoKey) return hit.lines;
+  const lines = lastFromAgentUncached(items, w, c, opts);
+  lastMemo.set(items, { key: memoKey, lines });
+  return lines;
+}
+const lastMemo = new WeakMap<PeekItem[], { key: string; lines: string[] }>();
 
-export function peekPanel(r: DashRow | null, items: PeekItem[], cols: number, maxLines: number, c: Paint, ciLog: string[] = []): string[] {
-  if (!r || maxLines < 3) return [];
+function lastFromAgentUncached(items: PeekItem[], w: number, c: Paint, opts: { showPending?: boolean }): string[] {
+  const out: string[] = [];
+  let tools = 0;
+  const flush = () => {
+    if (tools) out.push(c('90', '⚙ ' + tools + ' tool call' + (tools === 1 ? '' : 's')));
+    tools = 0;
+  };
+  for (const it of items) {
+    // a call still running is one more tool call; a question waiting on the user shows in the Wants block instead
+    if (it.k === 'tool' || (it.k === 'pending' && !opts.showPending)) { tools++; continue; }
+    flush();
+    if (it.k === 'assistant') out.push(...renderMarkdown(sanitize(it.text), w, c));
+    else if (it.k === 'user') for (const l of renderMarkdown(sanitize(it.text), w - 2, c, '36').slice(0, 2)) out.push(c('36', '› ') + l);
+    else for (const l of wrapText(sanitize(it.text), w - 2).slice(0, 4)) out.push(c('33', '⏳ ' + l));
+  }
+  flush();
+  return out;
+}
+
+function meter(pct: number): string {
+  const n = Math.max(0, Math.min(10, Math.round(pct / 10)));
+  return '▰'.repeat(n) + '▱'.repeat(10 - n);
+}
+
+/** The compact meters line: context, cost, cache, dev-stack ports. */
+export function metersLine(r: DashRow, c: Paint): string {
+  const bits: string[] = [];
+  const ctxCode = r.ctxLevel === 'red' ? '1;31' : r.ctxLevel === 'ok' ? '' : ORANGE;
+  if (r.ctxPct !== null) bits.push('ctx ' + c(ctxCode, meter(r.ctxPct) + ' ' + r.ctxPct + '%') + (r.ctxTokens !== null ? ' ' + fmtTokens(r.ctxTokens) : ''));
+  else if (r.ctxTokens !== null) bits.push('ctx ' + c(ctxCode, fmtTokens(r.ctxTokens)));
+  if (r.costUsd !== null) bits.push(fmtUsd(r.costUsd));
+  if (r.coldMin !== null) bits.push(c('36', '❄ cold ' + (r.coldMin >= 60 ? Math.floor(r.coldMin / 60) + 'h' : r.coldMin + 'm')));
+  else if (r.coldInMs != null) bits.push('cache warm ' + Math.ceil(r.coldInMs / 60_000) + 'm');
+  const ds = r.info?.devStack;
+  if (ds) bits.push('ports ' + (Object.entries(ds.ports).map(([k, v]) => k + ' :' + v).join(', ') || 'none') + (ds.running ? '' : ' (stopped)'));
+  return bits.join(c('90', ' · '));
+}
+
+/**
+ * The detail of a session, in a fixed order: state line (the phase emoji shows here only) · Wants (needs-you) · Last from
+ * agent (takes the remaining height) · MR strip (2 lines; every CI line and the red log tail when the detail is focused) ·
+ * meters · handoff next step (idle / done).
+ */
+export function detailPane(r: DashRow | null, peek: PeekItem[], w: number, h: number, c: Paint, o: { focused?: boolean; ciLog?: string[]; stale?: boolean } = {}): string[] {
+  if (!r) return [c('90', ' no session selected')];
   const s = r.s;
-  const head = '─ peek: ' + clipW(displayTitle(s), Math.max(10, cols - 14)) + ' ';
-  const out: string[] = [c('90', head + '─'.repeat(Math.max(0, cols - visibleWidth(head))))];
-  const why = s.state === 'needs-you' ? 'waiting: ' + (s.reason ? s.reason.kind + ' — ' + s.reason.detail : 'for you') : detailOf(s);
-  out.push('  ' + stateGlyph(s) + ' ' + s.state + ' · ' + formatAge(s.ageMs) + (why ? ' · ' + clipW(why, Math.max(10, cols - 24)) : ''));
-  for (const l of infoLines(r)) out.push('  ' + c('90', clipW(l, cols - 4)));
+  const tw = Math.max(10, w - 2);
+  const L = (t: string) => ' ' + t;
+  const head: string[] = [];
+  const phase = s.phase ? s.phase.emoji + ' ' + s.phase.id : null;
+  const stateBits = [c(GLYPH_CODE[s.state] ?? '', listGlyph(s) + ' ' + s.state), phase, formatAge(s.ageMs), s.project].filter(Boolean).join(c('90', ' · '));
+  head.push(L(c('1', clipW(s.number + ' ' + displayTitle(s), tw))));
+  head.push(L(truncateVisible(stateBits, tw)));
+  if (s.state === 'needs-you') {
+    head.push(L(c('1;33', 'Wants')));
+    const what = s.reason ? (s.reason.kind === 'unknown' ? '' : s.reason.kind + ': ') + s.reason.detail : 'your input';
+    for (const l of wrapText(sanitize(what), tw).slice(0, 3)) head.push(L(c('33', l)));
+    const pend = peek.filter((p) => p.k === 'pending');
+    for (const p of pend.slice(-1)) for (const l of wrapText(sanitize(p.text), tw).slice(0, 4)) head.push(L(c('33', l)));
+  } else {
+    const d = detailOf(s);
+    if (d) for (const l of wrapText(sanitize(d), tw).slice(0, 2)) head.push(L(c(s.state === 'failed' || s.state === 'stuck' ? '31' : '90', l)));
+  }
+  const tail: string[] = [];
   if (r.ci) {
-    for (const l of r.ci.view.details.slice(0, 14)) out.push('  ' + c(l.dim ? '90' : (l.tone && CI_TONE[l.tone]) || '', clipW(l.text, cols - 4)));
-    if (ciLog.length) {
-      out.push('  ' + c('90', 'log tail' + (r.ci.logPath ? ' (' + r.ci.logPath + ')' : '') + ':'));
-      for (const l of ciLog.slice(-6)) out.push('  ' + c('90', '│ ' + clipW(sanitize(l), cols - 6)));
+    const v = r.ci.view;
+    const code = o.stale ? '90' : CI_TONE[v.tone] ?? '';
+    tail.push(L(c(code, clipW(v.label + ' ' + v.line, tw)) + (r.ci.snoozed ? c('90', ' · snoozed ' + r.ci.snoozed) : '')));
+    const details = o.focused ? v.details.slice(0, 14) : v.details.slice(0, 1);
+    for (const l of details) tail.push(L(c(l.dim || o.stale ? '90' : (l.tone && CI_TONE[l.tone]) || '', clipW(l.text, tw))));
+    if (o.focused && o.ciLog?.length) {
+      tail.push(L(c('90', 'log tail' + (r.ci.logPath ? ' (' + r.ci.logPath + ')' : '') + ':')));
+      for (const l of o.ciLog.slice(-6)) tail.push(L(c('90', '│ ' + clipW(sanitize(l), tw - 2))));
     }
   }
-  const budget = Math.max(0, Math.min(15, maxLines - out.length));
-  const w = Math.max(20, cols - 6);
-  const vis: string[] = [];
-  for (const it of items) {
-    const prefix = it.k === 'assistant' ? '  ' : it.k === 'user' ? '› ' : it.k === 'tool' ? '⚙ ' : '⏳ ';
-    const code = it.k === 'pending' ? '33' : it.k === 'user' ? '36' : it.k === 'tool' ? '90' : '';
-    const text = it.k === 'tool' ? clipW(it.text, w) : it.k === 'user' ? wrapText(it.text, w).slice(0, 2).join('\n') : it.text;
-    for (const line of it.k === 'tool' ? [text] : wrapText(text, w)) vis.push('  ' + (code ? c(code, prefix + line) : prefix + line));
+  for (const l of infoLines(r).slice(0, o.focused ? 4 : 2)) tail.push(L(c('90', clipW(l, tw))));
+  if ((s.state === 'idle' || s.state === 'done') && r.info?.handoff) {
+    const hd = r.info.handoff;
+    tail.push(L(c('36', clipW('next: ' + (hd.nextStep ?? 'no next step') + ' (handoff ' + formatAge(hd.ageMs) + ' old' + (hd.stale ? ', stale' : '') + ')', tw))));
   }
-  if (budget > 0) out.push(...vis.slice(-budget));
-  else if (vis.length === 0) out.push(c('90', '  (no transcript)'));
-  if (vis.length === 0 && budget > 0) out.push(c('90', '  (no transcript yet)'));
-  return out;
+  const m = metersLine(r, c);
+  if (m) tail.push(L(truncateVisible(m, tw)));
+  // "Last from agent" takes every remaining row, anchored to the bottom (blank rows go above its heading); the meters stay on the last row
+  const room = h - head.length - tail.length - 1;
+  let mid: string[] = [];
+  if (room > 0) {
+    const last = lastFromAgent(peek, tw, c);
+    const text = last.length === 0 ? [L(c('90', '(no transcript yet)'))] : last.slice(-Math.max(1, room - 1)).map(L);
+    mid = [L(c('1;90', 'Last from agent')), ...text];
+    mid = [...Array<string>(Math.max(0, room - mid.length)).fill(''), ...mid].slice(-room);
+  }
+  return [...head, ...mid, ...(room >= 0 ? [''] : []), ...tail].slice(0, h);
 }
 
-/** The peek panel of a GitLab line: same frame as a session's, its lines come from the watcher's caches. */
-export function glPeekPanel(p: GlPeek | null | undefined, cols: number, maxLines: number, c: Paint): string[] {
-  if (!p || maxLines < 3) return [];
-  const head = '─ peek: ' + clipW(p.title, Math.max(10, cols - 14)) + ' ';
-  const out: string[] = [c('90', head + '─'.repeat(Math.max(0, cols - visibleWidth(head))))];
-  const body: string[] = [];
+// ---------- the GitLab tab ----------
+
+function glListLines(lines: SectionLine[], sel: string | null, width: number, c: Paint, stale: boolean): { lines: string[]; sel: number; keys: Array<string | null> } {
+  const out: string[] = [];
+  const keys: Array<string | null> = [];
+  let at = 0;
+  for (const l of lines) {
+    keys.push(l.ref ? refKey(l.ref) : null);
+    const isSel = !!l.ref && refKey(l.ref) === sel;
+    if (isSel) at = out.length;
+    const code = l.dim || stale ? '90' : CI_TONE[l.tone ?? ''] ?? '';
+    const text = clipW(l.text, width - 3);
+    out.push(padW(truncateVisible(' ' + (isSel ? c('1;36', '▸') : ' ') + ' ' + (code ? c(code, text) : text), width), width));
+  }
+  if (out.length === 0) { out.push(c('90', ' nothing from GitLab (module off, or nothing to show)')); keys.push(null); }
+  return { lines: out, sel: at, keys };
+}
+
+export function glDetail(p: GlPeek | null | undefined, w: number, h: number, c: Paint): string[] {
+  if (!p) return [c('90', ' no GitLab line selected')];
+  const tw = Math.max(10, w - 2);
+  const out: string[] = [' ' + c('1', clipW(p.title, tw))];
   for (const l of p.lines) {
     const code = l.dim ? '90' : (l.tone && CI_TONE[l.tone]) || '';
-    for (const t of l.wrap ? wrapText(l.text, Math.max(20, cols - 4)).slice(0, 4) : [clipW(l.text, Math.max(10, cols - 4))]) body.push('  ' + (code ? c(code, t) : t));
+    for (const t of l.wrap ? wrapText(l.text, tw).slice(0, 4) : [clipW(l.text, tw)]) out.push(' ' + (code ? c(code, t) : t));
   }
-  const room = maxLines - out.length;
-  out.push(...(body.length > room ? [...body.slice(0, Math.max(0, room - 1)), c('90', '  …')] : body));
-  return out;
+  return out.length > h ? [...out.slice(0, Math.max(0, h - 1)), c('90', ' …')] : out;
 }
 
-const GL_KEYS = 'enter/o open · y copy url · space peek · ↑↓ move · 1-9 jump to a session · g group · q quiet · ? help · esc quit';
-const GL_HINT = '↑↓ also reach the GitLab lines · ';
-const KEYS = 'enter jump · 1-9 jump · space peek · g group · p pin · a archive · A archived · q quiet · s/m/c/r CI · M merge cmd · z/Z snooze · o/y link · d/R/l/L/t writes · ? help · esc quit';
+// ---------- the GitLab tab (MR rows, master, groups) ----------
 
-const SECTION_CODE: Record<string, string> = { ok: '32', bad: '31', wait: '33' };
+/** The columns of an MR row that are not its id, title or strip: dot, cursor, glyph, the spaces and the age (5). */
+export const MR_ROW_FIXED = 13;
+/** Under this many title columns the stage strip gives its room back to the title. */
+const MR_TITLE_MIN = 16;
 
-function sectionPaint(l: SectionLine, c: Paint): string {
-  const code = l.dim ? '90' : SECTION_CODE[l.tone ?? ''];
-  return code ? c(code, l.text) : l.text;
+/** One MR line of the GitLab tab, exactly `width` columns: "•▸✗ !227 rebalance the e2e shards…  lint ✓ test 4/12   14m". */
+export function mrRowLine(m: GlMr, selected: boolean, width: number, c: Paint, o: { unseen?: boolean; stale?: boolean; now: number }): string {
+  const { mr } = m;
+  const g = mrRowGlyph(mr);
+  const dot = o.unseen ? c('1;36', '•') : ' ';
+  const marker = selected ? c('1;36', '▸') : ' ';
+  const glyph = c(o.stale ? '90' : TONE_CODE[g.tone], g.glyph);
+  const bang = '!' + mr.iid;
+  const age = padW(pipelineAge(mr.pipeline, o.now), 5, true);
+  const room = Math.max(4, width - MR_ROW_FIXED - strWidth(bang));
+  const strip = sanitize(stageStrip(mr.pipeline));
+  const withStrip = !!strip && room - strWidth(strip) - 2 >= MR_TITLE_MIN;
+  const titleW = withStrip ? room - strWidth(strip) - 2 : room;
+  const title = padW(clipW(sanitize(mr.title).replace(/\s+/g, ' '), titleW), titleW);
+  const mid = (selected ? c('1', title) : title) + (withStrip ? '  ' + c(o.stale ? '90' : '2', strip) : '');
+  return padW(truncateVisible(' ' + dot + marker + glyph + ' ' + c('1', bang) + ' ' + mid + '  ' + c('90', age), width), width);
 }
-const HELP = [
-  'j/k or ↑↓ move · enter focus the tab · a number focuses that row (same numbers as sb list)',
-  'space peek: waiting reason, project info and the end of the transcript · g group by state / project',
-  'p pin (stays on top) · a archive (a session that needs you still shows) · A show archived · q quiet mode · esc quit',
-  'CI (row with a merge request): s copy a failure brief + focus its tab · m copy the unresolved review comments + focus · c copy the ci-failures command · r copy the retry command (only when the verdict allows one)',
-  'GitLab lines (↓ past the last session): enter / o open it in the browser · y copy its url · space peek its details (from the watcher\'s cache) · the session keys refuse there · 1-9 still jump to a session',
-  'M copy the merge command · z snooze its alerts (gitlab.snoozeMinutes) · Z snooze until it changes (either again: unsnooze) · o open it · y copy its url',
-  'd toggle draft · R add reviewer · l / L add / remove a label · t resolve a thread — these write to GitLab and only work with gitlab.writeActions on',
+
+function glTabLines(items: GlItem[], ui: UiState, width: number, c: Paint, o: { stale: boolean; now: number; known: Record<string, string> }): { lines: string[]; sel: number; keys: Array<string | null> } {
+  const lines: string[] = [];
+  const keys: Array<string | null> = [];
+  let sel = 0;
+  for (const it of items) {
+    const key = it.kind === 'header' ? null : it.key;
+    const isSel = key !== null && key === ui.glSel;
+    if (isSel) sel = lines.length;
+    keys.push(key);
+    const mark = isSel ? c('1;36', '▸') : ' ';
+    if (it.kind === 'header') lines.push(padW(' ' + c('1;90', clipW(it.label, width - 2)), width));
+    else if (it.kind === 'mr') lines.push(mrRowLine(it.m, isSel, width, c, { unseen: isUnseenGl(o.known, { key: it.key, sig: mrSig(it.m.mr) }), stale: o.stale, now: o.now }));
+    else if (it.kind === 'group') lines.push(padW(truncateVisible('  ' + mark + ' ' + c('1;90', it.label + ' (' + it.count + ')') + c('90', it.open ? '  ← fold' : '  → open'), width), width));
+    else {
+      const l = it.line;
+      const code = l.dim || o.stale ? '90' : CI_TONE[l.tone ?? ''] ?? '';
+      const text = clipW(l.text, width - (it.parent ? 6 : 4));
+      lines.push(padW(truncateVisible((it.parent ? '    ' : '  ') + mark + ' ' + (code ? c(code, text) : text), width), width));
+    }
+  }
+  return { lines, sel, keys };
+}
+
+const paintTree = (l: TreeLine, t: string, c: Paint, stale: boolean): string => {
+  const code = l.dim || stale ? '90' : [l.bold ? '1' : '', (l.tone && CI_TONE[l.tone]) || ''].filter(Boolean).join(';');
+  return code ? c(code, t) : t;
+};
+
+/**
+ * The detail of one MR: its head (title, branch facts, agent, train, pipeline header), then the job tree. The tree opens at
+ * the failing job (its triage block under it); while the detail is focused it follows the cursor (▸). `keys` gives the tree
+ * line key of each row, for the mouse.
+ */
+export function glMrDetail(m: GlMr, d: GlTabData, ui: UiState, ctx: DashCtx, w: number, h: number, c: Paint, o: { now: number; stale: boolean }): { lines: string[]; keys: Array<string | null> } {
+  const tw = Math.max(10, w - 2);
+  const head = mrHead(m, d, o.now);
+  const lines: string[] = head.map((l) => ' ' + paintTree(l, clipW(l.text, tw), c, o.stale));
+  const keys: Array<string | null> = head.map(() => null);
+  const tree = jobTree(m, d, ui.glOpen ?? [], o.now);
+  const focused = ui.focus === 'detail';
+  const cur = focused && ctx.tree?.mrKey === m.mr.key ? treeCursor(ui, ctx) : null;
+  const room = Math.max(0, h - lines.length - 1);
+  const curIdx = cur ? tree.lines.findIndex((l) => l.key === cur) : -1;
+  const at = curIdx >= 0 ? curIdx : tree.anchor ?? 0;
+  // the failing job opens one line below the top (its stage above it) so its triage block shows; a moved cursor sits a third down
+  const lead = curIdx >= 0 && curIdx !== tree.anchor ? Math.floor(room / 3) : 1;
+  const start = Math.max(0, Math.min(at - lead, tree.lines.length - room));
+  lines.push(start > 0 ? c('90', '  ↑ ' + start + ' more') : '');
+  keys.push(null);
+  for (const l of tree.lines.slice(start, start + room)) {
+    const isCur = !!l.key && l.key === cur;
+    lines.push(' ' + (isCur ? c('1;36', '▸') : ' ') + paintTree(l, clipW(l.text, tw - 1), c, o.stale));
+    keys.push(l.key);
+  }
+  return { lines: lines.slice(0, h), keys: keys.slice(0, h) };
+}
+
+/** A group's detail: its lines in full (folded or not); enter or → opens it in the list. */
+function glGroupDetail(it: GlItem & { kind: 'group' }, d: GlTabData, w: number, h: number, c: Paint): string[] {
+  const tw = Math.max(10, w - 2);
+  const kids = d.lines.filter((l) => (it.key === 'grp:reviews' ? l.ref?.kind === 'todo' : l.ref?.kind === 'todos'));
+  const out = [' ' + c('1', clipW(it.label + ' (' + it.count + ')', tw)), ' ' + c('90', clipW(it.open ? '← folds it · enter opens the selected line in the browser' : '→ or enter opens it', tw))];
+  for (const l of kids) for (const t of wrapText(l.text, tw).slice(0, 3)) out.push(' ' + c(CI_TONE[l.tone ?? ''] ?? '', t));
+  return out.slice(0, h);
+}
+
+// ---------- menu and footer ----------
+
+const GLOBAL_KEYS = [
+  '↑↓/jk move · →/l detail · ←/h back · enter go there · space next attention',
+  'tab switch tab · / filter · ? this menu · esc back · q quit · 1-9 focus a session',
 ];
+
+/** A pane line that is a clickable entry: its row inside the pane and the value it stands for (a Cmd, or a phase argument). */
+interface Entry { y: number; value: string }
+interface Pane { lines: string[]; entries: Entry[] }
+
+/** The entries of a windowed list, the highlighted one kept in view. */
+function entryWindow(count: number, at: number, room: number): { start: number; end: number } {
+  const start = Math.max(0, Math.min(at - Math.floor(room / 2), count - room));
+  return { start, end: Math.min(count, start + room) };
+}
+
+function menuPane(ui: UiState, ctx: DashCtx, w: number, h: number, c: Paint): Pane {
+  const m = ui.menu!;
+  const list = filterMenu(menuEntries(ui, ctx), m.q);
+  const tw = Math.max(10, w - 2);
+  const out: string[] = [' ' + c('1', 'actions & keys') + c('90', '  type to filter · enter run · esc close'), ' ' + c('36', '› ') + m.q + c('36', '▏')];
+  const foot = ['', ...GLOBAL_KEYS.map((g) => ' ' + c('90', clipW(g, tw)))];
+  const room = Math.max(1, h - out.length - foot.length);
+  const idx = Math.max(0, list.findIndex((e) => e.cmd === m.cmd));
+  const entries: Entry[] = [];
+  const { start, end } = entryWindow(list.length, idx, room);
+  for (let i = start; i < end; i++) {
+    const e = list[i];
+    const k = e.key ?? '';
+    const label = clipW(e.label, Math.max(4, tw - 2 - strWidth(k) - 2));
+    const line = (i === idx ? c('1;36', '▸ ') : '  ') + padW(i === idx ? c('1', label) : label, tw - 2 - strWidth(k)) + c('36', k);
+    entries.push({ y: out.length, value: e.cmd });
+    out.push(' ' + line);
+  }
+  if (list.length === 0) out.push(c('90', '   no action matches'));
+  const lines = [...out, ...foot].slice(0, h);
+  return { lines, entries: entries.filter((e) => e.y < h) };
+}
+
+/** The phase picker: the session, a filter line, then one line per phase with its emoji. */
+function pickerPane(ui: UiState, ctx: DashCtx, w: number, h: number, c: Paint): Pane {
+  const p = ui.picker!;
+  const row = ctx.order.find((r) => r.s.id === p.id);
+  const tw = Math.max(10, w - 2);
+  const list = filterPhases(ui.phases, p.q);
+  const out: string[] = [
+    ' ' + c('1', 'set phase') + (row ? c('90', '  ' + clipW(row.s.number + ' ' + listTitle(row), Math.max(4, tw - 12))) : ''),
+    ' ' + c('90', clipW('type to filter · ↑↓ move · enter set · esc close', tw)),
+    ' ' + c('36', '› ') + p.q + c('36', '▏'),
+  ];
+  const room = Math.max(1, h - out.length);
+  const idx = Math.max(0, list.findIndex((e) => e.arg === p.at));
+  const entries: Entry[] = [];
+  const { start, end } = entryWindow(list.length, idx, room);
+  for (let i = start; i < end; i++) {
+    const e = list[i];
+    const label = clipW(e.label, Math.max(4, tw - 6));
+    entries.push({ y: out.length, value: e.arg });
+    out.push(' ' + (i === idx ? c('1;36', '▸ ') : '  ') + glyphCell(e.emoji) + ' ' + (i === idx ? c('1', label) : label));
+  }
+  if (list.length === 0) out.push(c('90', '   no phase matches'));
+  return { lines: out.slice(0, h), entries: entries.filter((e) => e.y < h) };
+}
 
 /** A flash is built from CI text (job names, commands): no escape, control or newline may reach the footer. */
 const oneLineSafe = (s: string): string => sanitize(s).replace(/\s+/g, ' ').trim();
 
+function footerLine(ui: UiState, ctx: DashCtx, cols: number, c: Paint): string {
+  if (ui.prompt) return ' ' + c('33', ui.prompt.label.endsWith('@') ? ui.prompt.label : ui.prompt.label + ' ') + ui.prompt.buf + c('36', '▏') + c('90', '   enter ok · esc cancel');
+  const right = c('90', 'space next  ? actions  q quit ');
+  let left: string;
+  if (ui.filter?.editing) left = c('36', '/') + ui.filter.q + c('36', '▏') + c('90', '  enter keep · esc clear');
+  else if (ui.flash) left = c('33', oneLineSafe(ui.flash));
+  else if (ui.digitBuf) left = c('33', ui.digitBuf + '…');
+  else left = itemKeys(ui, ctx).map((k) => c('1', k.key) + ' ' + k.label).join('  ');
+  if (ui.tab === 'agents' && !ui.filter?.editing && ui.filter?.q) left = c('36', '/' + ui.filter.q) + (left ? '  ' + left : '');
+  left = ' ' + left;
+  const gap = cols - visibleWidth(left) - visibleWidth(right);
+  return gap >= 2 ? left + ' '.repeat(gap) + right : left;
+}
+
+// ---------- the frame ----------
+
+/** Pure: one frame, exactly `size.rows` lines or fewer, none wider than `size.cols`. */
 export function renderDashboard(inp: LayoutInput, ui: UiState, size: Size, color = true): string[] {
+  return layoutFrame(inp, ui, size, color).lines;
+}
+
+/**
+ * Pure: the frame and the geometry it was drawn with. The mouse is hit-tested against `geo`, never against a recomputed
+ * layout: what is under the pointer is what was drawn.
+ */
+export function layoutFrame(inp: LayoutInput, ui: UiState, size: Size, color = true): { lines: string[]; geo: Geometry; listOff: number } {
   const c = painter(color);
   const { cols, rows } = size;
-  const selectable = selectableRows(inp.items);
-  const sessions = selectable.map((r) => r.s);
+  const ctx = inp.ctx ?? toCtx(selectableRows(inp.items), tabTargets(inp.gitlab));
+  const queue = inp.queue ?? ctx.queue;
+  const health = inp.health ?? null;
+  const stale = !!health && health.stale !== 'fresh';
+  const allRows = ctx.visible.length ? ctx.visible : selectableRows(inp.items);
 
-  const left = ' ' + c('1', 'switchboard') + '  ' + formatSummary(sessions) + (inp.quiet ? c('90', ' · quiet') : '') + (inp.hiddenArchived ? c('90', ' · ' + inp.hiddenArchived + ' archived') : '');
-  const mid = quotaText(inp.quota, c);
-  const clock = hhmm(inp.now) + ' ';
-  const total = visibleWidth(left) + 4 + visibleWidth(mid) + 2 + visibleWidth(clock);
-  const header = mid && total <= cols
-    ? left + '    ' + mid + ' '.repeat(Math.max(1, cols - visibleWidth(left) - 4 - visibleWidth(mid) - visibleWidth(clock))) + clock
-    : left + ' '.repeat(Math.max(1, cols - visibleWidth(left) - visibleWidth(clock))) + clock;
-
-  const top: string[] = [header];
+  const top: string[] = [headerLine({ rows: allRows, queue: queue.length, pending: !!inp.pending, health, quota: inp.quota, now: inp.now }, cols, c)];
   if (inp.warning) top.push(' ' + c('33', inp.warning));
+  const tabNames: Array<{ tab: 'agents' | 'gitlab'; text: string }> = [{ tab: 'agents', text: 'Agents' }, { tab: 'gitlab', text: 'GitLab' }];
+  const tabPos: Geometry['tabs'] = [];
+  let tabsText = '';
+  let tx = 1;
+  for (const t of tabNames) {
+    const on = ui.tab === t.tab;
+    const wTab = strWidth(t.text) + (on ? 2 : 0);
+    tabPos.push({ tab: t.tab, x0: tx, x1: tx + wTab });
+    tabsText += (tabsText ? '  ' : '') + (on ? c('1;7', ' ' + t.text + ' ') : c('90', t.text));
+    tx += wTab + 2;
+  }
+  const extras = [inp.quiet ? 'quiet' : null, inp.hiddenArchived ? inp.hiddenArchived + ' archived' : null, ui.group === 'project' ? 'by project' : null].filter(Boolean).join(' · ');
+  const tabLine = ' ' + tabsText;
+  top.push(extras ? tabLine + ' '.repeat(Math.max(2, cols - visibleWidth(tabLine) - visibleWidth(extras) - 1)) + c('90', extras) : tabLine);
 
-  // the cursor is on a GitLab line when its key is one of the lines the section can draw
-  const glAll = (inp.gitlab ?? []).slice(0, SECTION_MAX_LINES);
-  const glSelIdx = ui.glSel === null || rows < SECTION_MIN_ROWS ? -1 : glAll.findIndex((l) => l.ref && refKey(l.ref) === ui.glSel);
-  const onGl = glSelIdx >= 0;
-  const hasGl = glTargets(inp.gitlab, rows).length > 0;
+  const footer = [footerLine(ui, ctx, cols, c)];
+  const h = Math.max(1, rows - top.length - footer.length);
+  const split = cols >= SPLIT_MIN_COLS;
+  const glTab = inp.glTab ?? null;
+  const lw = split ? listWidth(cols, listNeed(ui.tab, inp.items, inp.gitlab, glTab?.items), ui.tab === 'gitlab' && glTab ? GL_LIST_MAX : LIST_MAX) : cols;
+  const dw = split ? cols - lw - 1 : cols;
 
-  const footer: string[] = ui.help
-    ? HELP.map((h) => ' ' + c('90', h))
-    : ui.prompt
-    ? [' ' + c('33', ui.prompt.label.endsWith('@') ? ui.prompt.label : ui.prompt.label + ' ') + ui.prompt.buf + c('36', '▏') + c('90', '   enter ok · esc cancel')]
-    : [' ' + (ui.flash ? c('33', oneLineSafe(ui.flash) + '  ') : ui.digitBuf ? c('33', ui.digitBuf + '…  ') : '') + c('90', onGl ? GL_KEYS : (hasGl ? GL_HINT : '') + KEYS.replace('g group', 'g group:' + ui.group))];
-
-  const sel = onGl ? null : selectable.find((r) => r.s.id === ui.selectedId) ?? null;
-  const peekMax = ui.peek ? Math.max(0, Math.min(19, Math.floor(rows * 0.55))) : 0;
-  const panel = !ui.peek ? [] : onGl ? glPeekPanel(inp.glPeek, cols, Math.max(peekMax, Math.min(26, Math.floor(rows * 0.6))), c) : peekPanel(sel, inp.peek, cols, sel?.ci ? Math.max(peekMax, Math.min(26, Math.floor(rows * 0.7))) : peekMax, c, inp.ciLog ?? []);
-
-  const avail = Math.max(1, rows - top.length - footer.length - panel.length);
-  const body: string[] = [];
-  let selLine = 0;
-  if (inp.items.length === 0) body.push(' ' + c('90', 'no Claude Code sessions found'));
-  for (const it of inp.items) {
-    if (it.kind === 'header') body.push(' ' + c('1;90', it.label));
-    else {
-      const isSel = it.row.s.id === ui.selectedId;
-      if (isSel) selLine = body.length;
-      body.push(rowLine(it.row, isSel && !onGl, cols, c));
+  const qset = new Set(queue.filter((e) => e.tab === 'agents').map((e) => e.id));
+  const sel = ui.tab === 'agents' ? ctx.order.find((r) => r.s.id === ui.selectedId) ?? null : null;
+  const list = ui.tab === 'agents'
+    ? (inp.items.length === 0 ? { lines: [c('90', ' no Claude Code sessions found')], sel: 0, keys: [null] as Array<string | null> } : listLines(inp.items, ui, lw, c, { known: ui.known, queue: qset, stale, now: inp.now, beside: split }))
+    : glTab
+    ? glTabLines(glTab.items, ui, lw, c, { stale, now: inp.now, known: ui.known })
+    : glListLines(inp.gitlab ?? [], ui.glSel, lw, c, stale);
+  const glItem = ui.tab === 'gitlab' && glTab ? glTab.items.find((it) => it.kind !== 'header' && it.key === ui.glSel) ?? null : null;
+  let detailKeys: Array<string | null> = [];
+  const glDetailPane = (w: number): string[] => {
+    if (glItem?.kind === 'mr' && glTab) {
+      const dd = glMrDetail(glItem.m, glTab.data, ui, ctx, w, h, c, { now: inp.now, stale });
+      detailKeys = dd.keys;
+      return dd.lines;
     }
+    if (glItem?.kind === 'group' && glTab) return glGroupDetail(glItem, glTab.data, w, h, c);
+    return glDetail(inp.glPeek, w, h, c);
+  };
+  const overlay: Geometry['overlay'] = ui.menu ? 'menu' : ui.picker ? 'picker' : null;
+  const detail = (w: number): Pane => ui.menu
+    ? menuPane(ui, ctx, w, h, c)
+    : ui.picker
+    ? pickerPane(ui, ctx, w, h, c)
+    : { lines: ui.tab === 'agents' ? detailPane(sel, inp.peek, w, h, c, { focused: ui.focus === 'detail', ciLog: inp.ciLog, stale }) : glDetailPane(w), entries: [] };
+
+  const geo: Geometry = { cols, rows, tabRow: top.length - 1, tabs: tabPos, bodyY: top.length, bodyH: h, listW: null, detailX: null, listKeys: [], entries: [], overlay };
+  let body: string[];
+  let listOff = ui.listOff ?? 0;
+  if (!split) {
+    if (overlay || ui.focus === 'detail') {
+      const d = detail(cols);
+      body = d.lines;
+      geo.detailX = 0;
+      geo.entries = d.entries;
+      geo.detailKeys = overlay ? [] : detailKeys;
+    } else {
+      const v = scrollTo(list.lines, list.keys, list.sel, h, listOff);
+      listOff = v.start;
+      body = v.lines;
+      geo.listW = cols;
+      geo.listKeys = v.keys;
+    }
+  } else {
+    const left = scrollTo(list.lines, list.keys, list.sel, h, listOff);
+    listOff = left.start;
+    const right = detail(dw);
+    const bar = c(ui.focus === 'detail' || overlay ? '36' : '90', '│');
+    body = [];
+    for (let i = 0; i < h; i++) body.push(padW(truncateVisible(left.lines[i] ?? '', lw), lw) + bar + truncateVisible(right.lines[i] ?? '', dw));
+    geo.listW = lw;
+    geo.detailX = lw + 1;
+    geo.listKeys = left.keys;
+    geo.entries = right.entries;
+    geo.detailKeys = overlay ? [] : detailKeys;
   }
-  // The section takes room from the body, never more than half of it (and never the footer's): it shrinks, then goes, before the sessions do.
-  const glLines = glAll;
-  const minBody = Math.min(body.length, Math.max(4, Math.ceil(avail / 2)));
-  const sectionH = glLines.length && rows >= SECTION_MIN_ROWS ? Math.min(1 + glLines.length, avail - minBody) : 0;
-  // a section shorter than its lines scrolls so the cursor's line stays on screen
-  const shownN = sectionH - 1;
-  const first = glSelIdx >= shownN ? glSelIdx - shownN + 1 : 0;
-  const section = sectionH >= 2
-    ? [' ' + c('1;90', 'GitLab'), ...glLines.slice(first, first + shownN).map((l, i) => (first + i === glSelIdx ? ' ' + c('1;36', '▸') + ' ' : '   ') + sectionPaint(l, c))]
-    : [];
-  const bodyRoom = Math.max(1, avail - section.length);
-  let shown = body;
-  if (body.length > bodyRoom) {
-    const start = Math.max(0, Math.min(selLine - Math.floor(bodyRoom / 2), body.length - bodyRoom));
-    shown = body.slice(start, start + bodyRoom);
-  }
-  return [...top, ...shown, ...section, ...panel, ...footer].slice(0, rows).map((l) => truncateVisible(l, cols));
+  while (body.length < h) body.push('');
+  const out = [...top, ...body.slice(0, h), ...footer].slice(0, rows).map((l) => truncateVisible(l, cols));
+  return { lines: color ? out : out.map(stripSgr), geo, listOff };
 }

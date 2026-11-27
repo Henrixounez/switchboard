@@ -17,3 +17,9 @@ export function diffFrame(prev: string[] | null, next: string[]): string {
 
 export const ENTER_ALT = '\x1b[?1049h\x1b[?25l';
 export const LEAVE_ALT = '\x1b[?1049l\x1b[?25h';
+/** SGR mouse reporting: button presses and the wheel (1000) as "ESC [ < b ; x ; y M|m" (1006). Always paired with MOUSE_OFF. */
+export const MOUSE_ON = '\x1b[?1000h\x1b[?1006h';
+export const MOUSE_OFF = '\x1b[?1006l\x1b[?1000l';
+/** Everything the dashboard turns on, turned off, in the reverse order: mouse reporting first, then the alternate screen. */
+export const LEAVE_ALL = MOUSE_OFF + LEAVE_ALT;
+export const ENTER_ALL = ENTER_ALT + MOUSE_ON;

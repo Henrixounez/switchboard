@@ -9,6 +9,8 @@ export interface TerminalAdapter {
   focusTab(tty: string): Promise<boolean>;
   /** Replace the tab's title (Terminal.app: custom title). Used to drop our glyph once a session has been seen. */
   setTitle(tty: string, title: string): Promise<boolean>;
+  /** Optional: setTitle that blocks, for a process 'exit' handler (the dashboard restoring its own tab title). */
+  setTitleSync?(tty: string, title: string): boolean;
   /** The tty of the tab the user is looking at right now, or null when the terminal is not frontmost. */
   frontmostTty(): Promise<string | null>;
   /** Optional (tab tint): the tab's background colour, 16-bit channels, or null when it cannot be read. */

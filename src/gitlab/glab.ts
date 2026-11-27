@@ -33,7 +33,7 @@ export const runGlab: RunCli = (bin, args, cwd) => new Promise((resolve) => {
     cwd,
     timeout: 25_000,
     maxBuffer: MAX_BUFFER,
-    env: { ...process.env, GLAB_NO_PROMPT: '1', GLAB_CHECK_UPDATE: 'false', NO_COLOR: '1', NO_PROMPT: '1' },
+    env: { ...process.env, GLAB_NO_PROMPT: '1', GLAB_CHECK_UPDATE: 'false', NO_COLOR: '1' },
   }, (err, stdout, stderr) => resolve({
     code: err ? (typeof (err as any).code === 'number' ? (err as any).code : 1) : 0,
     stdout: String(stdout),
@@ -95,7 +95,10 @@ export function refusal(req: { method?: string; path?: string; graphql?: string 
 }
 
 /** "glab api -i" prints the status line and headers, a blank line, then the body. Without them, all of it is body. */
-export function splitHeaders(out: string): { httpStatus: number | null; headers: Record<string, string>; body: string } {
+export function splitHeaders(raw: string): { httpStatus: number | null; headers: Record<string, string>; body: string } {
+  // glab may print notices (a deprecation warning, say) before the status line: start at the first line that is one
+  const at = raw.search(/^HTTP\/[\d.]+\s+\d{3}/m);
+  const out = at > 0 ? raw.slice(at) : raw;
   const m = /^HTTP\/[\d.]+\s+(\d{3})[^\n]*\r?\n/.exec(out);
   if (!m) return { httpStatus: null, headers: {}, body: out };
   const end = /\r?\n\r?\n/.exec(out.slice(m[0].length - 1));

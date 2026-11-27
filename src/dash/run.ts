@@ -1,5 +1,8 @@
 import { statSync } from 'node:fs';
-import { loadConfig, type Config } from '../config.ts';
+import { loadConfig, phaseConfigFor, type Config } from '../config.ts';
+import { setSessionPhase } from '../phase-cli.ts';
+import { renameSession } from '../rename-run.ts';
+import { ttyOf } from '../proc.ts';
 import { focusSession } from '../focus.ts';
 import { CostIndex } from '../cost/index.ts';
 import { readAgents, takeSnapshot } from '../gather.ts';
@@ -14,23 +17,32 @@ import { readRuntime, writeLastList, writeRuntime } from '../state/runtime.ts';
 import type { TerminalAdapter } from '../terminal/adapter.ts';
 import { applyTints } from '../terminal/tint.ts';
 import { enrichSessions, InfoCache, quotaView, type QuotaView } from './data.ts';
-import { commitDigits, ensureSelection, initialUi, parseKeys, reduceDash, type Action, type UiState } from './keys.ts';
-import { renderDashboard } from './layout.ts';
+import { commitDigits, ESC_FLUSH_MS, ensureSelection, initialUi, parseKeys, phaseChoices, reduceDash, splitPartialMouse, type Action, type DashCtx, type UiState } from './keys.ts';
+import { layoutFrame, renderDashboard, type GlHealth } from './layout.ts';
+import { reduceMouse, type Geometry } from './mouse.ts';
+import { buildFrame, keyContext, observeGl, observeRows, staleness, type ListSnapshot } from './cockpit.ts';
+import { emptyHistory, type GlMr, type GlTabData } from './gltab.ts';
+import { cachedTabs } from './tabcache.ts';
+import { readTailLines } from './peek.ts';
+import { ciEntryFor, loadCiContext } from '../gitlab/rows.ts';
+import { readJobs, readMasterHistory } from '../gitlab/cache.ts';
+import { TRACE_LINES } from './gltab.ts';
 import { readPeek, type PeekItem } from './peek.ts';
-import { glLink, glTargets, type GlTarget } from './gltarget.ts';
+import { glLink, type GlTarget } from './gltarget.ts';
 import { glPeek, type GlPeek } from './glpeek.ts';
-import { ENTER_ALT, LEAVE_ALT, diffFrame } from './screen.ts';
+import { ENTER_ALL, LEAVE_ALL, diffFrame } from './screen.ts';
 import { dashSettings } from './settings.ts';
-import { layoutItems, selectableRows, type DashRow } from './view.ts';
+import type { DashRow } from './view.ts';
 import { ciEntries, logTail, threadsOf, type CiEntry } from '../gitlab/rows.ts';
 import { ciAction } from '../gitlab/actions.ts';
 import { gitlabSection, type SectionLine } from '../gitlab/lot3.ts';
-import { readSnoozes, setSnooze, type Snooze } from '../gitlab/lot3-cache.ts';
-import { isSnoozed, stateSig } from '../gitlab/rules.ts';
+import { readBeyond, readSnoozes, readTodos, setSnooze, type Snooze } from '../gitlab/lot3-cache.ts';
+import { isSnoozed, masterHealth, reviewRequests, stateSig, trainEtaSeconds, visibleTodos } from '../gitlab/rules.ts';
+import { gitlabProjects } from '../gitlab/projects.ts';
 import { openOrCopy, writeAction, WRITES_OFF } from '../gitlab/write.ts';
 import type { Thread } from '../gitlab/cache.ts';
 import type { Mr } from '../gitlab/types.ts';
-import { setFocus, touchDashAlive, writeKick } from '../gitlab/cache.ts';
+import { readFleetCache, setFocus, touchDashAlive, writeKick } from '../gitlab/cache.ts';
 import { ensureWatcher } from '../notify/watch.ts';
 import { gitlabEnabled } from '../gitlab/poller.ts';
 import { runAction } from '../project/actions.ts';
@@ -52,8 +64,16 @@ export class Collector {
   cfg: Config = loadConfig();
   ci = new Map<string, CiEntry>();
   gitlab: SectionLine[] = [];
+  /** Header facts of the GitLab module (null when off). */
+  health: GlHealth | null = null;
+  /** Train ETA (epoch ms) per session id. */
+  eta = new Map<string, number>();
   /** Bumped by every refresh: a cached GitLab peek is valid for one refresh. */
   seq = 0;
+  /** The GitLab tab: every MR of the fleet with its CI view and owning agent (null when the module is off). */
+  glTab: GlTabData | null = null;
+  /** CI entry per MR key (fleet-wide), for the GitLab tab's MR actions. */
+  mrCi = new Map<string, CiEntry>();
 
   constructor(onInfo: () => void = () => {}) {
     this.info = new InfoCache(30_000, onInfo);
@@ -78,12 +98,16 @@ export class Collector {
     this.warning = blockedWarning();
     this.ci = ciEntries(this.sessions, this.cfg, now);
     this.gitlab = gitlabLines(this.cfg, now);
+    this.health = glHealth(this.cfg, now);
+    this.eta = trainEtas(this.ci, now);
+    this.glTab = glTabData(this.cfg, this.sessions, this.ci, this.gitlab, this.health, now);
+    this.mrCi = new Map((this.glTab?.mrs ?? []).flatMap((m) => (m.ci ? [[m.mr.key, m.ci] as const] : [])));
     this.seq++;
     this.enrich(now);
   }
 
   enrich(now = Date.now()): void {
-    this.rows = enrichSessions(this.sessions, { idx: this.withCost ? this.idx : null, paths: this.paths, info: (id) => this.info.get(id), cfg: this.cfg, now, ci: (id) => this.ci.get(id) ?? null });
+    this.rows = enrichSessions(this.sessions, { idx: this.withCost ? this.idx : null, paths: this.paths, info: (id) => this.info.get(id), cfg: this.cfg, now, ci: (id) => this.ci.get(id) ?? null, eta: (id) => this.eta.get(id) ?? null });
   }
 }
 
@@ -94,6 +118,88 @@ function gitlabLines(cfg: Config, now: number): SectionLine[] {
   } catch {
     return [];
   }
+}
+
+/** The header's GitLab facts from the watcher's caches; null when the module is off or anything fails. */
+export function glHealth(cfg: Config, now: number): GlHealth | null {
+  try {
+    if (!gitlabEnabled(cfg.gitlab)) return null;
+    const fc = readFleetCache();
+    const active = (cfg.gitlab?.activeSeconds ?? 30) * 1000;
+    const idle = (cfg.gitlab?.idleSeconds ?? 300) * 1000;
+    // the watcher's own cadence (active or idle), never read past its idle interval (an error backoff is not a cadence)
+    const interval = fc && fc.nextAt > fc.attemptedAt ? Math.min(idle, Math.max(active, fc.nextAt - fc.attemptedAt)) : active;
+    const ageMs = fc?.fleet ? Math.max(0, now - fc.fetchedAt) : null;
+    const auth = fc?.status === 'auth';
+    let master: GlHealth['master'] = null;
+    const beyond = readBeyond();
+    for (const p of gitlabProjects(cfg)) {
+      const pipes = beyond[p.projectPath]?.master?.pipelines;
+      if (pipes?.length) { const h = masterHealth(pipes); master = { glyphs: h.glyphs, tone: h.tone }; break; }
+    }
+    const reviews = reviewRequests(visibleTodos(readTodos()?.todos ?? [], cfg.gitlab?.todos ?? 'own', fc?.fleet?.username ?? '')).length;
+    return { master, reviews, ageMs, stale: staleness(ageMs, interval, auth), auth };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The GitLab tab's data from the caches: every fleet MR (the owning session's CI entry when a session is on its branch, else
+ * one built from the MR alone), the red job's saved log tail, pipeline / job / train history. Null when the module is off.
+ */
+export function glTabData(cfg: Config, sessions: Session[], ci: Map<string, CiEntry>, lines: SectionLine[], health: GlHealth | null, now: number): GlTabData | null {
+  try {
+    if (!gitlabEnabled(cfg.gitlab)) return null;
+    const ctx = loadCiContext(cfg, now);
+    const own = new Map<string, string>();
+    for (const [id, e] of ci) own.set(e.mr.key, id);
+    const mrs: GlMr[] = (ctx.fleet?.mrs ?? []).map((mr) => {
+      const sid = own.get(mr.key) ?? null;
+      const s = sid ? sessions.find((x) => x.id === sid) ?? null : null;
+      let entry = sid ? ci.get(sid) ?? null : null;
+      if (!entry) {
+        try {
+          entry = ciEntryFor({ id: 'gitlab:' + mr.key, cwd: '' }, ctx, { git: { projectPath: mr.projectPath, branch: mr.sourceBranch, headSha: mr.diffHeadSha, mainRoot: null }, pushedAt: null });
+        } catch { entry = null; }
+      }
+      const red = entry?.view.red ?? null;
+      let trace: string[] | null = null;
+      if (red && entry?.logPath) { try { trace = readTailLines(entry.logPath, 64_000).slice(-TRACE_LINES); } catch { trace = null; } }
+      const pid = mr.pipeline?.id ?? null;
+      return { mr, ci: entry, agent: s ? { id: s.id, number: s.number, title: s.title } : null, trace, jobs: pid !== null ? readJobs(pid)?.jobs ?? null : null };
+    });
+    const beyond = ctx.lot3?.beyond ?? readBeyond();
+    const history = emptyHistory();
+    for (const [pp, e] of Object.entries(ctx.durations)) history.pipelines[pp] = e.mr ?? [];
+    for (const [pp, b] of Object.entries(beyond)) {
+      if (b.jobHistory?.runs) history.jobs[pp] = b.jobHistory.runs;
+      if (b.trainDurations?.secs) history.trains[pp] = b.trainDurations.secs;
+    }
+    const masterReports: Record<string, boolean> = {};
+    for (const [pp, h] of Object.entries(readMasterHistory())) masterReports[pp] = (h.pipelineIds?.length ?? 0) > 0;
+    const fc = readFleetCache();
+    const todos = visibleTodos(readTodos()?.todos ?? [], cfg.gitlab?.todos ?? 'own', fc?.fleet?.username ?? '');
+    const reviews = health?.reviews ?? reviewRequests(todos).length;
+    return { mrs, lines, counts: { reviews, todos: Math.max(0, todos.length - reviewRequests(todos).length) }, history, masterReports };
+  } catch {
+    return null;
+  }
+}
+
+/** When each session's MR should merge, for those riding a merge train with enough history. */
+function trainEtas(ci: Map<string, CiEntry>, now: number): Map<string, number> {
+  const out = new Map<string, number>();
+  try {
+    let beyond: ReturnType<typeof readBeyond> | null = null;
+    for (const [id, e] of ci) {
+      if (!e.mr.train) continue;
+      beyond ??= readBeyond();
+      const s = trainEtaSeconds(e.mr.train, beyond[e.mr.projectPath]?.trainDurations?.secs, now);
+      if (s !== null) out.set(id, now + s * 1000);
+    }
+  } catch { /* no ETA */ }
+  return out;
 }
 
 const hhmm = (ms: number) => new Date(ms).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
@@ -117,29 +223,43 @@ export function threadChoice(threads: Thread[], buf: string): { id: string } | {
   return { id: t.id };
 }
 
-/** One frame of the dashboard as plain lines, for `sb dash --once` and for tests of the whole path. */
-export async function renderOnce(adapter: TerminalAdapter, opts: { cols: number; rows: number; peek: boolean; group?: 'state' | 'project'; color?: boolean }): Promise<string[]> {
+/** One frame of the dashboard as plain lines, for `sb dash --once` and for tests of the whole path. `peek` is accepted and ignored: the detail always shows. */
+export async function renderOnce(adapter: TerminalAdapter, opts: { cols: number; rows: number; peek?: boolean; group?: 'state' | 'project'; color?: boolean; tab?: 'agents' | 'gitlab' }): Promise<string[]> {
   const col = new Collector();
   col.withCost = true;
-  await col.refresh(adapter, { tint: false, sweep: false });
+  await col.refresh(adapter, { tint: false, sweep: false, writeList: false });
   // let background project lookups settle for one tick so --once shows what the live view shows after a second
   await new Promise((r) => setTimeout(r, 30));
   col.enrich();
-  const ui: UiState = { ...initialUi(opts.group ?? dashSettings(col.cfg).grouping), peek: opts.peek };
-  const items = layoutItems(col.rows, ui.group, ui.showArchived);
-  const order = selectableRows(items);
-  const sel = ensureSelection(ui, order, 0);
-  const row = order.find((r) => r.s.id === sel.selectedId) ?? null;
-  const peek = opts.peek && row ? readPeek(col.paths.get(row.s.id) ?? row.s.transcriptPath) : [];
-  return renderDashboard({ items, quota: col.quota, warning: col.warning, quiet: col.quiet, now: Date.now(), peek, hiddenArchived: hiddenArchived(col.rows, sel), ciLog: opts.peek ? logTail(row?.ci ?? null) : [], gitlab: col.gitlab }, sel, { cols: opts.cols, rows: opts.rows }, opts.color ?? false);
+  const now = Date.now();
+  let ui: UiState = { ...initialUi(opts.group ?? dashSettings(col.cfg).grouping), tab: opts.tab ?? 'agents' };
+  const first = buildFrame(col.rows, col.gitlab, ui, now, null, col.glTab);
+  ui = ensureSelection({ ...ui, known: observeGl(observeRows(ui.known, first.av.visible), first.ctx.gl) }, first.av.order, 0, first.ctx.gl, 0, first.av.nav);
+  // the GitLab selection decides the job tree: build again with it
+  const { av, ctx, glItems } = buildFrame(col.rows, col.gitlab, ui, now, null, col.glTab);
+  const row = av.order.find((r) => r.s.id === ui.selectedId) ?? null;
+  const peek = row ? readPeek(col.paths.get(row.s.id) ?? row.s.transcriptPath) : [];
+  return renderDashboard({ items: av.items, quota: col.quota, warning: col.warning, quiet: col.quiet, now, peek, hiddenArchived: hiddenArchived(col.rows, ui), ciLog: logTail(row?.ci ?? null), gitlab: col.gitlab, glPeek: glOnce(ui, ctx, col), queue: ctx.queue, pending: av.pending, health: col.health, ctx, glTab: glItems && col.glTab ? { items: glItems, data: col.glTab } : null }, ui, { cols: opts.cols, rows: opts.rows }, opts.color ?? false);
+}
+
+/** --once on the GitLab tab: the selected section line's peek (an MR row or a group draws its own detail). */
+function glOnce(ui: UiState, ctx: DashCtx, col: Collector): GlPeek | null {
+  if (ui.tab !== 'gitlab') return null;
+  const t = ctx.gl.find((x) => x.key === ui.glSel);
+  return t && !t.mr && !t.group ? glPeek(t, col.cfg, Date.now()) : null;
 }
 
 function hiddenArchived(rows: DashRow[], ui: UiState): number {
   return ui.showArchived ? 0 : rows.filter((r) => r.archived && r.s.state !== 'ended' && r.s.state !== 'needs-you' && r.s.state !== 'failed').length;
 }
 
-/** The live dashboard: alternate screen, diffed redraw, refresh every second. Resolves with the exit code. */
-export async function runDashboard(adapter: TerminalAdapter): Promise<number> {
+/** The dashboard's own Terminal tab title: Terminal.app would otherwise show whatever process runs in the tab (node, osascript, git ...). */
+export const DASH_TITLE = '🎛 switchboard';
+
+/** The live dashboard: alternate screen, mouse reporting, diffed redraw, refresh every second. Resolves with the exit code. */
+export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number> {
+  // one osascript listTabs per TABS_TTL_MS at most (Terminal titles the tab "osascript" while one runs); a focus refreshes it
+  const adapter = cachedTabs(rawAdapter);
   const out = process.stdout;
   const stdin = process.stdin;
   if (!stdin.isTTY || !out.isTTY) {
@@ -161,22 +281,30 @@ export async function runDashboard(adapter: TerminalAdapter): Promise<number> {
   let digitTimer: ReturnType<typeof setTimeout> | null = null;
   let focusAsked: number | null = null;
   let watcherAt = 0;
+  /** The geometry of the last draw(): mouse events are hit-tested against what is on screen. */
+  let drawnGeo: Geometry | null = null;
+  /** The head of a mouse report cut at the end of a stdin chunk, waiting for its tail. */
+  let carry = '';
+  let escTimer: ReturnType<typeof setTimeout> | null = null;
   const col = new Collector(() => draw());
 
-  const orderNow = () => selectableRows(layoutItems(col.rows, ui.group, ui.showArchived));
-  /** The GitLab lines the cursor can stand on, for the terminal's current height. */
-  const glNow = (): GlTarget[] => glTargets(col.gitlab, out.rows || 30);
+  let snap: ListSnapshot | null = null;
+  /** What the frame shows and what keys act on; `snap` (the last drawn order) keeps a frozen list frozen. */
+  const frameNow = () => buildFrame(col.rows, col.gitlab, ui, Date.now(), snap, col.glTab);
+  /** The ctx of the last draw(): keys reduce against what the user sees, not against a frame rebuilt with a later clock. */
+  let drawnCtx: DashCtx | null = null;
+  const ctxNow = (): DashCtx => keyContext(drawnCtx, () => frameNow().ctx);
 
   /** The selected GitLab line's details, from the caches only; rebuilt once per refresh, never per key. */
   function glPeekFor(t: GlTarget | null): GlPeek | null {
-    if (!ui.peek || !t) return null;
+    if (ui.tab !== 'gitlab' || !t || t.mr || t.group) return null;
     const key = t.key + '@' + col.seq;
     if (glCache?.key !== key) glCache = { key, peek: glPeek(t, col.cfg, Date.now()) };
     return glCache.peek;
   }
 
   function peekFor(row: DashRow | null): PeekItem[] {
-    if (!ui.peek || !row) return [];
+    if (!row) return [];
     const path = col.paths.get(row.s.id) ?? row.s.transcriptPath;
     if (!path) return [];
     let key = path;
@@ -192,28 +320,48 @@ export async function runDashboard(adapter: TerminalAdapter): Promise<number> {
 
   function draw(): void {
     if (finished) return;
-    const items = layoutItems(col.rows, ui.group, ui.showArchived);
-    const order = selectableRows(items);
-    const gl = glNow();
-    ui = ensureSelection(ui, order, lastIdx, gl, lastGlIdx);
-    lastIdx = Math.max(0, order.findIndex((r) => r.s.id === ui.selectedId));
-    const glIdx = ui.glSel === null ? -1 : gl.findIndex((t) => t.key === ui.glSel);
+    const now = Date.now();
+    let fr = frameNow();
+    const glBefore = ui.glSel;
+    ui = ensureSelection({ ...ui, known: observeGl(observeRows(ui.known, fr.av.visible), fr.ctx.gl) }, fr.av.order, lastIdx, fr.ctx.gl, lastGlIdx, fr.av.nav);
+    // the job tree belongs to the selected MR: a selection that moved (vanished, clamped) needs the frame built again
+    if (ui.glSel !== glBefore) fr = frameNow();
+    const { av, ctx } = fr;
+    snap = av.snap;
+    drawnCtx = ctx;
+    lastIdx = Math.max(0, av.nav.indexOf(ui.selectedId ?? ''));
+    const glIdx = ui.glSel === null ? -1 : ctx.gl.findIndex((t) => t.key === ui.glSel);
     if (glIdx >= 0) lastGlIdx = glIdx;
-    const row = glIdx >= 0 ? null : order[lastIdx] ?? null;
-    const red = ui.peek ? row?.ci?.view.red : null;
-    if (red?.jobId && !row?.ci?.logPath && focusAsked !== red.jobId) {
+    const row = ui.tab === 'agents' ? av.order.find((r) => r.s.id === ui.selectedId) ?? null : null;
+    const glMr = ui.tab === 'gitlab' ? col.glTab?.mrs.find((m) => 'mr:' + m.mr.key === ui.glSel) ?? null : null;
+    const focusCi = ui.tab === 'gitlab' ? glMr?.ci ?? null : row?.ci ?? null;
+    const red = ui.focus === 'detail' ? focusCi?.view.red : null;
+    if (red?.jobId && !focusCi?.logPath && focusAsked !== red.jobId) {
       // no saved log yet: ask the watcher to read this job's log once
       focusAsked = red.jobId;
-      try { setFocus({ jobId: red.jobId, projectPath: row!.ci!.mr.projectPath }); } catch { /* the brief says "not fetched yet" */ }
+      try { setFocus({ jobId: red.jobId, projectPath: focusCi!.mr.projectPath }); } catch { /* the brief says "not fetched yet" */ }
     }
-    const lines = renderDashboard(
-      { items, quota: col.quota, warning: col.warning, quiet: col.quiet, now: Date.now(), peek: peekFor(row), hiddenArchived: hiddenArchived(col.rows, ui), ciLog: ui.peek ? logTail(row?.ci ?? null) : [], gitlab: col.gitlab, glPeek: glPeekFor(glIdx >= 0 ? gl[glIdx] : null) },
+    const frame = layoutFrame(
+      { items: av.items, quota: col.quota, warning: col.warning, quiet: col.quiet, now, peek: peekFor(row), hiddenArchived: hiddenArchived(col.rows, ui), ciLog: ui.focus === 'detail' ? logTail(row?.ci ?? null) : [], gitlab: col.gitlab, glPeek: glPeekFor(glIdx >= 0 ? ctx.gl[glIdx] : null), queue: ctx.queue, pending: av.pending, health: col.health, ctx, glTab: fr.glItems && col.glTab ? { items: fr.glItems, data: col.glTab } : null },
       ui,
       { cols: out.columns || 100, rows: out.rows || 30 },
     );
+    drawnGeo = frame.geo;
+    if (frame.listOff !== ui.listOff) ui = { ...ui, listOff: frame.listOff };
+    const lines = frame.lines;
     out.write(diffFrame(prev, lines));
     prev = lines;
   }
+
+  /** A row's CI entry: a session id (Agents tab) or "mr:<key>" (an MR row of the GitLab tab). */
+  const entryFor = (id: string): CiEntry | null => (id.startsWith('mr:') ? col.mrCi.get(id.slice(3)) ?? null : col.ci.get(id) ?? null);
+  /** The session an action focuses: the session itself, or the MR's owning agent. */
+  const sessionFor = (id: string): Session | undefined => {
+    if (!id.startsWith('mr:')) return col.sessions.find((x) => x.id === id);
+    const key = id.slice(3);
+    for (const [sid, e] of col.ci) if (e.mr.key === key) return col.sessions.find((x) => x.id === sid);
+    return undefined;
+  };
 
   async function perform(a: Action): Promise<void> {
     if (!a) return;
@@ -231,10 +379,10 @@ export async function runDashboard(adapter: TerminalAdapter): Promise<number> {
       const on = !isArchived(a.id);
       setArchived(a.id, on);
       col.enrich();
-      ui = { ...ui, flash: on ? 'archived (A shows archived)' : 'unarchived' };
+      ui = { ...ui, flash: on ? 'archived (? → show archived sessions)' : 'unarchived' };
     } else if (a.t === 'ci') {
-      const s = col.sessions.find((x) => x.id === a.id);
-      const e = col.ci.get(a.id) ?? null;
+      const s = sessionFor(a.id);
+      const e = entryFor(a.id);
       const res = ciAction(a.kind, e, e ? threadsOf(e) : []);
       let flash = res.flash;
       if (res.clipboard !== null) {
@@ -247,7 +395,7 @@ export async function runDashboard(adapter: TerminalAdapter): Promise<number> {
       }
       ui = { ...ui, flash };
     } else if (a.t === 'snooze') {
-      const e = col.ci.get(a.id) ?? null;
+      const e = entryFor(a.id);
       if (!e) ui = { ...ui, flash: 'no merge request for this row' };
       else {
         try {
@@ -255,6 +403,8 @@ export async function runDashboard(adapter: TerminalAdapter): Promise<number> {
           const d = snoozeDecision(a.mode, e.mr, readSnoozes(), col.cfg.gitlab?.snoozeMinutes ?? 60, now);
           setSnooze(e.mr.key, d.next);
           col.ci = ciEntries(col.sessions, col.cfg, now);
+          col.glTab = glTabData(col.cfg, col.sessions, col.ci, col.gitlab, col.health, now);
+          col.mrCi = new Map((col.glTab?.mrs ?? []).flatMap((m) => (m.ci ? [[m.mr.key, m.ci] as const] : [])));
           col.enrich(now);
           ui = { ...ui, flash: d.flash };
         } catch (err) {
@@ -262,7 +412,7 @@ export async function runDashboard(adapter: TerminalAdapter): Promise<number> {
         }
       }
     } else if (a.t === 'link') {
-      const e = col.ci.get(a.id) ?? null;
+      const e = entryFor(a.id);
       if (!e) ui = { ...ui, flash: 'no merge request for this row' };
       else {
         const l = openOrCopy(a.kind, e.mr);
@@ -283,7 +433,7 @@ export async function runDashboard(adapter: TerminalAdapter): Promise<number> {
       // The only GitLab writes the dashboard makes: draft, reviewer, label, resolve. Never merge, retry, cancel, rebase or play a job.
       if (col.cfg.gitlab?.writeActions !== true) ui = { ...ui, flash: WRITES_OFF };
       else {
-        const e = col.ci.get(a.id) ?? null;
+        const e = entryFor(a.id);
         let arg = a.arg;
         let error: string | null = e ? null : 'no merge request for this row';
         if (e && a.kind === 'resolve') {
@@ -299,6 +449,14 @@ export async function runDashboard(adapter: TerminalAdapter): Promise<number> {
           if (res.ok) { try { writeKick(Date.now()); } catch { /* the next poll catches up */ } }
         }
       }
+    } else if (a.t === 'phase') {
+      // the same code as `sb phase <n> <phase>`; it prints nothing, its message is the flash
+      const r = await setSessionPhase(a.id, a.arg, { adapter, cfg: col.cfg, sessions: async () => col.sessions }).catch((err: Error) => ({ code: 1, message: 'could not set the phase: ' + err.message }));
+      ui = { ...ui, flash: r.message };
+    } else if (a.t === 'rename') {
+      // stored on the hook record (the tab retitles now); Claude Code gets the name at the session's next prompt
+      const r = await renameSession(a.id, a.name, { adapter, sessions: async () => col.sessions }).catch((err: Error) => ({ code: 1, message: 'could not rename: ' + err.message }));
+      ui = { ...ui, flash: r.message };
     } else if (a.t === 'quiet') {
       const rt = readRuntime();
       rt.quiet = !rt.quiet;
@@ -308,9 +466,15 @@ export async function runDashboard(adapter: TerminalAdapter): Promise<number> {
     }
   }
 
-  async function onKeys(chunk: string): Promise<void> {
-    for (const k of parseKeys(chunk)) {
-      const r = reduceDash({ ...ui, writeActions: col.cfg.gitlab?.writeActions === true }, k, orderNow(), Date.now(), glNow());
+  async function onKeys(chunk: string, flushed = false): Promise<void> {
+    if (escTimer) { clearTimeout(escTimer); escTimer = null; }
+    const split = flushed ? { whole: carry + chunk, rest: '' } : splitPartialMouse(carry + chunk);
+    carry = split.rest;
+    // a held ESC that nothing follows is the Esc key: let it through after a moment
+    if (carry) escTimer = setTimeout(() => { escTimer = null; if (!finished) void onKeys('', true); }, ESC_FLUSH_MS);
+    for (const k of parseKeys(split.whole)) {
+      const base: UiState = { ...ui, writeActions: col.cfg.gitlab?.writeActions === true, phases: phaseChoices(phaseConfigFor(col.cfg, null).emoji) };
+      const r = k.t === 'mouse' ? (drawnGeo ? reduceMouse(base, k, ctxNow(), drawnGeo, Date.now()) : { ui, action: null }) : reduceDash(base, k, ctxNow(), Date.now());
       ui = r.ui;
       await perform(r.action);
       if (finished) return;
@@ -319,7 +483,7 @@ export async function runDashboard(adapter: TerminalAdapter): Promise<number> {
     if (digitTimer) clearTimeout(digitTimer);
     if (ui.digitBuf) {
       digitTimer = setTimeout(async () => {
-        const r = commitDigits(ui, orderNow(), Date.now());
+        const r = commitDigits(ui, ctxNow(), Date.now());
         ui = r.ui;
         await perform(r.action);
         draw();
@@ -332,17 +496,71 @@ export async function runDashboard(adapter: TerminalAdapter): Promise<number> {
   let timer: ReturnType<typeof setInterval> | null = null;
   let agentTimer: ReturnType<typeof setInterval> | null = null;
 
+  // This tab's own title: set on start, put back on every exit path (finish, a signal, an uncaught error).
+  const ownTty = ttyOf(process.pid);
+  let prevTitle = '';
+  /** The tab may carry our title: true from just before the claim's osascript starts until a restore is confirmed (a claim still in flight or a timed-out restore count). */
+  let titleDirty = false;
+  const claimTitle = async (): Promise<void> => {
+    try {
+      const me = ownTty ? (await adapter.listTabs()).find((t) => t.tty === ownTty) : undefined;
+      if (!ownTty || !me || finished) return; // not a tab of this terminal adapter, or already quit
+      prevTitle = me.title === DASH_TITLE ? '' : me.title;
+      titleDirty = true;
+      titleDirty = await adapter.setTitle(ownTty, DASH_TITLE);
+    } catch { /* the tab keeps its title */ }
+  };
+  const titleReady = claimTitle();
+  const restoreTitle = async (): Promise<void> => {
+    await titleReady;
+    if (!titleDirty || !ownTty) return;
+    // stays dirty until the restore is confirmed: a race that timed out leaves restoreAllSync to finish the job
+    if (await adapter.setTitle(ownTty, prevTitle).catch(() => false)) titleDirty = false;
+  };
+
+  /** Everything the dashboard turned on, turned off, synchronously and once: mouse reporting, the alternate screen, the cursor. */
+  let screenRestored = false;
+  function restoreScreen(): void {
+    if (screenRestored) return;
+    screenRestored = true;
+    out.write(LEAVE_ALL);
+  }
+  /** The 'exit' path cannot await: put the title back with the blocking call. */
+  function restoreAllSync(): void {
+    restoreScreen();
+    if (titleDirty && ownTty) {
+      titleDirty = false;
+      try { adapter.setTitleSync?.(ownTty, prevTitle); } catch { /* best effort */ }
+    }
+  }
+
   function finish(code: number): void {
     if (finished) return;
     finished = true;
     if (timer) clearInterval(timer);
     if (agentTimer) clearInterval(agentTimer);
     if (digitTimer) clearTimeout(digitTimer);
+    if (escTimer) clearTimeout(escTimer);
     stdin.off('data', dataHandler);
-    try { stdin.setRawMode(false); } catch { /* already restored */ }
-    stdin.pause();
-    out.write(LEAVE_ALT);
-    done(code);
+    // mouse reporting and the alternate screen go off first: no report is generated after this, and what is already in flight is
+    // read and thrown away while the tty is still raw (so nothing is echoed at the shell prompt), then cooked mode comes back
+    restoreScreen();
+    const discard = (): void => {};
+    stdin.on('data', discard);
+    stdin.resume();
+    const drained = new Promise<void>((r) => setTimeout(r, 60));
+    // the title goes back before the command returns, but a stuck osascript never keeps the user waiting
+    let giveUp: ReturnType<typeof setTimeout> | undefined;
+    const stuck = new Promise((r) => { giveUp = setTimeout(r, 3000); giveUp.unref?.(); });
+    void Promise.race([restoreTitle(), stuck])
+      .then(() => drained)
+      .finally(() => {
+        clearTimeout(giveUp);
+        stdin.off('data', discard);
+        try { stdin.setRawMode(false); } catch { /* already restored */ }
+        stdin.pause();
+        done(code);
+      });
   }
 
   const dataHandler = (buf: Buffer) => { void onKeys(buf.toString('utf8')); };
@@ -373,13 +591,15 @@ export async function runDashboard(adapter: TerminalAdapter): Promise<number> {
     }
   }
 
-  out.write(ENTER_ALT);
+  out.write(ENTER_ALL);
   stdin.setRawMode(true);
   stdin.resume();
   stdin.on('data', dataHandler);
   out.on('resize', () => { prev = null; draw(); });
-  process.once('exit', () => { if (!finished) out.write(LEAVE_ALT); });
-  for (const sig of ['SIGTERM', 'SIGHUP'] as const) process.once(sig, () => finish(0));
+  process.once('exit', restoreAllSync);
+  // an uncaught error would print its stack on the alternate screen and leave the mouse reporting on
+  process.once('uncaughtException', (err) => { restoreAllSync(); console.error(err); process.exit(1); });
+  for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.once(sig, () => finish(0));
 
   const refreshAgents = () => { void readAgents().then((r) => { col.agents = r; }, () => {}); };
   refreshAgents();

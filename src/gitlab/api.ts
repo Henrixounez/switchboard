@@ -18,9 +18,21 @@ export async function fetchFleet(deps: GlabDeps, now: number): Promise<Fetched<F
   // A 200 with errors[] (with or without data): an expired token answers this way on some instances, and a partial answer is not a fleet.
   if (!value) {
     const errs = graphqlErrors(result.body);
-    return { result: { ...result, status: /unauthori[sz]ed|authenticat|token/i.test(JSON.stringify(result.body)) ? 'auth' : 'error', error: errs.length ? 'GraphQL errors: ' + errs.join('; ').slice(0, 200) : 'no currentUser in the GraphQL answer' }, value: null };
+    return { result: { ...result, status: fleetFailureStatus(result.httpStatus, errs), error: errs.length ? 'GraphQL errors: ' + errs.join('; ').slice(0, 200) : 'no currentUser in the GraphQL answer' }, value: null };
   }
   return { result, value };
+}
+
+/** What GraphQL errors[] messages say when the token is refused (an expired token answers a 200 this way on some instances). */
+const AUTH_MESSAGE = /unauthori[sz]ed|invalid token|authentication/i;
+
+/**
+ * Why a 200 answer without a fleet failed. 'auth' (which holds the poller for 15 minutes and shows "gl auth!") only from an
+ * HTTP 401 or a parsed errors[] message that says so. A body that did not parse, or any other text that merely contains
+ * "token" ("x-csrf-token" in an HTML page), is an ordinary 'error': the normal retry backoff applies.
+ */
+export function fleetFailureStatus(httpStatus: number | null, errorMessages: string[]): 'auth' | 'error' {
+  return httpStatus === 401 || errorMessages.some((m) => AUTH_MESSAGE.test(m)) ? 'auth' : 'error';
 }
 
 /** Every job of a pipeline, retried attempts included (a retry hides the failed attempt otherwise). */

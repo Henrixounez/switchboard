@@ -1,5 +1,5 @@
 import type { ProjectInfo } from '../project/types.ts';
-import { coldMinutes, contextLevel, type ContextLevel } from '../cost/warnings.ts';
+import { coldMinutes, contextLevel, type ColdInput, type ContextLevel } from '../cost/warnings.ts';
 import { contextPercent, contextTokens, type Statusline } from '../cost/statusline.ts';
 import type { SessionCost } from '../cost/index.ts';
 import type { Session, SessionState } from '../state/model.ts';
@@ -27,6 +27,10 @@ export interface DashRow {
   groupLabel: string;
   /** GitLab module: the session's merge request as the watcher last saw it. */
   ci?: CiEntry | null;
+  /** Milliseconds until the prompt cache goes cold, while it is still warm; null when cold, working or unknown. */
+  coldInMs?: number | null;
+  /** Epoch ms the merge train is expected to merge the session's MR, when it rides one and history allows an estimate. */
+  etaAt?: number | null;
 }
 
 export interface RowInputs {
@@ -39,6 +43,24 @@ export interface RowInputs {
   settings: DashSettings;
   now: number;
   ci?: CiEntry | null;
+  etaAt?: number | null;
+}
+
+/** Pure: how long the prompt cache stays warm, by the same rules as coldMinutes; null once it is cold (or when nothing says). */
+export function msUntilCold(i: ColdInput): number | null {
+  if (i.state === 'working' || i.state === 'ended' || i.lastAssistantAt === null) return null;
+  const idle = i.now - i.lastAssistantAt;
+  if (idle < 0) return null;
+  const left = (ttlMs: number) => (ttlMs - idle > 0 ? ttlMs - idle : null);
+  const pc = i.promptCache;
+  if (i.settings.coldCacheUseTtl) {
+    if (pc && typeof pc.expires_at === 'number') return pc.expires_at * 1000 - i.now > 0 ? pc.expires_at * 1000 - i.now : null;
+    if (pc && pc.warm === false && pc.caching_observed) return null;
+    const ttl = (pc?.ttl as string | undefined) ?? i.transcriptTtl ?? null;
+    if (ttl === '1h') return left(3_600_000);
+    if (ttl === '5m') return left(300_000);
+  }
+  return left(i.settings.coldCacheMinutes * 60_000);
 }
 
 function prBadge(info: ProjectInfo | null, sl: Statusline | null): DashRow['pr'] {
@@ -70,6 +92,7 @@ export function buildRow(s: Session, i: RowInputs): DashRow {
   const tokens = slFresh && sl ? contextTokens(sl) : (i.cost?.lastContextTokens ?? null);
   const pct = slFresh && sl ? contextPercent(sl) : null;
   const { key, label } = projectKey(s, i.info);
+  const cold: ColdInput = { state: s.state, now: i.now, lastAssistantAt: i.cost?.lastAssistantAt ?? null, promptCache: sl?.prompt_cache ?? null, transcriptTtl: i.cost?.lastTtl ?? null, settings: i.settings };
   return {
     s,
     pinned: i.pinned,
@@ -78,16 +101,26 @@ export function buildRow(s: Session, i: RowInputs): DashRow {
     ctxPct: pct,
     ctxLevel: contextLevel(tokens, i.settings),
     costUsd: i.cost ? i.cost.totalUsd : null,
-    coldMin: coldMinutes({ state: s.state, now: i.now, lastAssistantAt: i.cost?.lastAssistantAt ?? null, promptCache: sl?.prompt_cache ?? null, transcriptTtl: i.cost?.lastTtl ?? null, settings: i.settings }),
+    coldMin: coldMinutes(cold),
+    coldInMs: msUntilCold(cold),
     pr: i.ci ? { label: i.ci.view.label, tone: i.ci.view.tone } : prBadge(i.info, sl),
     info: i.info,
     groupKey: key,
     groupLabel: label,
     ci: i.ci ?? null,
+    etaAt: i.etaAt ?? null,
   };
 }
 
-export type Item = { kind: 'header'; label: string; count: number } | { kind: 'row'; row: DashRow };
+/** A fold is a collapsed group (IDLE with more than IDLE_FOLD_OVER rows): one selectable line, → / enter opens it. */
+export type Item = { kind: 'header'; label: string; count: number } | { kind: 'row'; row: DashRow } | { kind: 'fold'; label: string; count: number };
+
+export const IDLE_FOLD_OVER = 3;
+
+/** The identity of a list line across frames: the session id, or the group's label. */
+export function itemKey(it: Item): string {
+  return it.kind === 'row' ? it.row.s.id : it.kind === 'fold' ? 'fold:' + it.label : 'h:' + it.label;
+}
 
 const STATE_GROUPS: Array<{ states: SessionState[]; label: string }> = [
   { states: ['needs-you'], label: 'NEEDS YOU' },
@@ -104,12 +137,16 @@ const URGENCY: Record<SessionState, number> = { 'needs-you': 0, failed: 1, stuck
  * `showArchived`, except while they need you or failed (an archived session must not hide a prompt). Pinned rows form a first group.
  * Row numbers are the Session numbers ("sb list" order), so they do not follow the grouping.
  */
-export function layoutItems(rows: DashRow[], grouping: 'state' | 'project', showArchived: boolean): Item[] {
+export function layoutItems(rows: DashRow[], grouping: 'state' | 'project', showArchived: boolean, opts: { foldIdle?: boolean } = {}): Item[] {
   const visible = rows.filter((r) => r.s.state !== 'ended' && (showArchived || !r.archived || r.s.state === 'needs-you' || r.s.state === 'failed'));
   const byNumber = (a: DashRow, b: DashRow) => a.s.number - b.s.number;
   const items: Item[] = [];
   const add = (label: string, list: DashRow[]) => {
     if (list.length === 0) return;
+    if (opts.foldIdle && grouping === 'state' && label === 'IDLE' && list.length > IDLE_FOLD_OVER) {
+      items.push({ kind: 'fold', label, count: list.length });
+      return;
+    }
     items.push({ kind: 'header', label, count: list.length });
     for (const r of [...list].sort(byNumber)) items.push({ kind: 'row', row: r });
   };

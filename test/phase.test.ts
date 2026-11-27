@@ -5,13 +5,14 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DEFAULT_CONFIG, DEFAULT_PHASES, phaseConfigFor, resolveConfig, type PhaseConfig } from '../src/config.ts';
 import { handleHook } from '../src/hooks/handle.ts';
-import { cmdPhase } from '../src/phase-cli.ts';
+import { cmdPhase, setSessionPhase } from '../src/phase-cli.ts';
 import { setArchived } from '../src/prefs.ts';
 import { notifyMerged } from '../src/phase-notify.ts';
 import {
   advance, branchType, classifyEvent, compileRules, displayPhase, forgeFactsOf, knownEmoji, leadingEmoji, nameUpdate, parsePhaseArg,
-  resolveAuto, rewriteName, setManualPhase, stripLeadingEmoji, tabEmoji, type PhaseFacts, type PhaseState,
+  mergedIsCurrent, resolveAuto, rewriteName, setManualPhase, stripLeadingEmoji, tabEmoji, type GitFacts, type PhaseFacts, type PhaseState,
 } from '../src/phase.ts';
+import { gitFactsOf } from '../src/phase-hook.ts';
 import { parseGlabMerged, refreshForge, readForgeCache, needsRefresh, viewOf } from '../src/project/forge.ts';
 import { gitInfoSync } from '../src/project/git.ts';
 import { parseHead, parseOriginUrl, readGitFs, type GitFs } from '../src/project/gitfs.ts';
@@ -136,7 +137,8 @@ const merged = { number: 218, url: 'u', mergedAt: 1 };
 test('precedence: merged > conflicts > red > shipping > accept > harden > building > exploring', () => {
   const d = (sticky: any, edits = true) => ({ edits, sticky });
   const id = (data: any, f: PhaseFacts, plan = false) => resolveAuto(pc, data, f, plan).id;
-  assert.equal(id(d('harden'), facts({ forge: { open: { number: 1, pipeline: 'failed', conflicts: true }, merged } })), 'merged');
+  assert.equal(id(d('harden'), facts({ forge: { open: { number: 218, pipeline: 'failed', conflicts: true }, merged } })), 'merged');
+  assert.equal(id(d('harden'), facts({ forge: { open: { number: 1, pipeline: 'failed', conflicts: true }, merged } })), 'conflicts', 'a new MR on the branch: the old merge no longer speaks');
   assert.equal(id(d('harden'), facts({ forge: open('failed', true) })), 'conflicts');
   assert.equal(id(d('accept'), facts({ forge: open('failed') })), 'pipeline-red');
   assert.equal(id(d('accept'), facts({ forge: open('running') })), 'shipping');
@@ -489,7 +491,12 @@ test('parseHead and parseOriginUrl: refs, detached heads and the origin section 
 
 test('parseGlabMerged on a real merged "glab mr view -F json"; an opened MR is not merged', () => {
   const m = parseGlabMerged(mergedMr());
-  assert.deepEqual(m, { number: 218, url: 'https://gitlab.com/lokki-app/lokki-caisse/-/merge_requests/218', mergedAt: Date.parse('2026-11-26T12:55:39.962Z') });
+  assert.deepEqual(m, {
+    number: 218, url: 'https://gitlab.com/lokki-app/lokki-caisse/-/merge_requests/218', mergedAt: Date.parse('2026-11-26T12:55:39.962Z'),
+    headSha: '22e9c2c70a515b2f95b7e29d856b67ddc18ac654', commitSha: 'f221d86b03c0ee4ecfbef08f402630eeed1643c7',
+  }, 'head = glab "sha" (= diff_refs.head_sha); landed = squash_commit_sha since merge_commit_sha is ""');
+  const noSha = { ...mergedMr(), sha: undefined };
+  assert.equal(parseGlabMerged(noSha)!.headSha, '22e9c2c70a515b2f95b7e29d856b67ddc18ac654', 'diff_refs.head_sha when "sha" is missing');
   assert.equal(mergedMr().state, 'merged');
   assert.equal(mergedMr().detailed_merge_status, 'not_open');
   assert.equal(parseGlabMerged({ ...mergedMr(), state: 'opened' }), null);
@@ -593,6 +600,33 @@ test('sb phase forces a phase on the record, "auto" gives it back, a bad argumen
   }
 });
 
+test('setSessionPhase (what the dashboard picker calls) is the whole of sb phase: same record, same codes, prints nothing', async () => {
+  writeRecord({ ...run([['UserPromptSubmit'], ['Stop', {}]]), sessionId: 'p2', cwd: '/w/p' });
+  const titles: string[] = [];
+  const d = { adapter: { setTitle: async (_t: string, title: string) => { titles.push(title); return true; } } as any, cfg: DEFAULT_CONFIG, sessions: async () => [{ id: 'p2', number: 2, title: 't' }] as Session[], now: T0 + 50_000 };
+  const log = console.log;
+  const err = console.error;
+  const seen: string[] = [];
+  console.log = (s: string) => { seen.push(s); };
+  console.error = (s: string) => { seen.push(s); };
+  try {
+    const ok = await setSessionPhase('p2', 'harden', d);
+    assert.equal(ok.code, 0);
+    assert.match(ok.message, /^2 🧪 harden until the next detected transition/);
+    assert.deepEqual([readRecord('p2')!.phase, readRecord('p2')!.phaseSource], ['harden', 'manual']);
+    assert.equal((await setSessionPhase('p2', 'red', d)).code, 0);
+    assert.equal(readRecord('p2')!.phase, 'pipeline-red');
+    assert.equal((await setSessionPhase('p2', 'nonsense', d)).code, 2);
+    assert.equal((await setSessionPhase('nope', 'harden', d)).code, 1);
+    assert.match((await setSessionPhase('p2', 'auto', d)).message, /automatic again/);
+    assert.equal(readRecord('p2')!.phaseSource, 'default');
+    assert.deepEqual(seen, [], 'it prints nothing: the dashboard shows the message as a flash');
+  } finally {
+    console.log = log;
+    console.error = err;
+  }
+});
+
 /* ---------- what the dashboards show ---------- */
 
 const snap = (hook: HookRecord, over: Partial<Snapshot> = {}): Snapshot => ({
@@ -647,4 +681,92 @@ test('text width: an emoji with a variation selector is two cells wide, so rows 
   assert.equal(strWidth('👷'), 2);
   assert.equal(strWidth('⚔ '), 2, 'without the selector it is one cell and a space');
   assert.equal(strWidth('ab'), 2);
+});
+
+
+/* ---------- a merged MR is history once the branch moves on; a resumed session is not exploring ---------- */
+
+// the !226 case: a sub-agent shipped a chore MR from the feature branch, it merged, the session keeps building on that branch
+const M226 = () => parseGlabMerged(mergedMr())!; // real glab field names: sha / diff_refs.head_sha, merged_at
+const HEAD226 = '22e9c2c70a515b2f95b7e29d856b67ddc18ac654';
+const MERGED_AT = Date.parse('2026-11-26T12:55:39.962Z');
+const g = (over: Partial<GitFacts> = {}): GitFacts => ({ head: HEAD226, dirty: false, ahead: 1, mergedAncestor: true, ...over });
+
+test('merged holds only while the checkout is the merged work: HEAD = MR head, clean tree, no edit after the merge', () => {
+  const f = (git: GitFacts | null, extra: Partial<PhaseFacts> = {}) => facts({ branch: 'feat/commissions-absences-equipe', forge: { open: null, merged: M226() }, git, ...extra });
+  const id = (d: any, git: GitFacts | null) => resolveAuto(pc, d, f(git), false).id;
+  assert.equal(id({ edits: true, sticky: null }, g()), 'merged', 'HEAD = merged head, clean, edits only before the merge');
+  assert.equal(id({ edits: true, sticky: null, editedAt: MERGED_AT - 1 }, g()), 'merged');
+  assert.equal(id({ edits: true, sticky: null }, g({ dirty: true })), 'building', 'dirty tree: the session is building on');
+  assert.equal(id({ edits: true, sticky: null }, g({ head: 'aaaaaaa1', mergedAncestor: false })), 'building', 'HEAD moved past the merged head');
+  assert.equal(id({ edits: true, sticky: null }, g({ head: 'aaaaaaa1', mergedAncestor: true })), 'merged', 'HEAD behind the merged head is still that work');
+  assert.equal(id({ edits: true, sticky: null }, g({ head: 'aaaaaaa1', mergedAncestor: null, dirty: null })), 'building', 'HEAD moved since the git read: unknown ancestry is not the merged work');
+  assert.equal(id({ edits: true, sticky: null, editedAt: MERGED_AT + 60_000 }, g()), 'building', 'a source edit after the merge');
+  assert.equal(id({ edits: true, sticky: null }, null), 'merged', 'no git facts at all: the old answer');
+  assert.equal(resolveAuto(pc, { edits: true, sticky: null }, f(g({ dirty: true })), false).emoji, '👷');
+  // a new open MR on the same branch is not hidden by the old merge
+  const both = facts({ forge: { open: { number: 230, pipeline: 'running', conflicts: false }, merged: M226() }, git: g() });
+  assert.equal(resolveAuto(pc, { edits: true, sticky: null }, both, false).id, 'shipping');
+  assert.equal(mergedIsCurrent(M226(), g(), undefined), true);
+});
+
+test('advance stamps editedAt on a source edit; an edit after the merge turns merged into building', () => {
+  const merged226 = { open: null, merged: M226() };
+  let st: PhaseState = advance(rules, {}, { name: 'UserPromptSubmit', payload: { prompt: 'go' } }, facts({ forge: merged226, git: g() }), MERGED_AT + 1000);
+  assert.equal(st.phase, 'merged');
+  st = advance(rules, st, { name: 'PostToolUse', payload: post('Edit', { file_path: '/r/src/a.ts' }) }, facts({ forge: merged226, git: g() }), MERGED_AT + 2000);
+  assert.equal(st.phaseData!.editedAt, MERGED_AT + 2000);
+  assert.equal(st.phase, 'building');
+  st = advance(rules, st, { name: 'SessionStart', payload: { source: 'clear' } }, facts({ forge: merged226, git: g() }), MERGED_AT + 3000);
+  assert.equal(st.phaseData!.editedAt, undefined, 'a /clear restarts the history');
+});
+
+test('resume: no edit yet in this process, but the branch is ahead of its target or dirty: building, not exploring', () => {
+  const id = (git: GitFacts | null, feature = true) => resolveAuto(pc, { edits: false, sticky: null }, facts({ feature, git, branch: feature ? 'feat/x' : 'master' }), false);
+  assert.equal(id(g({ ahead: 4, dirty: false })).id, 'building');
+  assert.equal(id(g({ ahead: 4, dirty: false })).source, 'git:ahead');
+  assert.equal(id(g({ ahead: 0, dirty: true })).id, 'building');
+  assert.equal(id(g({ ahead: 0, dirty: false })).id, 'exploring', 'a fresh branch with nothing done yet');
+  assert.equal(id(g({ ahead: null, dirty: null })).id, 'exploring', 'unknown (HEAD moved since the read): the default');
+  assert.equal(id(null).id, 'exploring');
+  assert.equal(id(g({ ahead: 3, dirty: true }), false).id, 'exploring', 'a trunk checkout is not a feature in progress');
+  assert.equal(resolveAuto(pc, { edits: false, sticky: null }, facts({ git: g({ ahead: 2 }), branch: 'fix/y' }), true).id, 'exploring', 'plan mode still wins');
+  assert.equal(id(g({ ahead: 4 })).emoji, '👷');
+});
+
+test('shipping yields to a source edit made after this session\'s last push, until the next push', () => {
+  const running = facts({ forge: { open: { number: 230, pipeline: 'running', conflicts: false }, merged: null } });
+  const id = (d: any) => resolveAuto(pc, d, running, false).id;
+  assert.equal(id({ edits: true, sticky: null, pushedAt: 100, editedAt: 50 }), 'shipping');
+  assert.equal(id({ edits: true, sticky: null, pushedAt: 100, editedAt: 150 }), 'building');
+  assert.equal(id({ edits: true, sticky: null, editedAt: 150 }), 'shipping', 'no push in this session: the pipeline is not known to be older than the edit');
+  const red = facts({ forge: { open: { number: 230, pipeline: 'failed', conflicts: false }, merged: null } });
+  assert.equal(resolveAuto(pc, { edits: true, sticky: null, pushedAt: 100, editedAt: 150 }, red, false).id, 'pipeline-red', 'red stays until the fix is pushed');
+});
+
+test('gitFactsOf: the cached git read holds only while HEAD has not moved; needsRefresh re-reads when it moved', () => {
+  const local = { head: 'aaaaaaa1', dirty: true, ahead: 2, mergedAncestor: false };
+  const entry = { fetchedAt: 1_000_000, status: 'none' as const, review: null, local };
+  assert.deepEqual(gitFactsOf(entry, 'aaaaaaa1'), local);
+  assert.deepEqual(gitFactsOf(entry, 'bbbbbbb2'), { head: 'bbbbbbb2', dirty: null, ahead: null, mergedAncestor: null });
+  assert.equal(gitFactsOf(null, null), null);
+  const cfg = { cacheSeconds: 60, authBackoffMinutes: 10 };
+  const merged = { ...entry, merged: { ...M226() } };
+  assert.equal(needsRefresh(merged, 1_000_000 + 20_000, cfg, 'aaaaaaa1'), false);
+  assert.equal(needsRefresh(merged, 1_000_000 + 20_000, cfg, 'bbbbbbb2'), true, 'a commit since the read');
+  assert.equal(needsRefresh(merged, 1_000_000 + 5_000, cfg, 'bbbbbbb2'), false, 'not in a burst');
+  const old = { fetchedAt: 1_000_000, status: 'none' as const, review: null, merged: { number: 1, url: 'u', mergedAt: 1 } };
+  assert.equal(needsRefresh(old, 1_000_000 + 20_000, cfg), true, 'a cache from before head shas: read once more');
+});
+
+test('refreshForge stores the local git read next to the merged MR', async () => {
+  const run = async () => ({ code: 0, stdout: JSON.stringify(mergedMr()), stderr: '' });
+  const seen: unknown[] = [];
+  const e = await refreshForge('/r', 'feat/atelier-prestation-icons', 'gitlab', run, () => 1_000_000, 'glab', async (root, target, head) => {
+    seen.push([root, target, head]);
+    return { head: HEAD226, dirty: true, ahead: 3, mergedAncestor: true };
+  });
+  assert.deepEqual(seen, [['/r', 'master', HEAD226]]);
+  assert.equal(e.local?.dirty, true);
+  assert.equal(readForgeCache('/r', 'feat/atelier-prestation-icons')?.local?.ahead, 3);
 });

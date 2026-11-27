@@ -9,7 +9,22 @@ import type { HookRecord, PhaseData, SessionPhase } from './state/model.ts';
 export interface ForgeFacts {
   /** The open merge request of the branch, if the cache has one. */
   open: { number: number; pipeline: string; conflicts: boolean } | null;
-  merged: { number: number; url: string; mergedAt: number | null } | null;
+  /** headSha: the MR's head commit (glab "sha"); absent when the source did not say. */
+  merged: { number: number; url: string; mergedAt: number | null; headSha?: string | null } | null;
+}
+
+/**
+ * The local checkout, from the forge cache's git read (taken by the detached refresh, which may spawn) checked against HEAD read
+ * from files. When HEAD moved since that read, every cached field is null (unknown): the hook never spawns git.
+ */
+export interface GitFacts {
+  head: string | null;
+  /** Tracked files modified or staged. */
+  dirty: boolean | null;
+  /** Commits on HEAD that the branch's target (origin/<target>) does not have. */
+  ahead: number | null;
+  /** HEAD is an ancestor of the merged MR's head commit. */
+  mergedAncestor: boolean | null;
 }
 
 export interface PhaseFacts {
@@ -17,10 +32,11 @@ export interface PhaseFacts {
   /** A linked worktree or a branch that is not a trunk or a detached HEAD. */
   feature: boolean;
   forge: ForgeFacts | null;
+  git?: GitFacts | null;
 }
 
 /** The forge cache entry reduced to what the classifier reads. Pure. */
-export function forgeFactsOf(entry: { review: { number: number; pipeline: string; conflicts: boolean } | null; merged?: { number: number; url: string; mergedAt: number | null } } | null): ForgeFacts | null {
+export function forgeFactsOf(entry: { review: { number: number; pipeline: string; conflicts: boolean } | null; merged?: { number: number; url: string; mergedAt: number | null; headSha?: string | null } } | null): ForgeFacts | null {
   if (!entry) return null;
   const open = entry.review ? { number: entry.review.number, pipeline: entry.review.pipeline, conflicts: entry.review.conflicts } : null;
   const merged = entry.merged ?? null;
@@ -129,6 +145,18 @@ export function classifyEvent(rules: PhaseRules, eventName: string, payload: Rec
 /* ---------- resolving the phase ---------- */
 
 /**
+ * Is the branch's merged MR the work in this checkout? A branch can ship a chore MR and keep going: then the merge is history.
+ * Not current when the session edited a source file after the merge, the tree has modified tracked files, or HEAD is neither
+ * the MR's head commit nor an ancestor of it. Unknown facts do not count against it. Pure.
+ */
+export function mergedIsCurrent(m: NonNullable<ForgeFacts['merged']>, git: GitFacts | null | undefined, editedAt: number | undefined): boolean {
+  if (editedAt !== undefined && m.mergedAt !== null && editedAt > m.mergedAt) return false;
+  if (git?.dirty === true) return false;
+  if (m.headSha && git?.head && git.head !== m.headSha && git.mergedAncestor !== true) return false;
+  return true;
+}
+
+/**
  * Precedence: merged > conflicts > pipeline red > shipping > accept > harden > building > exploring.
  * Forge state outranks everything; below it the latest tool signal (the "sticky" one) wins over what the edits alone say,
  * and a source edit clears the sticky signal, which is how harden returns to building.
@@ -136,15 +164,23 @@ export function classifyEvent(rules: PhaseRules, eventName: string, payload: Rec
 export function resolveAuto(pc: PhaseConfig, d: PhaseData | undefined, f: PhaseFacts, planMode: boolean): PhaseResult {
   const mk = (id: PhaseId, source: string, emoji = pc.emoji[id]): PhaseResult => ({ id, emoji, source });
   const forge = f.forge;
-  if (forge?.merged) return mk('merged', 'forge:merged');
+  // an open MR other than the merged one is a new round on the same branch: the merge no longer speaks for it
+  if (forge?.merged && (!forge.open || forge.open.number === forge.merged.number) && mergedIsCurrent(forge.merged, f.git, d?.editedAt)) return mk('merged', 'forge:merged');
   if (forge?.open?.conflicts) return mk('conflicts', 'forge:conflicts');
   if (forge?.open?.pipeline === 'failed') return mk('pipeline-red', 'forge:pipeline-failed');
-  if (forge?.open && (forge.open.pipeline === 'running' || forge.open.pipeline === 'pending')) return mk('shipping', 'forge:pipeline-running');
+  // a source edit after this session's last push: the running pipeline tests older work, the session is building again until the next push
+  const editedSincePush = d?.editedAt !== undefined && d.pushedAt !== undefined && d.editedAt > d.pushedAt;
+  if (forge?.open && (forge.open.pipeline === 'running' || forge.open.pipeline === 'pending') && !editedSincePush) return mk('shipping', 'forge:pipeline-running');
   if (d?.sticky) return mk(d.sticky, d.stickySource ?? 'tool');
   if (planMode) return mk('exploring', 'plan-mode');
   if (d?.edits ?? f.feature) {
     const t = branchType(pc, f.branch);
     return mk('building', 'edits', t?.emoji ?? pc.emoji.building);
+  }
+  // no edit yet in this process (a resumed session): a branch already ahead of its target, or a dirty tree, is work in progress
+  if (f.feature && f.git && ((f.git.ahead ?? 0) > 0 || f.git.dirty === true)) {
+    const t = branchType(pc, f.branch);
+    return mk('building', f.git.dirty === true ? 'git:dirty' : 'git:ahead', t?.emoji ?? pc.emoji.building);
   }
   return mk('exploring', 'default');
 }
@@ -164,10 +200,12 @@ export function advance(rules: PhaseRules, prev: PhaseState, ev: { name: string;
     d.sticky = null;
     d.stickySource = undefined;
     d.manual = null;
+    d.editedAt = undefined;
   }
   const sig = classifyEvent(rules, ev.name, ev.payload);
   if (sig?.kind === 'edit') {
     d.edits = true;
+    d.editedAt = now;
     d.sticky = null;
     d.stickySource = undefined;
   } else if (sig) {

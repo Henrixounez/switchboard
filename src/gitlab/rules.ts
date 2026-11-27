@@ -41,11 +41,14 @@ export function nightPushText(at: number | null, w: { start: number; end: number
 
 /* ---------- train ---------- */
 
-/** Seconds left on the train: the median merged car's ride minus this car's time on the train so far. */
+/**
+ * Seconds left on the train: the median merged car's ride minus this car's time on the train so far; 0 once the car has
+ * ridden longer than the median (it is late). Null without history or without the car's start time (nothing to subtract).
+ */
 export function trainEtaSeconds(car: { createdAt?: number | null }, samples: number[] | null | undefined, now: number): number | null {
   const med = median(samples ?? []);
-  if (med === null) return null;
-  const elapsed = car.createdAt ? Math.max(0, (now - car.createdAt) / 1000) : 0;
+  if (med === null || !car.createdAt) return null;
+  const elapsed = Math.max(0, (now - car.createdAt) / 1000);
   return Math.max(0, med - elapsed);
 }
 

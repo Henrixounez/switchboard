@@ -5,6 +5,7 @@ import { delimiter, join } from 'node:path';
 import type { Config } from '../config.ts';
 import { sbScriptPath, stateDir } from '../paths.ts';
 import { readJson, writeJsonAtomic } from '../state/store.ts';
+import { git, parseStatusZ } from './git.ts';
 import type { ProjectInfo } from './types.ts';
 
 export type Review = NonNullable<ProjectInfo['review']>;
@@ -22,9 +23,27 @@ export interface ForgeCache {
   refreshing?: number;
   /** The branch's merge request is merged (review is null then: a merged MR is not a live review). */
   merged?: Merged;
+  /** The local checkout at refresh time; its facts hold only while HEAD is still local.head. */
+  local?: LocalGit;
 }
 
-export interface Merged { number: number; url: string; mergedAt: number | null }
+export interface Merged {
+  number: number;
+  url: string;
+  mergedAt: number | null;
+  /** The MR's head commit (glab "sha", else diff_refs.head_sha); null when glab did not say, absent in a cache from before. */
+  headSha?: string | null;
+  /** The commit that landed on the target (merge_commit_sha, else squash_commit_sha). */
+  commitSha?: string | null;
+}
+
+/** The checkout as the detached refresh saw it (it may spawn git; the hooks never do). */
+export interface LocalGit {
+  head: string | null;
+  dirty: boolean | null;
+  ahead: number | null;
+  mergedAncestor: boolean | null;
+}
 
 export function forgeFromRemote(url: string | null): ForgeKind | null {
   if (!url) return null;
@@ -66,7 +85,14 @@ export function parseGlabMerged(json: any): Merged | null {
   if (!json || typeof json !== 'object' || json.state !== 'merged') return null;
   if (typeof json.iid !== 'number' && typeof json.iid !== 'string') return null;
   const at = typeof json.merged_at === 'string' ? Date.parse(json.merged_at) : NaN;
-  return { number: Number(json.iid), url: String(json.web_url ?? ''), mergedAt: Number.isNaN(at) ? null : at };
+  const sha = (v: unknown): string | null => (typeof v === 'string' && /^[0-9a-f]{7,64}$/.test(v) ? v : null);
+  return {
+    number: Number(json.iid),
+    url: String(json.web_url ?? ''),
+    mergedAt: Number.isNaN(at) ? null : at,
+    headSha: sha(json.sha) ?? sha(json.diff_refs?.head_sha),
+    commitSha: sha(json.merge_commit_sha) ?? sha(json.squash_commit_sha),
+  };
 }
 
 /** `gh pr view --json number,url,state,reviewDecision,mergeable,statusCheckRollup` -> Review. */
@@ -108,15 +134,39 @@ export function readForgeCache(repoRoot: string, branch: string): ForgeCache | n
 }
 
 /** Should a background refresh start now? An auth failure backs off for minutes: no probing a credential we cannot fix. */
-export function needsRefresh(entry: ForgeCache | null, now: number, cfg: Pick<NonNullable<Config['forge']>, 'cacheSeconds' | 'authBackoffMinutes'>): boolean {
+export function needsRefresh(entry: ForgeCache | null, now: number, cfg: Pick<NonNullable<Config['forge']>, 'cacheSeconds' | 'authBackoffMinutes'>, head?: string | null): boolean {
   if (!entry) return true;
   if (entry.refreshing && now - entry.refreshing < 30_000) return false;
   const age = now - entry.fetchedAt;
-  if (entry.merged) return age > MERGED_RECHECK_MS; // merged is final: look again rarely, in case the branch name is reused
+  // HEAD moved since the git read (a commit, a checkout): the cached dirty/ahead facts are unknown until read again
+  if (head && entry.local && entry.local.head !== head && age > HEAD_MOVED_MS) return true;
+  if (entry.merged) {
+    if (entry.merged.headSha === undefined && age > HEAD_MOVED_MS) return true; // a cache from before head shas were kept: read once more
+    return age > MERGED_RECHECK_MS; // merged is final: look again rarely, in case the branch name is reused
+  }
   return age > (entry.status === 'auth' ? cfg.authBackoffMinutes * 60_000 : cfg.cacheSeconds * 1000);
 }
 
 const MERGED_RECHECK_MS = 30 * 60_000;
+const HEAD_MOVED_MS = 10_000;
+
+/** Read the checkout with git (spawns: only for the detached refresh). null outside a repo. */
+export async function readLocalGit(root: string, target: string | null, mergedHead: string | null): Promise<LocalGit | null> {
+  const head = (await git(root, ['rev-parse', 'HEAD']))?.trim() || null;
+  if (!head) return null;
+  const st = await git(root, ['status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=no'], 8000);
+  let ahead: number | null = null;
+  const originHead = (await git(root, ['symbolic-ref', '-q', '--short', 'refs/remotes/origin/HEAD']))?.trim() || null;
+  for (const base of [target ? 'origin/' + target : null, originHead, 'origin/main', 'origin/master']) {
+    if (!base || !(await git(root, ['rev-parse', '--verify', '-q', base + '^{commit}']))) continue;
+    const n = Number((await git(root, ['rev-list', '--count', base + '..HEAD']))?.trim());
+    ahead = Number.isFinite(n) ? n : null;
+    break;
+  }
+  // git() resolves null on a non-zero exit: is-ancestor answers by exit code
+  const mergedAncestor = mergedHead ? (await git(root, ['merge-base', '--is-ancestor', 'HEAD', mergedHead])) !== null : null;
+  return { head, dirty: st === null ? null : parseStatusZ(st).length > 0, ahead, mergedAncestor };
+}
 
 export interface ForgeView {
   review: Review | null;
@@ -159,7 +209,7 @@ export const runCli: RunCli = (bin, args, cwd) => new Promise((resolve) => {
 });
 
 /** One forge call for one branch, written to the cache. Called from the detached `sb forge-refresh`, never from a render path. */
-export async function refreshForge(repoRoot: string, branch: string, kind: ForgeKind, run: RunCli = runCli, now: () => number = Date.now, bin: string | null = findBin(kind === 'gitlab' ? 'glab' : 'gh')): Promise<ForgeCache> {
+export async function refreshForge(repoRoot: string, branch: string, kind: ForgeKind, run: RunCli = runCli, now: () => number = Date.now, bin: string | null = findBin(kind === 'gitlab' ? 'glab' : 'gh'), readLocal: typeof readLocalGit = readLocalGit): Promise<ForgeCache> {
   const prev = readForgeCache(repoRoot, branch);
   const path = cachePath(repoRoot, branch);
   mkdirSync(join(path, '..'), { recursive: true });
@@ -175,14 +225,22 @@ export async function refreshForge(repoRoot: string, branch: string, kind: Forge
     if (r.code === 0) {
       let review: Review | null = null;
       let merged: Merged | null = null;
+      let target: string | null = null;
       try {
         const j = JSON.parse(r.stdout);
         review = kind === 'gitlab' ? parseGlabMr(j) : parseGhPr(j);
         merged = kind === 'gitlab' ? parseGlabMerged(j) : null;
+        target = typeof j?.target_branch === 'string' ? j.target_branch : null;
       } catch {
         /* unparsable answer: treated as no review */
       }
-      entry = { fetchedAt: now(), status: review ? 'ok' : 'none', review, ...(merged ? { merged } : {}) };
+      let local: LocalGit | null = null;
+      try {
+        local = await readLocal(repoRoot, target, merged?.headSha ?? null);
+      } catch {
+        /* no local facts */
+      }
+      entry = { fetchedAt: now(), status: review ? 'ok' : 'none', review, ...(merged ? { merged } : {}), ...(local ? { local } : {}) };
     } else {
       const c = classifyFailure(r.stderr);
       entry = { fetchedAt: now(), status: c, review: null, ...(c === 'none' ? {} : { error: r.stderr.replace(/\s+/g, ' ').trim().slice(0, 200) }) };

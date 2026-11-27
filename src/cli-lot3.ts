@@ -20,10 +20,12 @@ import type { Session } from './state/model.ts';
 import type { TerminalAdapter } from './terminal/adapter.ts';
 import { claudeBin, openTerminalTab } from './terminal/open-tab.ts';
 import { runSummarize } from './summary.ts';
+import { runAutoName } from './rename-run.ts';
 import { cmdPhase } from './phase-cli.ts';
+import { mergedIsCurrent } from './phase.ts';
 import { notifyMerged } from './phase-notify.ts';
 import { readForgeCache } from './project/forge.ts';
-export const LOT3_COMMANDS = new Set(['info', 'open', 'search', 'restore', 'pin', 'unpin', 'archive', 'unarchive', 'new', 'summarize', 'forge-refresh', 'phase']);
+export const LOT3_COMMANDS = new Set(['info', 'open', 'search', 'restore', 'pin', 'unpin', 'archive', 'unarchive', 'new', 'summarize', 'autoname', 'forge-refresh', 'phase']);
 
 export const LOT3_HELP = `  sb info <n> [--wait]        repo, branch, dev stack, MR/PR, handoff, collisions, actions of session n
   sb open <n> [action]        quick action: editor, mr, copy, scratchpad, reveal (no action: list them)
@@ -263,12 +265,19 @@ export async function runLot3(cmd: string, args: string[], adapter: TerminalAdap
       if (process.stdout.isTTY) console.log(r.ok ? r.detail : 'no summary: ' + r.detail);
       return r.ok ? 0 : 1;
     }
+    case 'autoname': {
+      // internal: the detached job the first prompt of a session starts when autoName is "haiku"
+      const r = await runAutoName(args[0] ?? '', { adapter });
+      if (process.stdout.isTTY) console.log(r.ok ? 'named: ' + r.detail : 'no name: ' + r.detail);
+      return r.ok ? 0 : 1;
+    }
     case 'forge-refresh': {
       const [root, branch, kind] = args;
       if (!root || !branch || (kind !== 'gitlab' && kind !== 'github')) return 2;
       const before = readForgeCache(root, branch);
       const entry = await refreshForge(root, branch, kind);
-      if (entry.merged && !before?.merged) await notifyMerged(root, branch, { adapter, cfg }).catch(() => []);
+      // a merge that is not this checkout's work any more (HEAD moved on, dirty tree) suggests no archive
+      if (entry.merged && !before?.merged && mergedIsCurrent(entry.merged, entry.local ?? null, undefined)) await notifyMerged(root, branch, { adapter, cfg }).catch(() => []);
       return 0;
     }
     case 'phase': {

@@ -10,8 +10,8 @@ import { tintPass } from './terminal/tint-pass.ts';
 
 export const LOT2_COMMANDS = new Set(['dash', 'cost', 'report', 'menubar', 'tint']);
 
-export const LOT2_HELP = `  sb | sb dash [--once [--cols N] [--rows N] [--peek] [--group state|project] [--color]]
-                              live dashboard: enter jump, digits, j/k, space peek, g group, p pin, a archive, A archived, q quiet, esc quit
+export const LOT2_HELP = `  sb | sb dash [--once [--cols N] [--rows N] [--peek] [--group state|project] [--tab agents|gitlab] [--color [off]]]
+                              live dashboard (Agents | GitLab tabs): ↑↓ move, → detail, enter go there, space next attention, tab switch, / filter, ? actions & keys, q quit
   sb cost [--today|--all] [--top N] [--json]
                               estimated cost per session from the transcripts (list prices), today and all time
   sb report [--day YYYY-MM-DD] [--json]
@@ -37,7 +37,9 @@ export async function runLot2(cmd: string, args: string[], adapter: TerminalAdap
           rows: Number(flag(args, '--rows') ?? 40) || 40,
           peek: args.includes('--peek'),
           group: group === 'project' ? 'project' : group === 'state' ? 'state' : undefined,
-          color: args.includes('--color'),
+          tab: flag(args, '--tab') === 'gitlab' ? 'gitlab' : 'agents',
+          // "--color" alone turns colour on; "--color off" (or false / 0 / never) keeps it off
+          color: args.includes('--color') && !['off', 'false', '0', 'never', 'no'].includes(flag(args, '--color') ?? ''),
         });
         console.log(lines.join('\n'));
         return 0;

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
-import { FLEET_QUERY, durationsQuery, fetchFleet, fetchTraceTail } from '../src/gitlab/api.ts';
+import { FLEET_QUERY, durationsQuery, fetchFleet, fetchTraceTail, fleetFailureStatus } from '../src/gitlab/api.ts';
 import { glabGraphql, glabRest, refusal, splitHeaders } from '../src/gitlab/glab.ts';
 import type { CliResult, RunCli } from '../src/project/forge.ts';
 
@@ -83,6 +83,31 @@ test('fetchFleet: a GraphQL answer without data is an error, never a parsed empt
   assert.equal(r.result.status, 'error');
 });
 
+test('fetchFleet: only an HTTP 401 or a parsed errors[] that says so is auth; an unparseable 200 body is an ordinary error', async () => {
+  const fleet = (stdout: string) => fetchFleet({ run: fake(() => ({ code: 0, stdout, stderr: '' })).run, bin: '/x/glab' }, T);
+  // the false "gl auth!": an HTML page that merely mentions a token
+  const html = await fleet(http(200, '<html><meta name="csrf-token" content="x"><input name="x-csrf-token"> please authenticate</html>'));
+  assert.equal(html.value, null);
+  assert.equal(html.result.status, 'error', 'an unparseable body is never auth, whatever words it contains');
+  assert.equal((await fleet(http(200, 'x-csrf-token'))).result.status, 'error');
+  assert.equal((await fleet(http(200, '{"data":{"currentUser":null},"note":"token"}'))).result.status, 'error', 'parsed, but no errors[] message says auth');
+  for (const message of ['401 Unauthorized', 'Unauthorised request', 'Invalid token', 'invalid token: expired', 'Authentication required']) {
+    const r = await fleet(http(200, JSON.stringify({ errors: [{ message }] })));
+    assert.equal(r.result.status, 'auth', message);
+  }
+  assert.equal((await fleet(http(200, JSON.stringify({ errors: [{ message: 'Field "x" doesn\'t exist on type "Token"' }] })))).result.status, 'error', 'an errors[] message that only mentions a token');
+  assert.equal(fleetFailureStatus(401, []), 'auth');
+  assert.equal(fleetFailureStatus(200, ['boom']), 'error');
+  assert.equal(fleetFailureStatus(null, []), 'error');
+});
+
+test('fetchFleet: a real 401 stays auth (the poller holds off and never probes again)', async () => {
+  const r = await fetchFleet({ run: fake(() => ({ code: 1, stdout: http(401, '{"message":"401 Unauthorized"}'), stderr: '' })).run, bin: '/x/glab' }, T);
+  assert.equal(r.value, null);
+  assert.equal(r.result.status, 'auth');
+  assert.equal(r.result.httpStatus, 401);
+});
+
 test('fetchTraceTail returns plain text through the tail cleaner', async () => {
   const run = fake(() => ({ code: 0, stdout: http(200, '\x1b[31mred\x1b[0m\nsection_start:1:step_script\r\x1b[0Kdone token=abc\n'), stderr: '' })).run;
   const r = await fetchTraceTail('g/p', 5, { run, bin: '/x/glab' });
@@ -114,4 +139,12 @@ test('GraphQL mutations and subscriptions are refused always, but only as operat
   assert.deepEqual(f.calls, []);
   const r = await glabGraphql(durationsQuery('g/mutation', ['feat/mutation-x']), { run: fake(() => ({ code: 0, stdout: http(200, '{"data":{"project":{}}}'), stderr: '' })).run, bin: '/x/glab' });
   assert.equal(r.status, 'ok');
+});
+
+test('splitHeaders skips notices glab prints before the status line (glab 1.102 NO_PROMPT deprecation)', () => {
+  const out = 'DEPRECATION WARNING: The environment variable NO_PROMPT has been deprecated.\nHTTP/2.0 200 OK\r\nContent-Type: application/json\r\n\r\n{"data":{"currentUser":{"username":"u"}}}';
+  const r = splitHeaders(out);
+  assert.equal(r.httpStatus, 200);
+  assert.equal(r.headers['content-type'], 'application/json');
+  assert.deepEqual(JSON.parse(r.body), { data: { currentUser: { username: 'u' } } });
 });

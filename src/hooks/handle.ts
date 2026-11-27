@@ -2,11 +2,13 @@ import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { autoTitle, mergeHookOutput, phasedTitle, readNameSource, sessionStartTitleOutput, wantsAutoTitle, type PhasePrefix } from '../autoname.ts';
+import { consumePending, displayName, spawnAutoName, wantsHaikuName, type AutoNameJob } from '../rename.ts';
 import { loadConfig, phaseConfigFor, type Config } from '../config.ts';
 import { applyPhase, type PhaseDeps } from '../phase-hook.ts';
 import { branchType } from '../phase.ts';
 import { claudeSessionsDir, sbScriptPath } from '../paths.ts';
 import { gitInfoSync, type GitInfo } from '../project/git.ts';
+import { readGitFs } from '../project/gitfs.ts';
 import { findClaudeProcess, pidAlive } from '../proc.ts';
 import { applyEvent, effectiveState } from '../state/machine.ts';
 import type { HookRecord } from '../state/model.ts';
@@ -30,6 +32,8 @@ export interface HookDeps {
   phase?: Omit<PhaseDeps, 'config'>;
   /** A ship command (git push, glab mr create) was seen: wake the GitLab watcher. Replaced in tests. */
   onShip?: (now: number) => void;
+  /** Start the detached Haiku auto-name (autoName "haiku"). Replaced in tests: the default never runs under node --test. */
+  spawnAutoName?: (sessionId: string, job: AutoNameJob) => void;
 }
 
 function defaultSpawnNotify(sessionId: string, since: number): void {
@@ -97,7 +101,7 @@ export function handleHook(eventName: string, stdin: string, opts: { title: bool
     const peek = readRecord(id);
     const needProc = !peek?.pid || !pidAlive(peek.pid) || eventName === 'SessionStart';
     const found = needProc ? (deps.findClaude ?? findClaudeProcess)() : null;
-    const box: { prev: HookRecord | null; rename: string | null } = { prev: null, rename: null };
+    const box: { prev: HookRecord | null; rename: string | null; haiku: AutoNameJob | null } = { prev: null, rename: null, haiku: null };
     const next = updateRecord(id, (prev) => {
       box.prev = prev;
       const n = applyEvent(prev, { name: eventName, payload, now });
@@ -108,8 +112,33 @@ export function handleHook(eventName: string, stdin: string, opts: { title: bool
       // the lifecycle phase: files and caches only, nothing spawned (a due forge refresh starts detached)
       const ph = applyPhase(n, { name: eventName, payload, now }, { canRename: opts.title }, { ...deps.phase, config: deps.config });
       box.rename = ph.rename;
-      return ph.rec;
+      let rec = ph.rec;
+      if (eventName === 'UserPromptSubmit' && opts.title) {
+        const cfg = deps.config ?? loadConfig();
+        // a name chosen in the dashboard (or by Haiku) waits for this prompt: it replaces whatever the phase update would have renamed
+        const pending = consumePending(rec, phaseConfigFor(cfg, null).enabled);
+        if (pending) {
+          rec = pending.rec;
+          box.rename = pending.title;
+        } else if (cfg.autoName === 'haiku' && !rec.haikuTriedAt && typeof payload.prompt === 'string') {
+          const facts = { rec, title: typeof payload.session_title === 'string' ? payload.session_title : null, nameSource: readNameSource(rec.pid), prompt: payload.prompt };
+          if (wantsHaikuName(cfg, facts)) {
+            rec = { ...rec, haikuTriedAt: now };
+            box.haiku = { prompt: payload.prompt, branch: null };
+          }
+        }
+      }
+      return rec;
     }) as HookRecord;
+    // one background call, never awaited: the name reaches Claude Code at the next prompt
+    if (box.haiku) {
+      try {
+        box.haiku.branch = (deps.phase?.gitFs ?? readGitFs)(next.cwd)?.branch ?? null;
+      } catch {
+        /* the branch only sharpens the name */
+      }
+      (deps.spawnAutoName ?? spawnAutoName)(id, box.haiku);
+    }
     const prev = box.prev;
     const phaseChanged = prev?.phase !== next.phase || prev?.phaseEmoji !== next.phaseEmoji;
 
@@ -128,8 +157,10 @@ export function handleHook(eventName: string, stdin: string, opts: { title: bool
 
     if (opts.title) {
       const named = eventName === 'SessionStart' ? autoName(payload, next, deps) : null;
+      // remember what the branch name was: it tells an automatic name from one the user typed, when the Haiku auto-name decides
+      if (named) updateRecord(id, (r) => (r ? { ...r, branchTitle: named.base } : null));
       const renamed = box.rename ? JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', sessionTitle: box.rename } }) : null;
-      const seq = titleSequence(next, next.name ?? procName(next) ?? named?.title ?? (next.cwd.split('/').pop() || 'claude'), !!opts.own);
+      const seq = titleSequence(next, displayName(next) ?? procName(next) ?? named?.title ?? (next.cwd.split('/').pop() || 'claude'), !!opts.own);
       return mergeHookOutput(seq ? JSON.stringify({ terminalSequence: seq }) : null, named?.output ?? renamed);
     }
     return null;
@@ -140,7 +171,8 @@ export function handleHook(eventName: string, stdin: string, opts: { title: bool
 }
 
 /** SessionStart only: the sessionTitle an unnamed session gets from its worktree or branch (and that title, for the tab). */
-function autoName(payload: Record<string, any>, rec: HookRecord, deps: HookDeps): { title: string; output: string } | null {
+function autoName(payload: Record<string, any>, rec: HookRecord, deps: HookDeps): { title: string; output: string; base: string } | null {
+  if (rec.nameBy === 'user') return null; // chosen in the dashboard: never overwritten
   const cfg = deps.config ?? loadConfig();
   const nameSource = readNameSource(rec.pid);
   if (!wantsAutoTitle(payload, cfg, nameSource)) return null;
@@ -149,7 +181,7 @@ function autoName(payload: Record<string, any>, rec: HookRecord, deps: HookDeps)
   const phase: PhasePrefix | null = pc.enabled && rec.phaseEmoji ? { emoji: rec.phaseEmoji, label: branchType(pc, git?.branch ?? null)?.label ?? null } : null;
   const output = sessionStartTitleOutput(payload, git, cfg, nameSource, phase);
   const base = autoTitle(git);
-  return output && base ? { title: phasedTitle(base, phase), output } : null;
+  return output && base ? { title: phasedTitle(base, phase), output, base } : null;
 }
 
 /** Read all of stdin with a safety timeout (a hook without input must not hang). */

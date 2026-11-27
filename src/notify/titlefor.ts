@@ -6,6 +6,7 @@ import type { HookRecord } from '../state/model.ts';
 
 /** Best display name without a terminal round trip: the hook's session title, Claude's own name for the process, else the folder. */
 export function claudeTitleFor(rec: HookRecord): string {
+  if (rec.pendingName?.name) return rec.pendingName.name;
   if (rec.name) return rec.name;
   if (rec.pid) {
     try {

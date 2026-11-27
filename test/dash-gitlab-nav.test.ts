@@ -4,9 +4,9 @@ import { afterEach, beforeEach, test } from 'node:test';
 import type { Session } from '../src/state/model.ts';
 import { buildRow, layoutItems, selectableRows, type DashRow } from '../src/dash/view.ts';
 import { DASH_DEFAULTS } from '../src/dash/settings.ts';
-import { ensureSelection, initialUi, reduceDash, type UiState } from '../src/dash/keys.ts';
+import { ensureSelection, initialUi, reduceDash, runCmd, toCtx, type Cmd, type UiState, type Key } from '../src/dash/keys.ts';
 import { renderDashboard, type LayoutInput } from '../src/dash/layout.ts';
-import { glLink, glTargets, type GlTarget } from '../src/dash/gltarget.ts';
+import { glLink, tabTargets, type GlTarget } from '../src/dash/gltarget.ts';
 import { glPeek, type GlPeek } from '../src/dash/glpeek.ts';
 import { DEFAULT_GITLAB } from '../src/config.ts';
 import { mergeReport, writeFleetCache, writeJobs, writeThreads } from '../src/gitlab/cache.ts';
@@ -15,7 +15,6 @@ import { patchBeyond, writeTodos } from '../src/gitlab/lot3-cache.ts';
 import { parseFleet, parseJobs, parseMasterPipelines, parseTestReport, parseTodos, parseTrains } from '../src/gitlab/parse.ts';
 import type { GitlabProject } from '../src/gitlab/projects.ts';
 import type { Fleet } from '../src/gitlab/types.ts';
-import type { Key } from '../src/picker.ts';
 import { cleanup, tempDir } from './helpers.ts';
 
 const NOW = Date.parse('2026-11-26T15:50:00Z');
@@ -65,105 +64,139 @@ const keysOf = (gl: GlTarget[]) => gl.map((t) => t.key);
 
 /* ---------- the cursor ---------- */
 
-test('gitlab nav: glTargets keeps the lines that have an item behind them, in order, and none when the section is not drawn', () => {
-  const gl = glTargets(lines(), 30);
+const onTab = (gl: GlTarget[], glSel: string | null = null): UiState => ({ ...ensureSelection(initialUi(), order(), 0, gl), tab: 'gitlab', glSel });
+
+test('gitlab nav: tabTargets keeps every line that has an item behind them, in order, with no cap', () => {
+  const gl = tabTargets(lines());
   assert.deepEqual(keysOf(gl), ['master:' + PROJECT, 'manual:' + PROJECT, 'todo:813113486', 'mr:' + PROJECT + '!219']);
   assert.equal(gl[2].url, 'https://gitlab.com/t/9661');
-  assert.deepEqual(glTargets(lines(), 11), [], 'below 12 terminal rows the section is dropped: nothing to select');
-  assert.deepEqual(glTargets(undefined, 30), []);
+  assert.deepEqual(tabTargets(undefined), []);
+  assert.deepEqual(tabTargets([]), []);
   const many: SectionLine[] = Array.from({ length: 12 }, (_, i) => ({ text: 'stale: !' + i, url: 'https://x/' + i, ref: { kind: 'mr' as const, id: 'p!' + i } }));
-  assert.equal(glTargets(many, 30).length, 8, 'only the lines the section can show');
+  assert.equal(tabTargets(many).length, 12, 'the tab shows every line');
 });
 
-test('gitlab nav: the cursor continues past the last session into the GitLab lines, skips the information-only ones, and comes back', () => {
-  const gl = glTargets(lines(), 30);
+test('gitlab nav: the Agents cursor never walks into the GitLab lines; tab switches, and the GitLab cursor skips information-only lines', () => {
+  const gl = tabTargets(lines());
   let ui: UiState = ensureSelection(initialUi(), order(), 0, gl);
   assert.equal(ui.selectedId, 'id-1');
-  assert.equal(ui.glSel, null);
-  ui = press(ui, gl, 'j', 'j').ui;
-  assert.equal(ui.selectedId, 'id-3');
-  assert.equal(ui.glSel, null);
-  const seen: Array<string | null> = [];
-  for (let i = 0; i < 4; i++) {
+  ui = press(ui, gl, 'j', 'j', 'j', 'j', { t: 'down' }).ui;
+  assert.equal(ui.selectedId, 'id-3', 'clamped at the last session');
+  assert.equal(ui.tab, 'agents');
+  assert.equal(ui.glSel, ensureSelection(initialUi(), order(), 0, gl).glSel, 'the GitLab cursor did not move');
+  ui = press(ui, gl, { t: 'tab' }).ui;
+  assert.equal(ui.tab, 'gitlab');
+  assert.equal(ui.selectedId, 'id-3', 'the session cursor stays where it was');
+  const start = ui.glSel;
+  assert.equal(start, 'master:' + PROJECT, 'the first line');
+  const seen: Array<string | null> = [start];
+  for (let i = 0; i < 3; i++) {
     ui = press(ui, gl, { t: 'down' }).ui;
     seen.push(ui.glSel);
   }
   assert.deepEqual(seen, keysOf(gl), 'one press per actionable line: the deploys line and the token warning are skipped');
   ui = press(ui, gl, { t: 'down' }).ui;
   assert.equal(ui.glSel, 'mr:' + PROJECT + '!219', 'clamped at the last line');
-  ui = press(ui, gl, 'k', 'k', 'k').ui;
-  assert.equal(ui.glSel, 'master:' + PROJECT);
-  ui = press(ui, gl, { t: 'up' }).ui;
-  assert.equal(ui.glSel, null, 'back on the sessions');
-  assert.equal(ui.selectedId, 'id-3', 'at the last one');
-  ui = press(ui, gl, 'k', 'k', 'k', 'k').ui;
-  assert.equal(ui.selectedId, 'id-1', 'clamped at the top');
+  ui = press(ui, gl, 'k', 'k', 'k', 'k', 'k').ui;
+  assert.equal(ui.glSel, 'master:' + PROJECT, 'clamped at the first line');
+  assert.equal(ui.selectedId, 'id-3');
+  ui = press(ui, gl, { t: 'tab' }).ui;
+  assert.equal(ui.tab, 'agents', 'tab again comes back');
+  assert.equal(ui.selectedId, 'id-3');
 });
 
-test('gitlab nav: with no GitLab lines nothing changes, and with no session the cursor lives on the section', () => {
+test('gitlab nav: with no GitLab lines j/k do nothing on the tab; with no session the Agents cursor is empty and the GitLab one lives on', () => {
   let ui: UiState = ensureSelection(initialUi(), order(), 0, []);
   ui = press(ui, [], 'j', 'j', 'j', 'j', 'j').ui;
   assert.deepEqual([ui.selectedId, ui.glSel], ['id-3', null]);
-  const gl = glTargets(lines(), 30);
+  ui = press(ui, [], { t: 'tab' }, 'j', 'k').ui;
+  assert.deepEqual([ui.tab, ui.glSel], ['gitlab', null]);
+  const gl = tabTargets(lines());
   const alone = ensureSelection(initialUi(), [], 0, gl);
+  assert.equal(alone.selectedId, null);
   assert.equal(alone.glSel, 'master:' + PROJECT);
-  const r = reduceDash(alone, ch('j'), [], NOW, gl);
+  const r = reduceDash({ ...alone, tab: 'gitlab' }, ch('j'), [], NOW, gl);
   assert.equal(r.ui.glSel, 'manual:' + PROJECT);
   assert.equal(reduceDash(r.ui, ch('k'), [], NOW, gl).ui.glSel, 'master:' + PROJECT);
 });
 
-test('gitlab nav: a selection on a line that vanished moves to the nearest remaining line, then back to the sessions', () => {
-  const gl = glTargets(lines(), 30);
+test('gitlab nav: a selection on a line or a row that vanished moves to the nearest remaining one', () => {
+  const gl = tabTargets(lines());
   const onTodo: UiState = { ...ensureSelection(initialUi(), order(), 0, gl), selectedId: 'id-3', glSel: 'todo:813113486' };
   assert.equal(ensureSelection(onTodo, order(), 0, gl, 2), onTodo, 'a line that is still there keeps the cursor');
-  const shrunk = glTargets(lines().slice(0, 2), 30);
+  const shrunk = tabTargets(lines().slice(0, 2));
   const clamped = ensureSelection(onTodo, order(), 2, shrunk, 2);
-  assert.equal(clamped.glSel, 'manual:' + PROJECT, 'the section lost its last lines: the cursor clamps to the new last one');
+  assert.equal(clamped.glSel, 'manual:' + PROJECT, 'the tab lost its last lines: the cursor clamps to the new last one');
   assert.equal(clamped.selectedId, 'id-3');
   const gone = ensureSelection(onTodo, order(), 2, [], 2);
-  assert.equal(gone.glSel, null, 'no GitLab line left: back on the session row');
+  assert.equal(gone.glSel, null, 'no GitLab line left');
   assert.equal(gone.selectedId, 'id-3');
-  const hidden = ensureSelection(onTodo, order(), 2, glTargets(lines(), 8), 2);
-  assert.equal(hidden.glSel, null, 'a terminal too short to draw the section also gives the cursor back');
+  // the Agents cursor is kept within nav (it can stand on a fold), not within the rows
+  assert.equal(ensureSelection({ ...onTodo, selectedId: 'fold:IDLE' }, order(), 0, gl, 0, ['id-1', 'fold:IDLE']).selectedId, 'fold:IDLE');
+  assert.equal(ensureSelection({ ...onTodo, selectedId: 'id-3' }, order(), 5, gl, 2, ['id-1', 'fold:IDLE']).selectedId, 'fold:IDLE', 'a row folded away: the same place in nav');
 });
 
 /* ---------- keys on a GitLab line ---------- */
 
-test('gitlab nav: on a GitLab line enter and o open its url, y copies it, space peeks, digits still jump to sessions', () => {
-  const gl = glTargets(lines(), 30);
-  const onTodo: UiState = { ...ensureSelection(initialUi(), order(), 0, gl), selectedId: 'id-3', glSel: 'todo:813113486' };
+test('gitlab nav: on the GitLab tab enter and o open a line\'s url, y copies it, space goes to the queue, digits still focus a session', () => {
+  const gl = tabTargets(lines());
+  const onTodo = onTab(gl, 'todo:813113486');
   const want = (kind: 'open' | 'copy-url') => ({ t: 'gl-link', kind, url: 'https://gitlab.com/t/9661', label: 'todo !9661' });
   const act = (k: string | Key) => press(onTodo, gl, k).action;
   assert.deepEqual(act({ t: 'enter' }), want('open'));
   assert.deepEqual(act('o'), want('open'));
   assert.deepEqual(act('y'), want('copy-url'));
-  const peek = press(onTodo, gl, ' ');
-  assert.equal(peek.ui.peek, true);
-  assert.equal(peek.ui.glSel, 'todo:813113486', 'the cursor stays on the line');
-  assert.deepEqual(act('2'), { t: 'focus', id: 'id-2' });
+  const space = press(onTodo, gl, ' ');
+  assert.equal(space.ui.flash, 'nothing waiting', 'space no longer peeks; with an empty queue it says so');
+  assert.equal(space.ui.glSel, 'todo:813113486', 'the cursor stays on the line');
+  assert.equal(space.action, null);
+  const digit = press(onTodo, gl, '2');
+  assert.deepEqual(digit.action, { t: 'focus', id: 'id-2' });
+  assert.equal(digit.ui.tab, 'agents', 'a digit goes back to the Agents tab');
+  assert.equal(digit.ui.selectedId, 'id-2');
   // a line without a url: enter says so and does nothing
-  const noUrl = glTargets([{ text: 'x', ref: { kind: 'master', id: 'a/b' } }], 30);
-  const r = press({ ...onTodo, glSel: noUrl[0].key }, noUrl, { t: 'enter' });
+  const noUrl = tabTargets([{ text: 'x', ref: { kind: 'master', id: 'a/b' } }]);
+  const r = press(onTab(noUrl, noUrl[0].key), noUrl, { t: 'enter' });
   assert.equal(r.action, null);
   assert.match(r.ui.flash ?? '', /no link/);
   // global keys still work
-  assert.deepEqual(press(onTodo, gl, 'q').action, { t: 'quiet' });
+  assert.deepEqual(press(onTodo, gl, 'q').action, { t: 'quit' }, 'q quits');
   assert.equal(press(onTodo, gl, 'g').ui.group, 'project');
   assert.deepEqual(press(onTodo, gl, { t: 'cancel' }).action, { t: 'quit' });
+  assert.equal(press(onTodo, gl, { t: 'esc' }).action, null, 'a lone Esc is back, not quit');
 });
 
 test('gitlab nav: session-only keys do nothing on a GitLab line but say so, writes on or off, and open no prompt', () => {
-  const gl = glTargets(lines(), 30);
+  const gl = tabTargets(lines());
   for (const writeActions of [false, true]) {
-    const onGl: UiState = { ...ensureSelection(initialUi(), order(), 0, gl), selectedId: 'id-3', glSel: 'mr:' + PROJECT + '!219', writeActions };
-    for (const k of ['p', 'a', 's', 'm', 'c', 'r', 'M', 'z', 'Z', 'd', 'R', 'l', 'L', 't']) {
+    const onGl: UiState = { ...onTab(gl, 'mr:' + PROJECT + '!219'), selectedId: 'id-3', writeActions };
+    for (const k of ['p', 's', 'm', 'c', 'M', 'z', 'Z', 'R', 't']) {
       const r = press(onGl, gl, k);
       assert.equal(r.action, null, k + ' returns no action');
       assert.equal(r.ui.prompt, null, k + ' opens no prompt');
       assert.equal(r.ui.glSel, 'mr:' + PROJECT + '!219', k + ' leaves the cursor');
-      assert.match(r.ui.flash ?? '', /sessions/, k + ' says why');
+      assert.equal(r.ui.flash, k + ': sessions only, not a GitLab line', k + ' says why');
+    }
+    // the actions that moved to the ? menu: a press points there, and the menu of this tab does not offer them
+    for (const k of ['a', 'd', 'r', 'L']) {
+      const r = press(onGl, gl, k);
+      assert.equal(r.action, null, k);
+      assert.equal(r.ui.prompt, null, k);
+      assert.match(r.ui.flash ?? '', /is in the \? menu now$/, k);
+    }
+    // reached by the command itself (what a menu entry runs), they still refuse here
+    const cmds: Cmd[] = ['archive', 'ci:retry', 'write:draft', 'write:label-add', 'write:label-remove'];
+    for (const cmd of cmds) {
+      const r = runCmd(cmd, onGl, toCtx(order(), gl), null);
+      assert.equal(r.action, null, cmd);
+      assert.equal(r.ui.prompt, null, cmd);
+      assert.equal(r.ui.flash, cmd + ': sessions only, not a GitLab line', cmd);
       assert.ok((r.ui.flash ?? '').length < 60, 'a short flash');
     }
+    // l is "into detail" on any tab
+    const l = press(onGl, gl, 'l');
+    assert.equal(l.ui.focus, 'detail');
+    assert.equal(l.ui.prompt, null);
   }
   // the same keys on a session row still act
   const onSession = ensureSelection(initialUi(), order(), 0, gl);
@@ -188,42 +221,47 @@ function frame(gl: SectionLine[], ui: Partial<UiState>, rowsN = 30, extra: Parti
   return renderDashboard(inp, { ...ensureSelection(initialUi(), order(), 0), ...ui }, { cols: 110, rows: rowsN }, false);
 }
 
-test('gitlab nav: the marker moves to the selected section line and leaves the session; the footer says what the keys do there', () => {
+test('gitlab nav: the marker is on the selected line of the GitLab tab and leaves the sessions; the footer says what the keys do there', () => {
   const sessionFrame = frame(lines(), {});
-  assert.ok(sessionFrame.some((l) => l.startsWith('▸ 1 ') || /^▸\s*1 /.test(l)));
-  assert.ok(sessionFrame.at(-1)!.includes('↑↓'), 'the footer tells that the arrows reach the GitLab lines');
-  const f = frame(lines(), { glSel: 'todo:813113486' });
+  assert.ok(sessionFrame.some((l) => /^ ▸ 1 /.test(l)), 'the Agents tab marks the selected session');
+  assert.ok(!sessionFrame.some((l) => l.includes('todo: !9661')), 'and shows no GitLab line');
+  assert.doesNotMatch(sessionFrame.at(-1)!, /o open/, 'a session without a merge request offers no item key');
+  const f = frame(lines(), { tab: 'gitlab', glSel: 'todo:813113486' });
   assert.equal(f.filter((l) => l.includes('▸')).length, 1, 'one marker on screen');
   const marked = f.find((l) => l.includes('▸'))!;
-  assert.match(marked, /▸ todo: !9661/);
+  assert.match(marked, /^ ▸ todo: !9661/);
+  assert.ok(!f.some((l) => /^ ?▸ +1 /.test(l)), 'no marker left on a session');
   const footer = f.at(-1)!;
-  assert.match(footer, /enter\/o open/);
-  assert.match(footer, /y copy url/);
-  assert.match(footer, /space peek/);
-  assert.doesNotMatch(footer, /p pin|a archive|z\/Z snooze/, 'no hint for a key that refuses');
-  assert.ok(!frame([], {}).at(-1)!.includes('↑↓'), 'no GitLab line, no hint');
+  assert.match(footer, /^ o open {2}y copy url +space next {2}\? actions {2}q quit/);
+  assert.doesNotMatch(footer, /p pin|a archive|z\/Z snooze|s brief/, 'no hint for a key that refuses');
+  const noUrl = frame([{ text: 'x', ref: { kind: 'master', id: 'a/b' } }], { tab: 'gitlab', glSel: 'master:a/b' }).at(-1)!;
+  assert.doesNotMatch(noUrl, /open|copy url/, 'a line with no url offers no item key');
 });
 
-test('gitlab nav: a short terminal scrolls the section so the selected line stays on screen', () => {
-  const many: SectionLine[] = Array.from({ length: 8 }, (_, i) => ({ text: 'stale: !' + (100 + i), url: 'https://x/' + i, ref: { kind: 'mr' as const, id: 'p!' + (100 + i) } }));
-  for (const sel of ['mr:p!100', 'mr:p!103', 'mr:p!107']) {
-    const f = frame(many, { glSel: sel }, 14);
+test('gitlab nav: a short terminal scrolls the GitLab list so the selected line stays on screen', () => {
+  const many: SectionLine[] = Array.from({ length: 30 }, (_, i) => ({ text: 'stale: !' + (100 + i), url: 'https://x/' + i, ref: { kind: 'mr' as const, id: 'p!' + (100 + i) } }));
+  for (const sel of ['mr:p!100', 'mr:p!113', 'mr:p!129']) {
+    const f = frame(many, { tab: 'gitlab', glSel: sel }, 14);
     assert.ok(f.length <= 14);
     const marked = f.filter((l) => l.includes('▸'));
     assert.equal(marked.length, 1, sel);
-    assert.match(marked[0], new RegExp('!' + sel.slice(-3) + '$'));
+    assert.match(marked[0], new RegExp('^ ▸ stale: !' + sel.slice(-3) + ' '));
   }
 });
 
-test('gitlab nav: the peek panel shows the selected GitLab line\'s details instead of a transcript', () => {
+test('gitlab nav: the detail pane shows the selected GitLab line\'s details on its tab, and the session\'s on the other', () => {
   const peek: GlPeek = { title: 'todo !9661', lines: [{ text: 'action: directly addressed' }, { text: 'body not fetched yet', dim: true }] };
-  const f = frame(lines(), { glSel: 'todo:813113486', peek: true }, 30, { glPeek: peek });
-  const at = f.findIndex((l) => l.includes('peek: todo !9661'));
+  const f = frame(lines(), { tab: 'gitlab', glSel: 'todo:813113486' }, 30, { glPeek: peek });
+  const at = f.findIndex((l) => l.includes('todo !9661'));
   assert.ok(at > 0);
+  assert.ok(f[at].includes('│'), 'beside the list');
   assert.ok(f[at + 1].includes('action: directly addressed'));
   assert.ok(!f.some((l) => l.includes('no transcript')));
-  const closed = frame(lines(), { glSel: 'todo:813113486', peek: false }, 30, { glPeek: peek });
-  assert.ok(!closed.some((l) => l.includes('peek:')));
+  const agents = frame(lines(), { tab: 'agents' }, 30, { glPeek: peek });
+  assert.ok(!agents.some((l) => l.includes('action: directly addressed')), 'the Agents tab shows the session');
+  assert.ok(agents.some((l) => l.includes('no transcript yet')));
+  const none = frame(lines(), { tab: 'gitlab', glSel: 'todo:813113486' }, 30);
+  assert.ok(none.some((l) => l.includes('no GitLab line selected')));
 });
 
 /* ---------- what the peek says ---------- */
@@ -233,7 +271,7 @@ const cfg = { projects: {}, gitlab: { ...DEFAULT_GITLAB, todos: 'all' as const }
 const project: GitlabProject = { root: '/nowhere', projectPath: PROJECT, cfg: {} as GitlabProject['cfg'] };
 const fleetOf = (): Fleet => parseFleet(json('fleet.real.json'), T)!;
 const cacheFleet = (f: Fleet) => writeFleetCache({ fetchedAt: T, status: 'ok', fleet: f, attemptedAt: T, nextAt: T + 30_000, holdUntil: null, consecutiveErrors: 0 });
-const sectionTargets = (f: Fleet | null) => glTargets(gitlabSection(cfg, T, { projects: [project], fleet: f }), 30);
+const sectionTargets = (f: Fleet | null) => tabTargets(gitlabSection(cfg, T, { projects: [project], fleet: f }));
 const target = (gl: GlTarget[], prefix: string) => gl.find((t) => t.key.startsWith(prefix))!;
 const text = (p: GlPeek) => p.lines.map((l) => l.text).join('\n');
 

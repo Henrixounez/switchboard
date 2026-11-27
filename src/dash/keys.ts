@@ -1,21 +1,98 @@
-import { parseKeys, type Key } from '../picker.ts';
+import type { Key as PickerKey } from '../picker.ts';
+import { DEFAULT_PHASES, type PhaseId } from '../config.ts';
 import type { WriteKind } from '../gitlab/write.ts';
 import { WRITES_OFF } from '../gitlab/write.ts';
 import type { CiKey } from '../gitlab/actions.ts';
 import { glLabel, type GlTarget } from './gltarget.ts';
+import { renamePrefill } from '../rename.ts';
+import { landOn, landOnGl, nextInQueue, type AttentionEntry, type Tab } from './cockpit.ts';
+import type { TreeCtx } from './gltab.ts';
 import type { DashRow } from './view.ts';
 
-export { parseKeys };
-export type { Key };
+/** A mouse report (SGR 1006): 0-based cell, `press` is the left button, `other` is any other button, motion or a modified click. */
+export interface MouseKey { t: 'mouse'; kind: 'press' | 'release' | 'wheel-up' | 'wheel-down' | 'other'; x: number; y: number }
+
+/** The dashboard's keys: the picker's, plus ← → tab, a lone Esc told apart from Ctrl-C (cancel), and the mouse. */
+export type Key = PickerKey | { t: 'left' } | { t: 'right' } | { t: 'tab' } | { t: 'esc' } | MouseKey;
+
+/** One SGR mouse report "ESC [ < b ; x ; y M|m" (1-based x, y; m is the release). */
+const SGR_MOUSE = /^\x1b\[<(\d+);(\d+);(\d+)([Mm])/;
+
+/** A mouse report to a key: `b` is the button code, `x`/`y` are 0-based, `up` is a release (SGR "m"). */
+function mouseKey(b: number, x: number, y: number, up: boolean): MouseKey {
+  const at = { x, y };
+  if (b & 64) return { t: 'mouse', kind: (b & 3) === 0 ? 'wheel-up' : (b & 3) === 1 ? 'wheel-down' : 'other', ...at };
+  if (b & 32 || b & 28 || (b & 3) !== 0) return { t: 'mouse', kind: 'other', ...at };
+  return { t: 'mouse', kind: up ? 'release' : 'press', ...at };
+}
+
+/** Legacy X10 report "ESC [ M b x y": three bytes, each offset by 32. Null when a byte was mangled by the utf8 decoding (above 127). */
+function x10Key(s: string): MouseKey | null {
+  const [b, x, y] = [s.charCodeAt(0), s.charCodeAt(1), s.charCodeAt(2)];
+  if (![b, x, y].every((n) => n >= 32 && n < 128)) return null;
+  const cb = b - 32;
+  if ((cb & 67) === 3) return { t: 'mouse', kind: 'release', x: x - 33, y: y - 33 }; // button code 3: some button was let go
+  return mouseKey(cb, x - 33, y - 33, false);
+}
+
+/**
+ * A chunk can end inside an escape sequence (a mouse report, `ESC [`, a lone ESC, an X10 report "ESC [ M" + up to 2 bytes): hold that
+ * tail back and prepend it to the next chunk, or its digits would be typed. A held lone ESC is the Esc key when nothing follows:
+ * the runner flushes it after ESC_FLUSH_MS.
+ */
+export const ESC_FLUSH_MS = 50;
+export function splitPartialMouse(chunk: string): { whole: string; rest: string } {
+  const m = /\x1b(?:\[(?:<[0-9;]*|M[\s\S]{0,2})?)?$/.exec(chunk);
+  return m ? { whole: chunk.slice(0, m.index), rest: m[0] } : { whole: chunk, rest: '' };
+}
+
+/** Split one raw stdin chunk into keys. Esc alone is 'esc'; Ctrl-C / Ctrl-D are 'cancel' (quit). Mouse reports never become 'char'. */
+export function parseKeys(chunk: string): Key[] {
+  const keys: Key[] = [];
+  const arrow: Record<string, Key> = { A: { t: 'up' }, B: { t: 'down' }, C: { t: 'right' }, D: { t: 'left' }, Z: { t: 'tab' } };
+  for (let i = 0; i < chunk.length; i++) {
+    const ch = chunk[i];
+    if (ch === '\x1b') {
+      const n = chunk[i + 1];
+      if (n === '[' && chunk[i + 2] === '<') {
+        const m = SGR_MOUSE.exec(chunk.slice(i, i + 40));
+        if (m) { keys.push(mouseKey(Number(m[1]), Number(m[2]) - 1, Number(m[3]) - 1, m[4] === 'm')); i += m[0].length - 1; continue; }
+      }
+      if (n === '[' && chunk[i + 2] === 'M') {
+        const k = x10Key(chunk.slice(i + 3, i + 6));
+        if (k) keys.push(k);
+        i += Math.min(5, chunk.length - 1 - i); // ESC [ M and the three bytes after it, decoded or not
+        continue;
+      }
+      if ((n === '[' || n === 'O') && arrow[chunk[i + 2] ?? '']) { keys.push(arrow[chunk[i + 2]]); i += 2; continue; }
+      if (n === '[') { i += 2; while (i < chunk.length && !/[A-Za-z~]/.test(chunk[i])) i++; continue; }
+      keys.push({ t: 'esc' });
+    } else if (ch === '\t') keys.push({ t: 'tab' });
+    else if (ch === '\r' || ch === '\n') keys.push({ t: 'enter' });
+    else if (ch === '\x03' || ch === '\x04') keys.push({ t: 'cancel' });
+    else if (ch === '\x7f' || ch === '\b') keys.push({ t: 'backspace' });
+    else if (ch === '\x15') keys.push({ t: 'clear' });
+    else if (ch >= ' ') keys.push({ t: 'char', ch });
+  }
+  return keys;
+}
 
 export interface UiState {
+  tab: Tab;
+  /** 'detail' after → : the detail pane is focused (full width under 100 columns). */
+  focus: 'list' | 'detail';
+  /** Agents tab cursor: a session id, or "fold:IDLE" on a collapsed group. */
   selectedId: string | null;
-  /** Key of the GitLab section line the cursor is on, or null while it is on a session row (selectedId then stays the last session). */
+  /** GitLab tab cursor: the line's key. */
   glSel: string | null;
-  peek: boolean;
   group: 'state' | 'project';
   showArchived: boolean;
-  help: boolean;
+  /** The IDLE group is unfolded (it folds when it has more than IDLE_FOLD_OVER rows). */
+  idleOpen: boolean;
+  /** "/" filter: editing while typing; enter keeps it, esc clears it. */
+  filter: { q: string; editing: boolean } | null;
+  /** The "actions & keys" menu (?): its filter text and the highlighted entry, by command (an index would slide when entries come and go). */
+  menu: { q: string; cmd: Cmd | null } | null;
   digitBuf: string;
   digitAt: number;
   flash: string | null;
@@ -23,9 +100,45 @@ export interface UiState {
   writeActions: boolean;
   /** An open one-line input (reviewer, label, thread number): while set, every key types into it. */
   prompt: Prompt | null;
+  /** The phase picker (e): the session it sets, its filter text and the highlighted entry (a PhaseChoice arg). */
+  picker: PhasePicker | null;
+  /** The picker's entries, from the configured phase emoji; set by the runner before each key. */
+  phases: PhaseChoice[];
+  /** Epoch ms of the last key: the list's order stays frozen FREEZE_MS after it. */
+  lastKeyAt: number;
+  /** Unseen dot baseline: session id to the row signature the user last landed on (or first saw). */
+  known: Record<string, string>;
+  /** First list row on screen: sticky, it moves only when the selection leaves the viewport (set by the runner from the last frame). */
+  listOff: number;
+  /** GitLab tab: the open groups ("grp:reviews") and expanded shards ("<mr key> shard:<base>"). */
+  glOpen?: string[];
+  /** GitLab tab: the job-tree cursor of the selected MR (a tree line key); null = where the tree opens (the failing job). */
+  glTree?: string | null;
 }
 
-export interface Prompt { kind: Exclude<WriteKind, 'draft'>; id: string; label: string; buf: string }
+export interface Prompt { kind: Exclude<WriteKind, 'draft'> | 'rename'; id: string; label: string; buf: string }
+
+export interface PhaseChoice {
+  /** What `sb phase` is given: a phase name or "auto". */
+  arg: string;
+  /** The phase id it resolves to ("pipeline-red" for red); "auto" for the last entry. */
+  id: string;
+  emoji: string;
+  label: string;
+}
+export interface PhasePicker { id: string; q: string; at: string | null }
+
+const PHASE_ORDER: Array<[string, PhaseId]> = [['exploring', 'exploring'], ['building', 'building'], ['harden', 'harden'], ['accept', 'accept'], ['shipping', 'shipping'], ['red', 'pipeline-red'], ['conflicts', 'conflicts'], ['merged', 'merged'], ['parked', 'parked']];
+
+/** The picker's entries: the phases in lifecycle order with their configured emoji, then "auto" (give control back). */
+export function phaseChoices(emoji: Record<PhaseId, string> = DEFAULT_PHASES.emoji): PhaseChoice[] {
+  return [...PHASE_ORDER.map(([arg, id]) => ({ arg, id: id as string, emoji: emoji[id], label: arg })), { arg: 'auto', id: 'auto', emoji: '↺', label: 'auto  (the detected phase again)' }];
+}
+
+export function filterPhases(list: PhaseChoice[], q: string): PhaseChoice[] {
+  const t = q.trim().toLowerCase();
+  return t ? list.filter((p) => p.label.toLowerCase().includes(t) || p.id.includes(t)) : list;
+}
 
 export type Action =
   | { t: 'focus'; id: string }
@@ -38,112 +151,440 @@ export type Action =
   | { t: 'link'; id: string; kind: 'open' | 'copy-url' }
   | { t: 'gl-link'; kind: 'open' | 'copy-url'; url: string; label: string }
   | { t: 'write'; id: string; kind: WriteKind; arg: string | null }
+  | { t: 'phase'; id: string; arg: string }
+  | { t: 'rename'; id: string; name: string }
   | null;
 
 export const DIGIT_WAIT_MS = 700;
 
-/** Keys that act on a session or its merge request: a GitLab line refuses them. */
-const SESSION_ONLY = new Set(['p', 'a', 's', 'm', 'c', 'r', 'M', 'z', 'Z', 'd', 'R', 'l', 'L', 't']);
+/** Everything a key needs from the frame: the Agents list, the GitLab lines and the attention queue. */
+export interface DashCtx {
+  /** Session rows the cursor can stand on, in display order. */
+  order: DashRow[];
+  /** Ids the cursor can stand on in the Agents tab (rows and folds), in display order. */
+  nav: string[];
+  /** Every visible session row (filter and fold ignored): digits and space reach them. */
+  visible: DashRow[];
+  /** The GitLab tab's selectable lines. */
+  gl: GlTarget[];
+  queue: AttentionEntry[];
+  /** The IDLE group would fold (state grouping, more than IDLE_FOLD_OVER idle rows, no filter). */
+  idleFoldable?: boolean;
+  /** The selected GitLab MR's job tree (its selectable lines), when the cursor is on an MR row. */
+  tree?: TreeCtx | null;
+}
 
-const CI_KEYS: Record<string, CiKey> = { s: 'brief', m: 'comments', c: 'classifier', r: 'retry', M: 'merge' };
+/** One command, reached by a key or a menu entry. */
+export type Cmd =
+  | 'focus' | 'phase' | 'rename' | 'pin' | 'archive' | 'show-archived' | 'group' | 'quiet'
+  | 'ci:brief' | 'ci:comments' | 'ci:classifier' | 'ci:retry' | 'ci:merge'
+  | 'snooze:time' | 'snooze:change' | 'open' | 'copy-url'
+  | 'write:draft' | 'write:reviewer' | 'write:label-add' | 'write:label-remove' | 'write:resolve';
+
+/** Direct item keys. The rest of the actions live in the ? menu only. */
+const DIRECT: Record<string, Cmd> = {
+  s: 'ci:brief', m: 'ci:comments', c: 'ci:classifier', M: 'ci:merge',
+  z: 'snooze:time', Z: 'snooze:change', o: 'open', y: 'copy-url',
+  p: 'pin', g: 'group', R: 'write:reviewer', t: 'write:resolve', e: 'phase', n: 'rename',
+};
+/** Keys of the old footer whose action moved to the menu (a, d, r are kept free for allow / deny / reply). */
+const MOVED: Record<string, string> = { a: 'archive', A: 'show archived', d: 'draft', r: 'retry command', L: 'remove label' };
+
+/** Commands that act on a merge request: on the GitLab tab's MR rows they act on the MR itself (id "mr:<key>"). */
+const MR_CMDS = new Set<Cmd>(['ci:brief', 'ci:comments', 'ci:classifier', 'ci:retry', 'ci:merge', 'snooze:time', 'snooze:change', 'write:draft', 'write:reviewer', 'write:label-add', 'write:label-remove', 'write:resolve']);
+
+/** Commands that act on a session or its merge request: a GitLab line refuses them. */
+const SESSION_ONLY = new Set<Cmd>(['phase', 'rename', 'pin', 'archive', 'ci:brief', 'ci:comments', 'ci:classifier', 'ci:retry', 'ci:merge', 'snooze:time', 'snooze:change', 'write:draft', 'write:reviewer', 'write:label-add', 'write:label-remove', 'write:resolve']);
 
 const PROMPTS: Record<string, { kind: Prompt['kind']; label: string }> = {
-  R: { kind: 'reviewer', label: 'reviewer @' },
-  l: { kind: 'label-add', label: 'label +' },
-  L: { kind: 'label-remove', label: 'label -' },
-  t: { kind: 'resolve', label: 'thread # (1)' },
+  'write:reviewer': { kind: 'reviewer', label: 'reviewer @' },
+  'write:label-add': { kind: 'label-add', label: 'label +' },
+  'write:label-remove': { kind: 'label-remove', label: 'label -' },
+  'write:resolve': { kind: 'resolve', label: 'thread # (1)' },
 };
 
 export function initialUi(group: 'state' | 'project' = 'state'): UiState {
-  return { selectedId: null, glSel: null, peek: false, group, showArchived: false, help: false, digitBuf: '', digitAt: 0, flash: null, writeActions: false, prompt: null };
+  return { tab: 'agents', focus: 'list', selectedId: null, glSel: null, glOpen: [], glTree: null, group, showArchived: false, idleOpen: false, filter: null, menu: null, digitBuf: '', digitAt: 0, flash: null, writeActions: false, prompt: null, picker: null, phases: phaseChoices(), lastKeyAt: 0, known: {}, listOff: 0 };
+}
+
+/** Old callers pass the row list alone: it is then the whole Agents tab. */
+export function toCtx(c: DashCtx | DashRow[], gl: GlTarget[] = []): DashCtx {
+  return Array.isArray(c) ? { order: c, nav: c.map((r) => r.s.id), visible: c, gl, queue: [] } : c;
 }
 
 /**
- * Keep a selection that exists; when it vanished (archived, ended) stay at the same position. `gl` are the section lines the
- * cursor can stand on: a GitLab line that vanished (the section shrank) moves the cursor to the nearest one still there,
- * and to the session row when none is. With no session at all the cursor lives on the first GitLab line.
+ * Keep a selection that exists; when it vanished (archived, ended, filtered) stay at the same position (`lastIndex` in the
+ * Agents nav, `lastGlIndex` in the GitLab lines). The cursor follows identity: a re-sort moves the line, not the cursor.
  */
-export function ensureSelection(ui: UiState, order: DashRow[], lastIndex: number, gl: GlTarget[] = [], lastGlIndex = 0): UiState {
+export function ensureSelection(ui: UiState, order: DashRow[], lastIndex: number, gl: GlTarget[] = [], lastGlIndex = 0, nav?: string[]): UiState {
   let u = ui;
-  if (u.glSel !== null && !gl.some((t) => t.key === u.glSel)) u = { ...u, glSel: gl.length ? gl[Math.max(0, Math.min(lastGlIndex, gl.length - 1))].key : null };
-  if (order.length === 0) {
-    const want = u.glSel ?? (gl.length ? gl[0].key : null);
-    return u.selectedId === null && want === u.glSel ? u : { ...u, selectedId: null, glSel: want };
+  const ids = nav ?? order.map((r) => r.s.id);
+  if (u.glSel !== null ? !gl.some((t) => t.key === u.glSel) : gl.length > 0) {
+    const want = gl.length ? gl[Math.max(0, Math.min(lastGlIndex, gl.length - 1))].key : null;
+    if (want !== u.glSel) u = { ...u, glSel: want };
   }
-  if (u.selectedId && order.some((r) => r.s.id === u.selectedId)) return u;
-  return { ...u, selectedId: order[Math.max(0, Math.min(lastIndex, order.length - 1))].s.id };
+  if (ids.length === 0) return u.selectedId === null ? u : { ...u, selectedId: null };
+  if (u.selectedId && ids.includes(u.selectedId)) return u;
+  return { ...u, selectedId: ids[Math.max(0, Math.min(lastIndex, ids.length - 1))] };
 }
 
 export interface Reduced { ui: UiState; action: Action }
 
+/** The item keys the footer offers for the selection (at most 3, only those that would do something). */
+export function itemKeys(ui: UiState, ctx: DashCtx): Array<{ key: string; label: string }> {
+  if (ui.tab === 'gitlab') {
+    const t = ctx.gl.find((x) => x.key === ui.glSel);
+    if (t?.mr) return [...(t.mr.red ? [{ key: 's', label: t.mr.agentId ? 'brief → agent' : 'copy brief' }] : []), { key: 'y', label: 'copy url' }, { key: 'o', label: 'open' }].slice(0, 3);
+    if (t?.group) return [{ key: '→', label: 'open' }];
+    return t?.url ? [{ key: 'o', label: 'open' }, { key: 'y', label: 'copy url' }] : [];
+  }
+  const r = ctx.order.find((x) => x.s.id === ui.selectedId);
+  if (!r?.ci) return [];
+  const out: Array<{ key: string; label: string }> = [];
+  if (r.ci.view.red) out.push({ key: 's', label: 'brief' });
+  out.push({ key: 'y', label: 'copy url' }, { key: 'o', label: 'open' });
+  return out.slice(0, 3);
+}
+
+export interface MenuEntry { label: string; key: string | null; cmd: Cmd }
+
+/** Every action for the selection, in the menu's order. Each shows its direct key when it has one. */
+export function menuEntries(ui: UiState, ctx: DashCtx): MenuEntry[] {
+  const out: MenuEntry[] = [];
+  const e = (label: string, cmd: Cmd, key: string | null = null) => out.push({ label, key, cmd });
+  if (ui.tab === 'gitlab') {
+    const t = ctx.gl.find((x) => x.key === ui.glSel);
+    if (t?.mr) {
+      const bang = glLabel(t);
+      const agent = !!t.mr.agentId;
+      e(agent ? "go to its agent's Terminal tab" : 'open ' + bang + ' in the browser (no agent on its branch)', 'focus', 'enter');
+      if (t.mr.red) e('copy the failure brief of ' + bang + (agent ? ' + go to its agent' : ''), 'ci:brief', 's');
+      e('copy the unresolved review comments' + (agent ? ' + go to its agent' : ''), 'ci:comments', 'm');
+      e('copy the ci-failures command', 'ci:classifier', 'c');
+      if (t.mr.retry) e('copy the retry command (the verdict allows one)', 'ci:retry');
+      e('copy the merge command', 'ci:merge', 'M');
+      e(t.mr.snoozed ? 'unsnooze its alerts' : 'snooze its alerts (gitlab.snoozeMinutes)', 'snooze:time', 'z');
+      if (!t.mr.snoozed) e('snooze its alerts until it changes', 'snooze:change', 'Z');
+      e('open ' + bang + ' in the browser' + (ui.focus === 'detail' ? ' (the job under the cursor when it has a link)' : ''), 'open', 'o');
+      e('copy the url of ' + bang, 'copy-url', 'y');
+      const off = ui.writeActions ? '' : '  (gitlab.writeActions off)';
+      e('toggle draft' + off, 'write:draft');
+      e('add a reviewer' + off, 'write:reviewer', 'R');
+      e('add a label' + off, 'write:label-add');
+      e('remove a label' + off, 'write:label-remove');
+      e('resolve a thread' + off, 'write:resolve', 't');
+    } else if (t?.url) { e('open in the browser', 'open', 'o'); e('copy its url', 'copy-url', 'y'); }
+  } else {
+    const r = ctx.order.find((x) => x.s.id === ui.selectedId);
+    if (r) {
+      e('go to its Terminal tab', 'focus', 'enter');
+      e('set phase… (exploring, building, harden … auto)', 'phase', 'e');
+      e('rename… (Claude Code picks it up on your next prompt)', 'rename', 'n');
+      e(r.pinned ? 'unpin' : 'pin (stays on top)', 'pin', 'p');
+      e(r.archived ? 'unarchive' : 'archive (a session that needs you still shows)', 'archive');
+      if (r.ci) {
+        const bang = r.ci.view.label;
+        if (r.ci.view.red) e('copy the failure brief of ' + bang + ' + go to its tab', 'ci:brief', 's');
+        e('copy the unresolved review comments + go to its tab', 'ci:comments', 'm');
+        e('copy the ci-failures command', 'ci:classifier', 'c');
+        e('copy the retry command (only when the verdict allows one)', 'ci:retry');
+        e('copy the merge command', 'ci:merge', 'M');
+        e(r.ci.snoozed ? 'unsnooze its alerts' : 'snooze its alerts (gitlab.snoozeMinutes)', 'snooze:time', 'z');
+        if (!r.ci.snoozed) e('snooze its alerts until it changes', 'snooze:change', 'Z');
+        e('open ' + bang + ' in the browser', 'open', 'o');
+        e('copy the url of ' + bang, 'copy-url', 'y');
+        const off = ui.writeActions ? '' : '  (gitlab.writeActions off)';
+        e('toggle draft' + off, 'write:draft');
+        e('add a reviewer' + off, 'write:reviewer', 'R');
+        e('add a label' + off, 'write:label-add');
+        e('remove a label' + off, 'write:label-remove');
+        e('resolve a thread' + off, 'write:resolve', 't');
+      }
+    }
+  }
+  e(ui.showArchived ? 'hide archived sessions' : 'show archived sessions', 'show-archived');
+  e('group by ' + (ui.group === 'state' ? 'project' : 'state'), 'group', 'g');
+  e('quiet mode on / off (only needs-you alerts)', 'quiet');
+  return out;
+}
+
+export function filterMenu(entries: MenuEntry[], q: string): MenuEntry[] {
+  const t = q.trim().toLowerCase();
+  return t ? entries.filter((m) => m.label.toLowerCase().includes(t) || m.key === q.trim()) : entries;
+}
+
 /**
- * Pure key handling. `order` is the selectable rows in display order. j/k/arrows move, Enter focuses, a digit focuses the row
- * with that number (several digits when more than nine rows: it waits DIGIT_WAIT_MS for the next one), Space peeks,
- * g groups, p pins, a archives, A shows archived, q toggles quiet mode, ? help, Esc / Ctrl-C quit.
- * Keys on a row with a merge request: M merge command, z / Z snooze, o / y link, d R l L t write (only when ui.writeActions).
- * The cursor continues past the last session into `gl`, the GitLab section's lines that have an item behind them: there enter / o open
- * the url, y copies it, space peeks, digits still jump to a session, and the session-only keys refuse with a flash.
- * While ui.prompt is open nothing else is a key: digits and j/k are text.
+ * Pure key handling. `ctx` is what the frame shows (old callers may pass the session rows alone, plus the GitLab lines).
+ * Global: ↑↓/jk move · →/l detail (or open a fold) · ←/h back (or fold) · enter go there · space next attention · tab switch
+ * tab · / filter · ? actions & keys · esc back / clear filter / close (no-op at the top) · q and Ctrl-C quit · digits focus a session.
+ * Item keys: s brief · y copy url · o open, plus the shortcuts the menu lists. A menu, a filter being typed or a write prompt
+ * take every key first.
  */
-export function reduceDash(ui: UiState, key: Key, order: DashRow[], now: number, gl: GlTarget[] = []): Reduced {
+export function reduceDash(ui0: UiState, key: Key, ctxIn: DashCtx | DashRow[], now: number, gl: GlTarget[] = []): Reduced {
+  const ctx = toCtx(ctxIn, gl);
+  // the mouse is reduced against the drawn geometry (reduceMouse): as a key it does nothing, and never reaches a prompt or a filter
+  if (key.t === 'mouse') return { ui: ui0, action: null };
+  const ui: UiState = { ...ui0, lastKeyAt: now };
   if (ui.prompt) return promptKey(ui, ui.prompt, key);
+  if (key.t === 'cancel') return { ui, action: { t: 'quit' } };
+  if (ui.menu) return menuKey(ui, ui.menu, key, ctx, now);
+  if (ui.picker) return pickerKey(ui, ui.picker, key);
+  if (ui.filter?.editing) {
+    const f = ui.filter;
+    const set = (q: string): Reduced => ({ ui: { ...ui, flash: null, filter: { q, editing: true } }, action: null });
+    if (key.t === 'esc') return { ui: { ...ui, filter: null, flash: null }, action: null };
+    if (key.t === 'enter') return { ui: { ...ui, filter: f.q.trim() ? { q: f.q, editing: false } : null }, action: null };
+    if (key.t === 'backspace') return set(f.q.slice(0, -1));
+    if (key.t === 'clear') return set('');
+    if (key.t === 'char') return printable(key.ch) ? set(f.q + key.ch) : { ui, action: null };
+    // typing a filter: switching tab or focus would strand it; ↑↓ still move the list cursor (they fall through)
+    if (key.t === 'tab' || key.t === 'left' || key.t === 'right') return { ui, action: null };
+  }
   const cleared: UiState = { ...ui, flash: null, digitBuf: '' };
-  const glIdx = ui.glSel === null ? -1 : gl.findIndex((t) => t.key === ui.glSel);
-  const onGl = glIdx >= 0;
-  const idx = Math.max(0, order.findIndex((r) => r.s.id === ui.selectedId));
-  const sel = onGl ? null : order[idx] ?? null;
-  const tgt = onGl ? gl[glIdx] : null;
-  // one list for the cursor: the sessions, then the GitLab lines
-  const move = (to: number): Reduced => {
-    const total = order.length + gl.length;
-    if (total === 0) return { ui: { ...cleared, selectedId: null, glSel: null }, action: null };
-    const n = Math.max(0, Math.min(to, total - 1));
-    return n < order.length ? { ui: { ...cleared, selectedId: order[n].s.id, glSel: null }, action: null } : { ui: { ...cleared, glSel: gl[n - order.length].key }, action: null };
+  const onGl = ui.tab === 'gitlab';
+  const sel = onGl ? null : ctx.order.find((r) => r.s.id === ui.selectedId) ?? null;
+  const onFold = !onGl && !!ui.selectedId?.startsWith('fold:');
+
+  const move = (delta: number): Reduced => {
+    if (onGl) {
+      if (ui.focus === 'detail' && ctx.tree?.keys.length) {
+        const keys = ctx.tree.keys;
+        const i = Math.max(0, keys.indexOf(treeCursor(ui, ctx) ?? ''));
+        return { ui: { ...cleared, glTree: keys[Math.max(0, Math.min(i + delta, keys.length - 1))] }, action: null };
+      }
+      if (ctx.gl.length === 0) return { ui: cleared, action: null };
+      const i = Math.max(0, ctx.gl.findIndex((t) => t.key === ui.glSel));
+      const t = ctx.gl[Math.max(0, Math.min(i + delta, ctx.gl.length - 1))];
+      return { ui: { ...cleared, glSel: t.key, glTree: t.key === ui.glSel ? ui.glTree : null, known: landOnGl(ui.known, t) }, action: null };
+    }
+    if (ctx.nav.length === 0) return { ui: { ...cleared, selectedId: null }, action: null };
+    const i = Math.max(0, ctx.nav.indexOf(ui.selectedId ?? ''));
+    const id = ctx.nav[Math.max(0, Math.min(i + delta, ctx.nav.length - 1))];
+    return { ui: { ...cleared, selectedId: id, known: landOn(ui.known, ctx.order.find((r) => r.s.id === id)) }, action: null };
   };
-  const at = onGl ? order.length + glIdx : idx;
-  const glLink = (kind: 'open' | 'copy-url'): Reduced => (tgt?.url
-    ? { ui: cleared, action: { t: 'gl-link', kind, url: tgt.url, label: glLabel(tgt) } }
-    : { ui: { ...cleared, flash: 'no link on this line' }, action: null });
+
   switch (key.t) {
-    case 'cancel': return { ui, action: { t: 'quit' } };
-    case 'up': return move(at - 1);
-    case 'down': return move(at + 1);
-    case 'enter': return tgt ? glLink('open') : { ui: cleared, action: sel ? { t: 'focus', id: sel.s.id } : null };
+    case 'esc':
+      if (ui.focus === 'detail') return { ui: { ...cleared, focus: 'list' }, action: null };
+      if (ui.filter && !onGl) return { ui: { ...cleared, filter: null }, action: null };
+      return { ui: cleared, action: null };
+    case 'up': return move(-1);
+    case 'down': return move(1);
+    case 'right': return onGl ? glRight(cleared, ctx) : right(cleared, sel, onFold);
+    case 'left': return onGl ? glLeft(cleared, ctx) : left(cleared, sel, ctx);
+    case 'tab': return { ui: { ...cleared, tab: onGl ? 'agents' : 'gitlab', focus: 'list' }, action: null };
+    case 'enter':
+      if (onFold) return { ui: { ...cleared, idleOpen: true }, action: null };
+      if (onGl) {
+        const t = ctx.gl.find((x) => x.key === ui.glSel);
+        if (t?.group) return { ui: { ...cleared, glOpen: toggle(ui.glOpen, t.group) }, action: null };
+        return runCmd('focus', cleared, ctx, null);
+      }
+      return { ui: { ...cleared, known: landOn(ui.known, sel) }, action: sel ? { t: 'focus', id: sel.s.id } : null };
     case 'backspace':
     case 'clear': return { ui: cleared, action: null };
     case 'char': {
       const ch = key.ch;
-      if (ch === 'j') return move(at + 1);
-      if (ch === 'k') return move(at - 1);
-      if (ch === ' ') return { ui: { ...cleared, peek: !ui.peek }, action: null };
-      if (ch === 'g') return { ui: { ...cleared, group: ui.group === 'state' ? 'project' : 'state' }, action: null };
-      if (ch === 'A') return { ui: { ...cleared, showArchived: !ui.showArchived }, action: null };
-      if (ch === '?') return { ui: { ...cleared, help: !ui.help }, action: null };
-      if (ch === 'q') return { ui: cleared, action: { t: 'quiet' } };
-      if (tgt) {
-        if (ch === 'o') return glLink('open');
-        if (ch === 'y') return glLink('copy-url');
-        if (/^[0-9]$/.test(ch)) return digit(ui, ch, order, now);
-        if (SESSION_ONLY.has(ch)) return { ui: { ...cleared, flash: ch + ': sessions only, not a GitLab line' }, action: null };
-        return { ui: cleared, action: null };
-      }
-      if (ch === 'p') return { ui: cleared, action: sel ? { t: 'pin', id: sel.s.id } : null };
-      if (ch === 'a') return { ui: cleared, action: sel ? { t: 'archive', id: sel.s.id } : null };
-      const ci = CI_KEYS[ch];
-      if (ci) return { ui: cleared, action: sel ? { t: 'ci', id: sel.s.id, kind: ci } : null };
-      const id = sel?.ci ? sel.s.id : null;
-      if (ch === 'z' || ch === 'Z') return { ui: cleared, action: id ? { t: 'snooze', id, mode: ch === 'z' ? 'time' : 'change' } : null };
-      if (ch === 'o' || ch === 'y') return { ui: cleared, action: id ? { t: 'link', id, kind: ch === 'o' ? 'open' : 'copy-url' } : null };
-      if (ch === 'd' || PROMPTS[ch]) {
-        // checked before the row is: a refusal must read the same wherever the cursor is, and no write path may open while the switch is off
-        if (!ui.writeActions) return { ui: { ...cleared, flash: WRITES_OFF }, action: null };
-        if (!id) return { ui: { ...cleared, flash: 'no merge request for this row' }, action: null };
-        if (ch === 'd') return { ui: cleared, action: { t: 'write', id, kind: 'draft', arg: null } };
-        return { ui: { ...cleared, prompt: { ...PROMPTS[ch], id, buf: '' } }, action: null };
-      }
-      if (/^[0-9]$/.test(ch)) return digit(ui, ch, order, now);
+      if (ch === 'j') return move(1);
+      if (ch === 'k') return move(-1);
+      if (ch === 'l') return onGl ? glRight(cleared, ctx) : right(cleared, sel, onFold);
+      if (ch === 'h') return onGl ? glLeft(cleared, ctx) : left(cleared, sel, ctx);
+      if (ch === 'q') return { ui, action: { t: 'quit' } };
+      if (ch === ' ') return nextAttention(cleared, ctx);
+      if (ch === '?') return { ui: { ...cleared, menu: { q: '', cmd: menuEntries(cleared, ctx)[0]?.cmd ?? null } }, action: null };
+      if (ch === '/' && onGl) return { ui: { ...cleared, flash: '/: filters the Agents list only' }, action: null };
+      if (ch === '/') return { ui: { ...cleared, filter: { q: ui.filter?.q ?? '', editing: true } }, action: null };
+      if (/^[0-9]$/.test(ch)) return digit(ui, ch, ctx, now);
+      const cmd = DIRECT[ch];
+      if (cmd) return runCmd(cmd, cleared, ctx, ch);
+      if (MOVED[ch]) return { ui: { ...cleared, flash: ch + ': ' + MOVED[ch] + ' is in the ? menu now' }, action: null };
       return { ui: cleared, action: null };
     }
+  }
+}
+
+const toggle = (list: string[] | undefined, k: string): string[] => ((list ?? []).includes(k) ? (list ?? []).filter((x) => x !== k) : [...(list ?? []), k]);
+const without = (list: string[] | undefined, k: string): string[] => (list ?? []).filter((x) => x !== k);
+
+/** The tree line under the GitLab detail cursor: the one chosen, else where the tree opens (the failing job). */
+export function treeCursor(ui: Pick<UiState, 'glTree'>, ctx: DashCtx): string | null {
+  const t = ctx.tree;
+  if (!t) return null;
+  return ui.glTree && t.keys.includes(ui.glTree) ? ui.glTree : t.initial;
+}
+
+/** → on the GitLab tab: a group opens; an MR row focuses its job tree; in the tree, a shard expands. */
+function glRight(ui: UiState, ctx: DashCtx): Reduced {
+  const t = ctx.gl.find((x) => x.key === ui.glSel);
+  if (t?.group) return { ui: (ui.glOpen ?? []).includes(t.group) ? ui : { ...ui, glOpen: [...(ui.glOpen ?? []), t.group] }, action: null };
+  if (ui.focus === 'detail') {
+    const cur = treeCursor(ui, ctx);
+    if (ctx.tree && cur && ctx.tree.shards.includes(cur)) {
+      const k = ctx.tree.mrKey + ' ' + cur;
+      return { ui: (ui.glOpen ?? []).includes(k) ? ui : { ...ui, glOpen: [...(ui.glOpen ?? []), k], glTree: cur }, action: null };
+    }
+    return { ui, action: null };
+  }
+  return { ui: { ...ui, focus: 'detail', known: landOnGl(ui.known, t) }, action: null };
+}
+
+/** ← on the GitLab tab: in the tree, an expanded shard (or the shard of the job under the cursor) folds, else back to the list; in the list, an open group folds. */
+function glLeft(ui: UiState, ctx: DashCtx): Reduced {
+  if (ui.focus === 'detail') {
+    const cur = treeCursor(ui, ctx);
+    const shard = ctx.tree && cur ? (ctx.tree.shards.includes(cur) ? cur : ctx.tree.parent[cur] ?? null) : null;
+    const k = shard ? ctx.tree!.mrKey + ' ' + shard : null;
+    if (k && (ui.glOpen ?? []).includes(k)) return { ui: { ...ui, glOpen: without(ui.glOpen, k), glTree: shard }, action: null };
+    return { ui: { ...ui, focus: 'list' }, action: null };
+  }
+  const t = ctx.gl.find((x) => x.key === ui.glSel);
+  if (t?.parent) return { ui: { ...ui, glOpen: without(ui.glOpen, t.parent), glSel: t.parent }, action: null };
+  if (t?.group && (ui.glOpen ?? []).includes(t.group)) return { ui: { ...ui, glOpen: without(ui.glOpen, t.group) }, action: null };
+  return { ui, action: null };
+}
+
+function right(ui: UiState, sel: DashRow | null, onFold: boolean): Reduced {
+  if (onFold) return { ui: { ...ui, idleOpen: true }, action: null };
+  return { ui: { ...ui, focus: 'detail', known: landOn(ui.known, sel) }, action: null };
+}
+
+function left(ui: UiState, sel: DashRow | null, ctx: DashCtx): Reduced {
+  if (ui.focus === 'detail') return { ui: { ...ui, focus: 'list' }, action: null };
+  if (ui.tab === 'agents' && ui.idleOpen && ctx.idleFoldable && sel?.s.state === 'idle' && !sel.pinned) return { ui: { ...ui, idleOpen: false, selectedId: 'fold:IDLE' }, action: null };
+  return { ui, action: null };
+}
+
+/** Space: the next entry of the attention queue. A target hidden by the filter or the fold is revealed. */
+function nextAttention(ui: UiState, ctx: DashCtx): Reduced {
+  const e = nextInQueue(ctx.queue, ui.tab, ui.tab === 'agents' ? ui.selectedId : ui.glSel);
+  if (!e) return { ui: { ...ui, flash: 'nothing waiting' }, action: null };
+  const flash = e.tab !== ui.tab ? '→ ' + e.label : null;
+  if (e.tab === 'gitlab') return { ui: { ...ui, tab: 'gitlab', focus: 'list', glSel: e.id, glTree: null, filter: null, flash, known: landOnGl(ui.known, ctx.gl.find((t) => t.key === e.id)) }, action: null };
+  return { ui: reveal({ ...ui, tab: 'agents', flash }, e.id, ctx), action: null };
+}
+
+/** Put the Agents cursor on a session (landing on it): back to the list, clears a filter that hides it, opens the fold it sits in. */
+function reveal(ui: UiState, id: string, ctx: DashCtx): UiState {
+  const row = ctx.visible.find((r) => r.s.id === id) ?? ctx.order.find((r) => r.s.id === id);
+  const hidden = !ctx.nav.includes(id);
+  return {
+    ...ui,
+    tab: 'agents',
+    focus: 'list',
+    selectedId: id,
+    filter: hidden ? null : ui.filter,
+    idleOpen: hidden ? true : ui.idleOpen,
+    known: landOn(ui.known, row),
+  };
+}
+
+/** One command for the selection, from a direct key (`ch`) or the menu (`ch` null). */
+export function runCmd(cmd: Cmd, ui: UiState, ctx: DashCtx, ch: string | null): Reduced {
+  let mrId: string | null = null;
+  if (ui.tab === 'gitlab') {
+    const t = ctx.gl.find((x) => x.key === ui.glSel) ?? null;
+    // enter on an MR: its agent's Terminal tab when a session is on its branch, else the browser
+    if (cmd === 'focus' && t?.mr?.agentId) return { ui: { ...ui, known: landOnGl(ui.known, t) }, action: { t: 'focus', id: t.mr.agentId } };
+    if (cmd === 'open' || cmd === 'copy-url' || cmd === 'focus') {
+      const kind = cmd === 'copy-url' ? 'copy-url' : 'open';
+      // in the job tree, o and y act on the job under the cursor when the watcher has its link
+      const cur = ui.focus === 'detail' && cmd !== 'focus' ? treeCursor(ui, ctx) : null;
+      const jobUrl = cur ? ctx.tree?.urls[cur] : undefined;
+      if (jobUrl && cur) return { ui, action: { t: 'gl-link', kind, url: jobUrl, label: cur.replace(/^job:/, 'job ') } };
+      return t?.url ? { ui: { ...ui, known: landOnGl(ui.known, t) }, action: { t: 'gl-link', kind, url: t.url, label: glLabel(t) } } : { ui: { ...ui, flash: 'no link on this line' }, action: null };
+    }
+    if (t?.mr && MR_CMDS.has(cmd)) mrId = 'mr:' + t.ref.id;
+    else if (SESSION_ONLY.has(cmd)) return { ui: { ...ui, flash: (ch ?? cmd) + ': sessions only, not a GitLab line' }, action: null };
+  }
+  const sel = ui.tab === 'agents' ? ctx.order.find((r) => r.s.id === ui.selectedId) ?? null : null;
+  const id = mrId ?? (sel?.ci ? sel.s.id : null);
+  switch (cmd) {
+    case 'group': return { ui: { ...ui, group: ui.group === 'state' ? 'project' : 'state' }, action: null };
+    case 'show-archived': return { ui: { ...ui, showArchived: !ui.showArchived }, action: null };
+    case 'quiet': return { ui, action: { t: 'quiet' } };
+    case 'focus': return { ui: { ...ui, known: landOn(ui.known, sel) }, action: sel ? { t: 'focus', id: sel.s.id } : null };
+    case 'phase': {
+      if (!sel) return { ui: { ...ui, flash: 'no session selected' }, action: null };
+      const cur = ui.phases.find((p) => p.id === sel.s.phase?.id) ?? ui.phases[0];
+      return { ui: { ...ui, flash: null, picker: { id: sel.s.id, q: '', at: cur?.arg ?? null } }, action: null };
+    }
+    case 'rename': {
+      if (!sel) return { ui: { ...ui, flash: 'no session selected' }, action: null };
+      return { ui: { ...ui, flash: null, prompt: { kind: 'rename', id: sel.s.id, label: 'rename', buf: renamePrefill(sel.s.title) } }, action: null };
+    }
+    case 'pin': return { ui, action: sel ? { t: 'pin', id: sel.s.id } : null };
+    case 'archive': return { ui, action: sel ? { t: 'archive', id: sel.s.id } : null };
+    case 'ci:brief': case 'ci:comments': case 'ci:classifier': case 'ci:retry': case 'ci:merge':
+      return { ui, action: mrId ? { t: 'ci', id: mrId, kind: cmd.slice(3) as CiKey } : sel ? { t: 'ci', id: sel.s.id, kind: cmd.slice(3) as CiKey } : null };
+    case 'snooze:time': case 'snooze:change':
+      return { ui, action: id ? { t: 'snooze', id, mode: cmd === 'snooze:time' ? 'time' : 'change' } : null };
+    case 'open': case 'copy-url':
+      return { ui, action: id ? { t: 'link', id, kind: cmd } : null };
+    case 'write:draft': case 'write:reviewer': case 'write:label-add': case 'write:label-remove': case 'write:resolve':
+      // checked before the row is: a refusal must read the same wherever the cursor is, and no write path may open while the switch is off
+      if (!ui.writeActions) return { ui: { ...ui, flash: WRITES_OFF }, action: null };
+      if (!id) return { ui: { ...ui, flash: 'no merge request for this row' }, action: null };
+      if (cmd === 'write:draft') return { ui, action: { t: 'write', id, kind: 'draft', arg: null } };
+      return { ui: { ...ui, prompt: { ...PROMPTS[cmd], id, buf: '' } }, action: null };
+  }
+}
+
+/**
+ * Every key while the menu is open: arrows move, printable text filters, enter runs the highlighted entry, esc closes. The
+ * highlight is a command, found again in the list each time: when it is gone (the list changed under the cursor) enter only
+ * re-highlights the first entry and runs nothing, so a key never runs an entry other than the one highlighted.
+ */
+function menuKey(ui: UiState, m: { q: string; cmd: Cmd | null }, key: Key, ctx: DashCtx, now: number): Reduced {
+  const entries = menuEntries(ui, ctx);
+  const list = filterMenu(entries, m.q);
+  const at = list.findIndex((e) => e.cmd === m.cmd);
+  const shown = (q: string, cmd: Cmd | null): Reduced => ({ ui: { ...ui, flash: null, menu: { q, cmd } }, action: null });
+  const first = (q: string): Cmd | null => filterMenu(entries, q)[0]?.cmd ?? null;
+  const step = (d: number): Reduced => (list.length === 0 ? shown(m.q, null) : shown(m.q, list[Math.max(0, Math.min((at < 0 ? 0 : at) + d, list.length - 1))].cmd));
+  switch (key.t) {
+    case 'esc': return { ui: { ...ui, menu: null, flash: null }, action: null };
+    case 'up': return step(-1);
+    case 'down': return step(1);
+    case 'backspace': { const q = m.q.slice(0, -1); return shown(q, first(q)); }
+    case 'clear': return shown('', first(''));
+    case 'char': return printable(key.ch) ? shown(m.q + key.ch, first(m.q + key.ch)) : { ui, action: null };
+    case 'enter': {
+      const closed: UiState = { ...ui, menu: null, flash: null };
+      if (list.length === 0) return { ui: closed, action: null };
+      if (at < 0) return shown(m.q, list[0].cmd);
+      return runCmd(list[at].cmd, closed, ctx, null);
+    }
+    default: return { ui, action: null };
+  }
+}
+
+/**
+ * Every key while the phase picker is open: arrows move (j / k too while the filter is empty), printable text filters, enter
+ * sets the highlighted phase, esc closes. Like the menu, enter on a highlight that vanished only re-highlights the first entry.
+ */
+function pickerKey(ui: UiState, p: PhasePicker, key: Key): Reduced {
+  const list = filterPhases(ui.phases, p.q);
+  const at = list.findIndex((e) => e.arg === p.at);
+  const shown = (q: string, cur: string | null): Reduced => ({ ui: { ...ui, flash: null, picker: { ...p, q, at: cur } }, action: null });
+  const first = (q: string): string | null => filterPhases(ui.phases, q)[0]?.arg ?? null;
+  const step = (d: number): Reduced => (list.length === 0 ? shown(p.q, null) : shown(p.q, list[Math.max(0, Math.min((at < 0 ? 0 : at) + d, list.length - 1))].arg));
+  switch (key.t) {
+    case 'esc': return { ui: { ...ui, picker: null, flash: null }, action: null };
+    case 'up': return step(-1);
+    case 'down': return step(1);
+    case 'backspace': { const q = p.q.slice(0, -1); return shown(q, first(q)); }
+    case 'clear': return shown('', first(''));
+    case 'char':
+      if (p.q === '' && key.ch === 'j') return step(1);
+      if (p.q === '' && key.ch === 'k') return step(-1);
+      return printable(key.ch) ? shown(p.q + key.ch, first(p.q + key.ch)) : { ui, action: null };
+    case 'enter': {
+      const closed: UiState = { ...ui, picker: null, flash: null };
+      if (list.length === 0) return { ui: closed, action: null };
+      if (at < 0) return shown(p.q, list[0].arg);
+      return { ui: closed, action: { t: 'phase', id: p.id, arg: list[at].arg } };
+    }
+    default: return { ui, action: null };
   }
 }
 
@@ -153,8 +594,11 @@ const printable = (s: string) => s.length > 0 && [...s].every((c) => c.codePoint
 function promptKey(ui: UiState, p: Prompt, key: Key): Reduced {
   const set = (buf: string): Reduced => ({ ui: { ...ui, flash: null, prompt: { ...p, buf } }, action: null });
   switch (key.t) {
-    case 'cancel': return { ui: { ...ui, prompt: null, flash: null }, action: null };
-    case 'enter': return { ui: { ...ui, prompt: null, flash: null }, action: { t: 'write', id: p.id, kind: p.kind, arg: p.buf } };
+    case 'cancel':
+    case 'esc': return { ui: { ...ui, prompt: null, flash: null }, action: null };
+    case 'enter':
+      if (p.kind === 'rename') return { ui: { ...ui, prompt: null, flash: null }, action: { t: 'rename', id: p.id, name: p.buf } };
+      return { ui: { ...ui, prompt: null, flash: null }, action: { t: 'write', id: p.id, kind: p.kind, arg: p.buf } };
     case 'backspace': return set(p.buf.slice(0, -1));
     case 'clear': return set('');
     case 'char': return printable(key.ch) ? set(p.buf + key.ch) : { ui, action: null };
@@ -162,21 +606,25 @@ function promptKey(ui: UiState, p: Prompt, key: Key): Reduced {
   }
 }
 
-function digit(ui: UiState, ch: string, order: DashRow[], now: number): Reduced {
+/** A digit focuses the session with that number (sb list numbers) and lands the cursor on it; several digits when more than nine. */
+function digit(ui: UiState, ch: string, ctx: DashCtx, now: number): Reduced {
+  const all = ctx.visible.length ? ctx.visible : ctx.order;
   const prev = now - ui.digitAt > DIGIT_WAIT_MS ? '' : ui.digitBuf;
   for (const buf of [prev + ch, ch]) {
     if (buf === '0' || buf.startsWith('0')) continue;
-    const exact = order.find((r) => String(r.s.number) === buf);
-    const longer = order.some((r) => String(r.s.number).startsWith(buf) && String(r.s.number) !== buf);
-    if (exact && !longer) return { ui: { ...ui, digitBuf: '', flash: null }, action: { t: 'focus', id: exact.s.id } };
+    const exact = all.find((r) => String(r.s.number) === buf);
+    const longer = all.some((r) => String(r.s.number).startsWith(buf) && String(r.s.number) !== buf);
+    if (exact && !longer) return { ui: { ...reveal(ui, exact.s.id, ctx), digitBuf: '', flash: null }, action: { t: 'focus', id: exact.s.id } };
     if (exact || longer) return { ui: { ...ui, digitBuf: buf, digitAt: now, flash: null }, action: null };
   }
   return { ui: { ...ui, digitBuf: '', flash: 'no row ' + (prev + ch) }, action: null };
 }
 
 /** The pending digits ran out of time: focus the row they spell, if any. */
-export function commitDigits(ui: UiState, order: DashRow[], now: number): Reduced {
+export function commitDigits(ui: UiState, ctxIn: DashCtx | DashRow[], now: number): Reduced {
   if (!ui.digitBuf || now - ui.digitAt < DIGIT_WAIT_MS) return { ui, action: null };
-  const hit = order.find((r) => String(r.s.number) === ui.digitBuf);
-  return { ui: { ...ui, digitBuf: '' }, action: hit ? { t: 'focus', id: hit.s.id } : null };
+  const ctx = toCtx(ctxIn);
+  const all = ctx.visible.length ? ctx.visible : ctx.order;
+  const hit = all.find((r) => String(r.s.number) === ui.digitBuf);
+  return { ui: hit ? { ...reveal(ui, hit.s.id, ctx), digitBuf: '' } : { ...ui, digitBuf: '' }, action: hit ? { t: 'focus', id: hit.s.id } : null };
 }

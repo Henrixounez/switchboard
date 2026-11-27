@@ -17,6 +17,22 @@ export function stateGlyph(s: Pick<Session, 'state' | 'unseen'>): string {
   }
 }
 
+/**
+ * The dashboard list's glyph: single-width shapes only (the unseen dot and the detail pane say the rest).
+ * ✋ is the one wide glyph; the list measures it and its cell is two columns wide.
+ */
+export function listGlyph(s: Pick<Session, 'state'>): string {
+  switch (s.state) {
+    case 'needs-you': return '✋';
+    case 'working': return '●';
+    case 'done': return '✓';
+    case 'failed':
+    case 'stuck': return '!';
+    case 'ended': return '✗';
+    default: return '○';
+  }
+}
+
 /** The name to show in a row: the phase emoji in front of the name without its own leading emoji. */
 export function displayTitle(s: Pick<Session, 'title' | 'phase'>): string {
   return s.phase ? s.phase.emoji + ' ' + stripLeadingEmoji(s.title) : s.title;

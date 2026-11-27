@@ -213,7 +213,7 @@ export function reconcile(snap: Snapshot, cfg: Config = DEFAULT_CONFIG): Session
 
     const cwd = hook?.cwd || proc?.cwd || agent?.cwd || '';
     const project = shortProject(cwd);
-    const name = hook?.name ?? proc?.name ?? agent?.name ?? null;
+    const name = hook?.pendingName?.name ?? hook?.name ?? proc?.name ?? agent?.name ?? null;
     const unseenByHook = !!hook && (d.state === 'done' || d.state === 'failed') && (hook.seenAt ?? 0) < d.since;
     const tab: TabRef | null = tabInfo
       ? { windowId: tabInfo.windowId, tabIndex: tabInfo.tabIndex, title: tabInfo.title, selected: tabInfo.selected, frontmost: tabInfo.selected && tabInfo.windowFrontmost && tabInfo.appFrontmost }

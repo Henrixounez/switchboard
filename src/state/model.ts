@@ -97,6 +97,8 @@ export interface PhaseData {
   mergedNotified?: boolean;
   /** Epoch ms of the last ship command (git push, glab mr create): the row says it waits for the pipeline. */
   pushedAt?: number;
+  /** Epoch ms of the last source edit in this session: a merged MR older than it is not this work, and it outranks a pipeline started before it. */
+  editedAt?: number;
 }
 
 /** What the hooks persist per session in sessions/<id>.json. Raw facts, no judgement beyond the state machine. */
@@ -131,6 +133,22 @@ export interface HookRecord {
   phaseSince?: number;
   phaseSource?: string;
   phaseData?: PhaseData;
+  /** A name waiting for the session's next UserPromptSubmit (the only moment besides SessionStart a hook can rename): the dashboard's rename, or the Haiku auto-name. */
+  pendingName?: PendingName | null;
+  /** Who chose the current name: the user in the dashboard (never overwritten by auto-naming), or the Haiku auto-name. */
+  nameBy?: 'user' | 'haiku';
+  /** Epoch ms of the one Haiku auto-name attempt of this session. */
+  haikuTriedAt?: number;
+  /** The name SessionStart gave from the worktree or branch (no phase emoji): tells an automatic name from one the user typed. */
+  branchTitle?: string;
+}
+
+export interface PendingName {
+  /** Without the phase emoji: the hook adds it. */
+  name: string;
+  /** true: from Haiku; false: typed by the user. */
+  auto: boolean;
+  at: number;
 }
 
 export interface HookEvent {
