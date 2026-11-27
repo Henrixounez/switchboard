@@ -20,6 +20,8 @@ export interface DashSettings {
   landingTab: 'agents' | 'board' | 'gitlab';
   /** The ACTIONS panel under the list (every action for the selection, clickable). */
   actionsPanel: boolean;
+  /** The TO RESUME group on top of the Agents list and the Board: sessions of the last working day left unfinished. */
+  resumeSection: boolean;
 }
 
 export const DASH_DEFAULTS: DashSettings = {
@@ -33,6 +35,7 @@ export const DASH_DEFAULTS: DashSettings = {
   grouping: 'state',
   landingTab: 'agents',
   actionsPanel: true,
+  resumeSection: true,
 };
 
 export function dashSettings(cfg: Config | (Config & { dashboard?: Partial<DashSettings> }) | undefined): DashSettings {

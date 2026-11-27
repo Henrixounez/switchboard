@@ -102,7 +102,7 @@ export function titleCheck(settings: any): Check | null {
 /** Pure: the doctor line for an Accessibility probe result. */
 export function accessibilityCheck(ax: { ok: boolean; denied: boolean; detail: string }): Check {
   if (ax.ok) return { name: 'Accessibility for new tabs', level: 'ok', detail: ax.detail };
-  return { name: 'Accessibility for new tabs', level: 'warn', detail: ax.detail + (ax.denied ? ' (sb new, search and restore open a window instead of a tab until then)' : '') };
+  return { name: 'Accessibility for new tabs', level: 'warn', detail: ax.detail + (ax.denied ? ' (sb new, search, restore and the dashboard\'s R open a window instead of a tab until then)' : '') };
 }
 
 export async function runDoctor(settingsPath: string = defaultSettingsPath()): Promise<Check[]> {

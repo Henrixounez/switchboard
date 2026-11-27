@@ -9,7 +9,12 @@ import { readAgents, takeSnapshot } from '../gather.ts';
 import { chooseBackend } from '../notify/backend.ts';
 import { blockedWarning } from '../notify/health.ts';
 import { sweepSeen } from '../notify/watch.ts';
-import { isArchived, isPinned, setArchived, setPinned } from '../prefs.ts';
+import { isArchived, isPinned, setArchived, setDismissed, setPinned } from '../prefs.ts';
+import { ResumeReader } from './resume-read.ts';
+import { mrStatus, reopenEntries, type ResumeEntry } from '../history/resume.ts';
+import { markRestored } from '../history/restore.ts';
+import { claudeBin, openTerminalTab } from '../terminal/open-tab.ts';
+import { resumeRow, RESUME_PREFIX } from './resume-view.ts';
 import { reconcile, type AgentRow } from '../reconcile.ts';
 import { formatList } from '../render.ts';
 import type { Session } from '../state/model.ts';
@@ -100,6 +105,9 @@ export class Collector {
   /** GitLab projects with a local checkout (the settings screen's pins), and the settings list they extend. */
   known: KnownProject[] = [];
   defs: SettingDef[] = SETTINGS;
+  /** The TO RESUME group: ended sessions of the last working day that left work (history/resume.ts). */
+  resume: ResumeEntry[] = [];
+  resumeReader = new ResumeReader();
 
   constructor(onInfo: () => void = () => {}) {
     this.info = new InfoCache(30_000, onInfo);
@@ -134,6 +142,26 @@ export class Collector {
     this.channels = readChannels();
     this.seq++;
     this.enrich(now);
+    this.readResume(now);
+  }
+
+  /** The TO RESUME entries (off with dashboard.resumeSection false). Never throws. */
+  readResume(now = Date.now()): void {
+    if (!dashSettings(this.cfg).resumeSection) { this.resume = []; return; }
+    try {
+      let src: Parameters<Collector['shipsOf']>[2] | null = null;
+      const mrs = (id: string) => {
+        const own = this.links.bySession.get(id);
+        if (!own?.length) return [];
+        src ??= { fleet: readFleetCache()?.fleet?.mrs ?? [], merged: readMerged(), beyond: readBeyond() };
+        const rl = rowLinks([...own], src.fleet, src.merged);
+        const ships = this.shipsOf(rl, now, src);
+        return rl.map((l) => mrStatus(l, ships.find((s) => s.key === l.key) ?? null));
+      };
+      this.resume = this.resumeReader.read(now, { liveIds: new Set(this.sessions.map((s) => s.id)), mrs, handoffPath: this.cfg.handoff?.path ?? '.claude/HANDOFF.md' });
+    } catch {
+      this.resume = [];
+    }
   }
 
   /**
@@ -383,17 +411,20 @@ export async function renderOnce(adapter: TerminalAdapter, opts: { cols: number;
   await new Promise((r) => setTimeout(r, 30));
   col.enrich();
   const now = Date.now();
-  let ui: UiState = { ...initialUi(opts.group ?? dashSettings(col.cfg).grouping), tab: opts.tab ?? 'agents', settingDefs: col.defs, ...(opts.settings ? { settings: { at: col.defs[0].id }, settingValues: settingValues(col.cfg, col.defs) } : {}) };
-  const first = buildFrame(col.rows, col.gitlab, ui, now, null, col.glTab);
+  let ui: UiState = { ...initialUi(opts.group ?? dashSettings(col.cfg).grouping), tab: opts.tab ?? 'agents', listRoom: Math.max(1, opts.rows - 3), settingDefs: col.defs, ...(opts.settings ? { settings: { at: col.defs[0].id }, settingValues: settingValues(col.cfg, col.defs) } : {}) };
+  const first = buildFrame(col.rows, col.gitlab, ui, now, null, col.glTab, col.resume);
   ui = ensureSelection({ ...ui, known: observeGl(observeRows(ui.known, first.av.visible), first.ctx.gl) }, first.av.order, 0, first.ctx.gl, 0, first.av.nav);
   const g = opts.gl;
   if (g?.select) {
     const want = g.select;
     const hit = first.ctx.gl.find((t) => t.key === want || t.key === 'mr:' + want || (want.startsWith('!') && t.ref.kind === 'mr' && t.ref.id.endsWith(want)));
     if (hit) ui = { ...ui, tab: 'gitlab', glSel: hit.key };
+    // an Agents line: a TO RESUME row ("res:<id prefix>"), its folded line or a session id
+    const nav = first.av.nav.find((k) => k === want || (want.startsWith(RESUME_PREFIX) && k.startsWith(want)));
+    if (!hit && nav) ui = { ...ui, tab: opts.tab === 'board' ? 'board' : 'agents', selectedId: nav, boardSel: nav.startsWith(RESUME_PREFIX) ? 'b:res:' + nav.slice(RESUME_PREFIX.length) : ui.boardSel };
   }
   // the GitLab selection decides the job tree: build again with it
-  let { av, ctx, glItems } = buildFrame(col.rows, col.gitlab, ui, now, null, col.glTab);
+  let { av, ctx, glItems } = buildFrame(col.rows, col.gitlab, ui, now, null, col.glTab, col.resume);
   let glLog: LogData | null = null;
   if (g?.job && ctx.tree) {
     const key = Object.keys(ctx.tree.jobs ?? {}).find((k) => ctx.tree!.jobs![k].name === g.job) ?? ctx.tree.keys.find((k) => k === 'shard:' + g.job) ?? null;
@@ -406,16 +437,17 @@ export async function renderOnce(adapter: TerminalAdapter, opts: { cols: number;
       ui = { ...ui, glLog: { key: key!, jobId: ref.id, projectPath: ref.projectPath, label: ref.name, follow: ref.status === 'running', top: null, focus: true, search: null } };
       glLog = typeof g.log === 'object' ? g.log : await readLogOnce(ui.glLog!);
     }
-    ({ av, ctx, glItems } = buildFrame(col.rows, col.gitlab, ui, now, null, col.glTab));
+    ({ av, ctx, glItems } = buildFrame(col.rows, col.gitlab, ui, now, null, col.glTab, col.resume));
   }
   // the test count a loaded log shows (94/231) in that job's cell, as the live dashboard does from its log cache
   if (glLog && ui.glLog && col.glTab) {
     const id = ui.glLog.jobId;
     const tp = parseTestProgress(glLog.lines);
     col.glTab = { ...col.glTab, testProgress: (j: number) => (j === id ? tp : null) };
-    ({ av, ctx, glItems } = buildFrame(col.rows, col.gitlab, ui, now, null, col.glTab));
+    ({ av, ctx, glItems } = buildFrame(col.rows, col.gitlab, ui, now, null, col.glTab, col.resume));
   }
-  const row = av.order.find((r) => r.s.id === ui.selectedId) ?? null;
+  const resSel = ui.selectedId?.startsWith(RESUME_PREFIX) ? ctx.resume?.find((e) => RESUME_PREFIX + e.id === ui.selectedId) ?? null : null;
+  const row = av.order.find((r) => r.s.id === ui.selectedId) ?? (resSel ? resumeRow(resSel, now) : null);
   const peek = row ? readPeek(col.paths.get(row.s.id) ?? row.s.transcriptPath) : [];
   const input = { items: av.items, quota: col.quota, warning: col.warning, quiet: col.quiet, now, peek, hiddenArchived: hiddenArchived(col.rows, ui), ciLog: logTail(row?.ci ?? null), gitlab: col.gitlab, glPeek: glOnce(ui, ctx, col), queue: ctx.queue, pending: av.pending, health: col.health, ctx, glTab: glItems && col.glTab ? { items: glItems, data: col.glTab } : null, glLog, glLogRunning: ui.glLog ? logJobRunning(col.glTab, ui.glLog) : false, glLogWaiting: ui.glLog ? logJobWaiting(col.glTab, ui.glLog) : false, actionsPanel: dashSettings(col.cfg).actionsPanel };
   // the columns-or-tree decision is the frame's: draw once to learn it, then again with it (the cursor's keys read it)
@@ -522,7 +554,7 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
   /** What the frame shows and what keys act on; `snap` (the last drawn order) keeps a frozen list frozen. */
   /** The GitLab tab's data as drawn: with the test counts read from the logs the log pane has loaded. */
   const glShown = () => (col.glTab ? { ...col.glTab, testProgress: (id: number) => logReader.progress(id) } : null);
-  const frameNow = () => buildFrame(col.rows, col.gitlab, ui, Date.now(), snap, glShown());
+  const frameNow = () => buildFrame(col.rows, col.gitlab, ui, Date.now(), snap, glShown(), col.resume);
   /** The ctx of the last draw(): keys reduce against what the user sees, not against a frame rebuilt with a later clock. */
   let drawnCtx: DashCtx | null = null;
   const ctxNow = (): DashCtx => keyContext(drawnCtx, () => frameNow().ctx);
@@ -553,6 +585,9 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
   function draw(): void {
     if (finished) return;
     const now = Date.now();
+    // the TO RESUME group folds by itself when the live list needs the rows (header, tab bar and footer take 3)
+    const room = Math.max(1, (out.rows || 30) - 3);
+    if (ui.listRoom !== room) ui = { ...ui, listRoom: room };
     let fr = frameNow();
     const glBefore = ui.glSel;
     ui = ensureSelection({ ...ui, known: observeGl(observeRows(ui.known, fr.av.visible), fr.ctx.gl) }, fr.av.order, lastIdx, fr.ctx.gl, lastGlIdx, fr.av.nav);
@@ -571,7 +606,8 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
     lastIdx = Math.max(0, av.nav.indexOf(ui.selectedId ?? ''));
     const glIdx = ui.glSel === null ? -1 : ctx.gl.findIndex((t) => t.key === ui.glSel);
     if (glIdx >= 0) lastGlIdx = glIdx;
-    const row = ui.tab === 'agents' ? av.order.find((r) => r.s.id === ui.selectedId) ?? null : null;
+    const resSel = ui.tab === 'agents' && ui.selectedId?.startsWith(RESUME_PREFIX) ? ctx.resume?.find((e) => RESUME_PREFIX + e.id === ui.selectedId) ?? null : null;
+    const row = ui.tab === 'agents' ? av.order.find((r) => r.s.id === ui.selectedId) ?? (resSel ? resumeRow(resSel, now) : null) : null;
     const glMr = ui.tab === 'gitlab' ? col.glTab?.mrs.find((m) => 'mr:' + m.mr.key === ui.glSel) ?? null : null;
     const focusCi = ui.tab === 'gitlab' ? glMr?.ci ?? null : row?.ci ?? null;
     const red = ui.focus === 'detail' ? focusCi?.view.red : null;
@@ -617,6 +653,21 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
         const ok = await focusSession(s, { adapter, backend: chooseBackend(col.cfg.notifications.backend) }).catch(() => false);
         ui = { ...ui, flash: ok ? 'focused ' + s.number + ' ' + s.title : s.tty ? 'could not find the tab for ' + s.title : s.title + ' has no terminal tab' };
       }
+    } else if (a.t === 'resume') {
+      // R on a TO RESUME row, or "reopen all" confirmed with y: the same launcher as sb restore (argv, no shell string)
+      const list = a.ids.map((id) => col.resume.find((e) => e.id === id)).filter((e): e is ResumeEntry => !!e);
+      if (!list.length) ui = { ...ui, flash: 'that session is no longer in TO RESUME' };
+      else {
+        const r = await reopenEntries(list, { open: openTerminalTab, claude: claudeBin(), mark: markRestored, now: Date.now, pause: (ms) => new Promise((res) => setTimeout(res, ms)) });
+        ui = { ...ui, flash: r.flash };
+        col.resumeReader.invalidate();
+        col.resume = col.resume.filter((e) => !r.opened.includes(e.id));
+      }
+    } else if (a.t === 'dismiss') {
+      setDismissed(a.id, a.on);
+      col.resumeReader.invalidate();
+      col.readResume();
+      ui = { ...ui, flash: a.on ? 'dismissed from TO RESUME (? → show dismissed sessions, then x, brings it back)' : 'back in TO RESUME' };
     } else if (a.t === 'pin') {
       setPinned(a.id, !isPinned(a.id));
       col.enrich();

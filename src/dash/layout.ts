@@ -21,6 +21,9 @@ import { treeCursor } from './keys.ts';
 import { graphBlocks, graphView, GRAPH_MIN_W } from './glgraph.ts';
 import { logPaneLines, type LogData } from './logpane.ts';
 import { triageLines } from './gltab.ts';
+import { resumeLine, resumeRow, RESUME_FOLD, RESUME_PREFIX } from './resume-view.ts';
+import type { ResumeEntry } from '../history/resume.ts';
+import { groupByDay } from '../history/resume.ts';
 import { itemKey, RELEASE_PREFIX, selectableRows, type DashRow, type Item, type Tone } from './view.ts';
 import { laneDetail, type LaneView } from './lane.ts';
 import { alignedRow, ccSplit, GLYPH_CODE as STATUS_CODE, headingLine, paintGlyphs, REF_W, ROW_FIXED } from './glrow.ts';
@@ -379,10 +382,15 @@ function listLines(items: Item[], ui: UiState, width: number, c: Paint, o: { kno
       const text = clipW(strWidth(it.text) <= width - 4 || !it.short ? it.text : it.short, width - 4);
       lines.push(padW(truncateVisible(' ' + (isSel ? c('1;36', '▸') : ' ') + ' ' + (code ? c(code, text) : text), width), width));
     }
+    else if (it.kind === 'resume') {
+      const isSel = ui.selectedId === itemKey(it);
+      if (isSel) sel = lines.length;
+      lines.push(resumeLine(it.entry, isSel, width, c, o.now));
+    }
     else if (it.kind === 'fold') {
       const isSel = ui.selectedId === itemKey(it);
       if (isSel) sel = lines.length;
-      lines.push(padW(truncateVisible(' ' + (isSel ? c('1;36', '▸') : ' ') + ' ' + c('1;90', it.label + ' (' + it.count + ')') + c('90', '  → open'), width), width));
+      lines.push(padW(truncateVisible(' ' + (isSel ? c('1;36', '▸') : ' ') + ' ' + c('1;90', it.label + ' (' + it.count + ')') + c('90', itemKey(it) === RESUME_FOLD ? '  → expand' : '  → open'), width), width));
     } else {
       const isSel = it.row.s.id === ui.selectedId;
       if (isSel) sel = lines.length;
@@ -524,7 +532,7 @@ export function shipLines(r: DashRow, tw: number, c: Paint, focused: boolean, st
  * agent (takes the remaining height) · MR strip (2 lines; every CI line and the red log tail when the detail is focused) ·
  * meters · handoff next step (idle / done).
  */
-export function detailPane(r: DashRow | null, peek: PeekItem[], w: number, h: number, c: Paint, o: { focused?: boolean; ciLog?: string[]; stale?: boolean } = {}): string[] {
+export function detailPane(r: DashRow | null, peek: PeekItem[], w: number, h: number, c: Paint, o: { focused?: boolean; ciLog?: string[]; stale?: boolean; resume?: ResumeEntry } = {}): string[] {
   if (!r) return [c('90', ' no session selected')];
   const s = r.s;
   const tw = Math.max(10, w - 2);
@@ -532,9 +540,15 @@ export function detailPane(r: DashRow | null, peek: PeekItem[], w: number, h: nu
   const head: string[] = [];
   const phase = s.phase ? s.phase.emoji + ' ' + s.phase.id : null;
   const stateBits = [c(GLYPH_CODE[s.state] ?? '', listGlyph(s) + ' ' + s.state), phase, formatAge(s.ageMs), s.project, r.channel ? c('36', CHANNEL_MARK + ' channel') : null].filter(Boolean).join(c('90', ' · '));
-  head.push(L(c('1', clipW(s.number + ' ' + displayTitle(s), tw))));
+  head.push(L(c('1', clipW((s.state === 'ended' ? '' : s.number + ' ') + displayTitle(s), tw))));
   head.push(L(truncateVisible(stateBits, tw)));
-  if (s.state === 'needs-you') {
+  const rs = o.resume;
+  if (rs) {
+    // an ended session left unfinished (TO RESUME): when and how it ended, what it left, and the two keys
+    const ended = new Date(rs.endedAt).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).replace(',', '');
+    head.push(L(c('90', clipW('ended ' + ended + ' · ' + (rs.exited ? 'closed' : 'interrupted') + (rs.lastState ? ' · last state ' + rs.lastState : '') + (rs.dismissed ? ' · dismissed' : '') + ' · ' + rs.cwd, tw))));
+    head.push(L(c('36', clipW('R reopen (claude --resume ' + rs.id.slice(0, 8) + '… in a new Terminal tab) · x ' + (rs.dismissed ? 'undismiss' : 'dismiss'), tw))));
+  } else if (s.state === 'needs-you') {
     head.push(L(c('1;33', 'Wants')));
     const what = s.reason ? (s.reason.kind === 'unknown' ? '' : s.reason.kind + ': ') + s.reason.detail : 'your input';
     for (const l of wrapText(sanitize(what), tw).slice(0, 3)) head.push(L(c('33', l)));
@@ -565,6 +579,11 @@ export function detailPane(r: DashRow | null, peek: PeekItem[], w: number, h: nu
   }
   const ship = shipLines(r, tw, c, !!o.focused, !!o.stale);
   tail.push(...(ship.length ? ship : linkLines(r, tw, c, !!o.focused, !!o.stale)).map(L));
+  if (rs?.mrs.length) {
+    tail.push(L(c('1;90', rs.mrs.length + ' MR' + (rs.mrs.length === 1 ? '' : 's'))));
+    for (const m of rs.mrs.slice(0, o.focused ? 8 : 3)) tail.push(L(c(o.stale ? '90' : TONE_CODE[m.tone], clipW(m.text, tw)) + c('90', clipW(m.title ? '  ' + sanitize(m.title).replace(/\s+/g, ' ') : '', Math.max(0, tw - strWidth(m.text))))));
+  }
+  if (rs) tail.push(L(c('36', clipW('next: ' + (rs.next ? sanitize(rs.next) : rs.signals.includes('state') ? '(no handoff) it ended while ' + rs.lastState : '(no handoff next step)'), tw))));
   for (const l of infoLines(r).slice(0, o.focused ? 4 : 2)) tail.push(L(c('90', clipW(l, tw))));
   if ((s.state === 'idle' || s.state === 'done') && r.info?.handoff) {
     const hd = r.info.handoff;
@@ -988,6 +1007,17 @@ export function actionsPanelLines(list: PanelEntry[], w: number, room: number, c
 // ---------- the frame ----------
 
 /** Pure: one frame, exactly `size.rows` lines or fewer, none wider than `size.cols`. */
+/** The detail of the folded TO RESUME line: what it holds, by day. */
+function resumeFoldDetail(entries: ResumeEntry[], w: number, h: number, c: Paint, now: number): string[] {
+  const tw = Math.max(10, w - 2);
+  const out = [' ' + c('1', 'TO RESUME (' + entries.length + ')'), ' ' + c('90', clipW('sessions of the last working day that ended with work left: a handoff next step, an MR not shipped, or a question / failure left open', tw)), ' ' + c('36', '→ / enter expand · R reopens a row · x dismisses one'), ''];
+  for (const d of groupByDay(entries, now)) {
+    out.push(' ' + c('1;90', d.label + ' (' + d.entries.length + ')'));
+    for (const e of d.entries) out.push(resumeLine(e, false, w, c, now));
+  }
+  return out.slice(0, h);
+}
+
 export function renderDashboard(inp: LayoutInput, ui: UiState, size: Size, color = true): string[] {
   return layoutFrame(inp, ui, size, color).lines;
 }
@@ -1032,6 +1062,8 @@ export function layoutFrame(inp: LayoutInput, ui: UiState, size: Size, color = t
 
   const qset = new Set(queue.filter((e) => e.tab === 'agents').map((e) => e.id));
   const sel = ui.tab === 'agents' ? ctx.order.find((r) => r.s.id === ui.selectedId) ?? null : null;
+  const resSel = ui.tab === 'agents' && ui.selectedId?.startsWith(RESUME_PREFIX) ? ctx.resume?.find((e) => RESUME_PREFIX + e.id === ui.selectedId) ?? null : null;
+  const resFold = ui.tab === 'agents' && ui.selectedId === RESUME_FOLD;
   const relLane = ui.tab === 'agents' && ui.selectedId?.startsWith(RELEASE_PREFIX) ? inp.glTab?.data.lanes?.[ui.selectedId.slice(RELEASE_PREFIX.length)] ?? null : null;
   const list = ui.timeline
     ? (() => { const tl = timelineLines(inp.timeline ?? { lanes: [], events: [], mrs: [], master: [], dayStart: inp.now }, { w: cols, h, now: inp.now, zoom: ui.timeline.zoom, endAt: ui.timeline.endAt, c }); return { lines: tl, sel: 0, keys: tl.map(() => null) as Array<string | null> }; })()
@@ -1081,7 +1113,7 @@ export function layoutFrame(inp: LayoutInput, ui: UiState, size: Size, color = t
     ? pickerPane(ui, ctx, w, h, c)
     : ui.mrPick
     ? mrPickPane(ui, ctx, w, h, c)
-    : { lines: ui.tab === 'agents' ? (relLane ? laneDetail(relLane, { w, h, cursor: null, c, now: inp.now, stale, hint: 'm / enter: this lane in the GitLab tab (o, y, m act there)' }).lines : detailPane(sel, inp.peek, w, h, c, { focused: ui.focus === 'detail', ciLog: inp.ciLog, stale })) : glDetailPane(w), entries: [] };
+    : { lines: ui.tab === 'agents' ? (resSel ? detailPane(resumeRow(resSel, inp.now), inp.peek, w, h, c, { focused: ui.focus === 'detail', stale, resume: resSel }) : resFold ? resumeFoldDetail(ctx.resume ?? [], w, h, c, inp.now) : relLane ? laneDetail(relLane, { w, h, cursor: null, c, now: inp.now, stale, hint: 'm / enter: this lane in the GitLab tab (o, y, m act there)' }).lines : detailPane(sel, inp.peek, w, h, c, { focused: ui.focus === 'detail', ciLog: inp.ciLog, stale })) : glDetailPane(w), entries: [] };
 
   const geo: Geometry = { cols, rows, tabRow: top.length - 1, tabs: tabPos, bodyY: top.length, bodyH: h, listW: null, detailX: null, listKeys: [], entries: [], overlay };
   // the ACTIONS box sits at the bottom of the left column, blank rows between it and the list (not over the timeline, nor

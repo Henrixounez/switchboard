@@ -6,6 +6,7 @@ import { loadConfig, type Config } from './config.ts';
 import { resolveRef } from './focus.ts';
 import { liveSessions } from './gather.ts';
 import { pickFromList } from './history/listpicker.ts';
+import { eventTimes, lastWorkday } from './history/resume.ts';
 import { markRestored, parseSelection, parseSince, readEventLines, readRestored, restoreCandidates, foldEvents, titleFromTail, transcriptFor, type RestoreCandidate } from './history/restore.ts';
 import { searchTranscripts, type SearchHit } from './history/search.ts';
 import { runNew } from './newfeature.ts';
@@ -31,8 +32,9 @@ export const LOT3_HELP = `  sb info <n> [--wait]        repo, branch, dev stack,
   sb open <n> [action]        quick action: editor, mr, copy, scratchpad, reveal (no action: list them)
   sb search <text> [--since 7d] [--limit n] [--list]
                               search every transcript; in a terminal, Enter resumes the session in a new window
-  sb restore [--since yesterday] [--yes] [--all]
-                              reopen sessions that were live and are not now (asks first)
+  sb restore [--since last-workday|yesterday|<date>|<n>d] [--yes] [--all] [--dry-run]
+                              reopen sessions that were live and are not now (asks first; default: since the start of
+                              the last day before today with activity, 14 days back at most)
   sb pin|unpin|archive|unarchive <n|id>
   sb phase <n|id> <emoji|exploring|building|harden|accept|shipping|red|conflicts|merged|parked|auto>
                               force the lifecycle phase by hand, until the next detected transition
@@ -170,13 +172,17 @@ function formatCandidate(c: RestoreCandidate, i: number, now: number): string {
 }
 
 async function cmdRestore(args: string[], adapter: TerminalAdapter, cfg: Config): Promise<number> {
-  const since = flagValue(args, '--since') ?? 'yesterday';
-  const sinceMs = parseSince(since);
-  if (sinceMs === null) { console.error('cannot read --since "' + since + '" (yesterday, today, 6h, 2d or a date)'); return 2; }
-  const live = await liveList(adapter, cfg);
+  const since = flagValue(args, '--since') ?? 'last-workday';
+  const lines = readEventLines();
   const now = Date.now();
+  // last-workday: from the start of the last calendar day before today with activity (Friday, on a Monday), else today
+  const wd = since === 'last-workday' ? lastWorkday(eventTimes(lines), now) : null;
+  const sinceMs = wd ? wd.sinceMs : parseSince(since, now);
+  if (sinceMs === null) { console.error('cannot read --since "' + since + '" (last-workday, yesterday, today, 6h, 2d or a date)'); return 2; }
+  const sinceText = wd ? 'last working day (' + (wd.day === null ? 'none in 14 days: today' : new Date(wd.day).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'short' }).replace(',', '')) + ')' : since;
+  const live = await liveList(adapter, cfg);
   const cands = restoreCandidates({
-    events: foldEvents(readEventLines()),
+    events: foldEvents(lines),
     sinceMs,
     liveIds: new Set(live.map((s) => s.id)),
     archived: new Set(readPrefs().archived),
@@ -185,10 +191,11 @@ async function cmdRestore(args: string[], adapter: TerminalAdapter, cfg: Config)
     dirExists: existsSync,
     titleFor: (id, cwd) => { const t = transcriptFor(id, cwd); return t ? titleFromTail(t) : null; },
   });
-  if (cands.length === 0) { console.log('nothing to restore since ' + since + ': every session that was live is live now, archived or restored'); return 0; }
+  if (cands.length === 0) { console.log('nothing to restore since ' + sinceText + ': every session that was live is live now, archived or restored'); return 0; }
   const pre = cands.map((c, i) => i + 1).filter((n) => args.includes('--all') || !cands[n - 1].exited);
   console.log(cands.map((c, i) => formatCandidate(c, i, now)).join('\n'));
-  console.log('\ninterrupted = no SessionEnd was seen (machine restarted, window closed); exited = ended normally.');
+  console.log('\nsince ' + sinceText + ' · interrupted = no SessionEnd was seen (machine restarted, window closed); exited = ended normally.');
+  if (args.includes('--dry-run')) return 0;
   let chosen: number[];
   if (args.includes('--yes')) chosen = pre;
   else if (!process.stdin.isTTY) { console.error('not a terminal: add --yes to reopen the ' + pre.length + ' interrupted session(s)'); return 1; }

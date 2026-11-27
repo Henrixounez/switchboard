@@ -16,6 +16,8 @@ import type { GlTabData } from './gltab.ts';
 import { clipW, padW, strWidth } from './text.ts';
 import { ccSplit } from './glrow.ts';
 import type { DashRow } from './view.ts';
+import { groupByDay, type ResumeEntry } from '../history/resume.ts';
+import { BOARD_RES, BOARD_RESFOLD, resumeLine, RESUME_LABEL } from './resume-view.ts';
 
 export type Paint = (code: string, s: string) => string;
 export interface Station { g: string; tone: CiTone | 'none' }
@@ -45,7 +47,13 @@ export interface BoardRow {
 }
 
 export interface BoardRelease { key: string; project: string; text: string; tone?: CiTone }
-export interface BoardView { rows: BoardRow[]; releases: BoardRelease[]; keys: string[] }
+export interface BoardView {
+  rows: BoardRow[];
+  releases: BoardRelease[];
+  keys: string[];
+  /** The TO RESUME group on top (folded to one line when the rows in flight need the room). */
+  resume?: { entries: ResumeEntry[]; collapsed: boolean } | null;
+}
 
 /** The Board cursor id of a pinned project's release line. */
 export const BOARD_REL = 'b:rel:';
@@ -108,7 +116,7 @@ function reviewOf(l: SectionLine): { iid: string; project: string; title: string
  * (ship.ts keeps a merged MR until a day after production); idle and done sessions with nothing in flight stay on the Agents tab.
  * Then the fleet's open MRs no listed session owns, then the review todos, then the pinned projects' release lines.
  */
-export function boardView(rows: DashRow[], gl: GlTabData | null | undefined, now: number): BoardView {
+export function boardView(rows: DashRow[], gl: GlTabData | null | undefined, now: number, resume: BoardView['resume'] = null): BoardView {
   const out: BoardRow[] = [];
   const owned = new Set<string>();
   for (const r of rows) {
@@ -152,7 +160,9 @@ export function boardView(rows: DashRow[], gl: GlTabData | null | undefined, now
     const rl = releaseLine(lanes[p] as LaneView, now);
     return { key: BOARD_REL + p, project: p, text: rl.text, tone: rl.tone };
   });
-  return { rows: out, releases, keys: [...out.map((r) => r.key), ...releases.map((r) => r.key)] };
+  const res = resume?.entries.length ? resume : null;
+  const resKeys = !res ? [] : res.collapsed ? [BOARD_RESFOLD] : groupByDay(res.entries, now).flatMap((d) => d.entries.map((e) => BOARD_RES + e.id));
+  return { rows: out, releases, keys: [...resKeys, ...out.map((r) => r.key), ...releases.map((r) => r.key)], resume: res };
 }
 
 /** The cursor's row: the one chosen, else the first (a row that left the board hands the cursor to the top). */
@@ -211,6 +221,30 @@ export function boardLines(b: BoardView, sel: string | null, w: number, c: Paint
   let at = 0;
   const head = (cols: string[]) => c('90', ' ' + cols.join(' '));
   const col = (s: string, n: number) => (n > 0 ? [padW(clipW(s, n), n)] : []);
+  const res = b.resume;
+  if (res?.entries.length) {
+    if (res.collapsed) {
+      const on = cur === BOARD_RESFOLD;
+      if (on) at = lines.length;
+      lines.push(' ' + (on ? c('36', '▸') : ' ') + ' ' + c('1', RESUME_LABEL + ' (' + res.entries.length + ')') + c('90', '  → expand'));
+      keys.push(BOARD_RESFOLD);
+    } else {
+      lines.push(c('1', ' ' + RESUME_LABEL + ' (' + res.entries.length + ')') + c('90', '  R reopen · x dismiss · ← fold'));
+      keys.push(null);
+      for (const d of groupByDay(res.entries, o.now)) {
+        lines.push(c('1;90', '   ' + d.label + ' (' + d.entries.length + ')'));
+        keys.push(null);
+        for (const e of d.entries) {
+          const on = cur === BOARD_RES + e.id;
+          if (on) at = lines.length;
+          lines.push(resumeLine(e, on, w, c, o.now));
+          keys.push(BOARD_RES + e.id);
+        }
+      }
+    }
+    lines.push('');
+    keys.push(null);
+  }
   lines.push(c('1', ' WORK IN FLIGHT'));
   keys.push(null);
   lines.push(head([' ', padW('#', 3, true), '  ', ...col('session', k.name), ...col('now', k.now), padW('MR', 7), padW(BOARD_LABEL, BOARD_TRACK_W + 1), ...col('where it stands', k.where), padW('age', 4, true)]));

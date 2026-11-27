@@ -4,9 +4,10 @@ import { readJson, writeJsonAtomic } from './state/store.ts';
 
 /**
  * Pin and archive marks, shared by the dashboard (keys p / a) and the "sb pin" / "sb archive" commands (lot 3).
- * One small file, <stateDir>/prefs.json: { pinned: string[], archived: string[] } of session ids.
+ * One small file, <stateDir>/prefs.json: { pinned: string[], archived: string[], dismissed: string[] } of session ids (dismissed:
+ * left out of the dashboard's TO RESUME group, x on its row; "show dismissed" in the ? menu shows them again).
  */
-export interface Prefs { pinned: string[]; archived: string[] }
+export interface Prefs { pinned: string[]; archived: string[]; dismissed: string[] }
 
 const CAP = 500;
 
@@ -18,11 +19,11 @@ function ids(v: unknown): string[] {
 
 export function readPrefs(): Prefs {
   const j = readJson<Partial<Prefs>>(prefsFile());
-  return { pinned: ids(j?.pinned), archived: ids(j?.archived) };
+  return { pinned: ids(j?.pinned), archived: ids(j?.archived), dismissed: ids(j?.dismissed) };
 }
 
 export function writePrefs(p: Prefs): void {
-  writeJsonAtomic(prefsFile(), { pinned: p.pinned.slice(-CAP), archived: p.archived.slice(-CAP) } satisfies Prefs);
+  writeJsonAtomic(prefsFile(), { pinned: p.pinned.slice(-CAP), archived: p.archived.slice(-CAP), dismissed: (p.dismissed ?? []).slice(-CAP) } satisfies Prefs);
 }
 
 export function pinnedIds(): string[] { return readPrefs().pinned; }
@@ -49,4 +50,12 @@ export function setArchived(id: string, on = true): string[] {
   p.archived = toggle(p.archived, id, on);
   writePrefs(p);
   return p.archived;
+}
+
+/** Dismiss (on = true) a session from the TO RESUME group, or bring it back. Returns the stored list. */
+export function setDismissed(id: string, on = true): string[] {
+  const p = readPrefs();
+  p.dismissed = toggle(p.dismissed, id, on);
+  writePrefs(p);
+  return p.dismissed;
 }

@@ -11,6 +11,8 @@ import { boardView } from './board.ts';
 import type { DashCtx } from './keys.ts';
 import type { SectionLine } from '../gitlab/lot3.ts';
 import { IDLE_FOLD_OVER, itemKey, layoutItems, selectableRows, type DashRow, type Item } from './view.ts';
+import type { ResumeEntry } from '../history/resume.ts';
+import { resumeCollapsed, resumeItems, resumeLineCount, shownEntries } from './resume-view.ts';
 
 export type Tab = 'board' | 'agents' | 'gitlab';
 
@@ -239,7 +241,7 @@ export function keyContext(drawn: DashCtx | null, rebuild: () => DashCtx): DashC
  * Pure: what one frame shows and what its keys act on (the same object for both, so a key never acts on a line not drawn).
  * The "/" filter belongs to the Agents list: the GitLab tab's targets are all its lines.
  */
-export function buildFrame(rows: DashRow[], gitlab: SectionLine[] | undefined, ui: FrameState & { glOpen?: string[]; glSel?: string | null }, now: number, prev: ListSnapshot | null, glData?: GlTabData | null): { av: AgentsView; ctx: DashCtx; glItems: GlItem[] | null } {
+export function buildFrame(rows: DashRow[], gitlab: SectionLine[] | undefined, ui: FrameState & { glOpen?: string[]; glSel?: string | null; resumeOpen?: boolean; showDismissed?: boolean; listRoom?: number }, now: number, prev: ListSnapshot | null, glData?: GlTabData | null, resume?: ResumeEntry[]): { av: AgentsView; ctx: DashCtx; glItems: GlItem[] | null } {
   let av = agentsView(rows, ui, now, prev);
   // the pinned projects' release lines close the Agents list (not while a filter narrows it)
   const lanes = glData?.lanes;
@@ -256,7 +258,17 @@ export function buildFrame(rows: DashRow[], gitlab: SectionLine[] | undefined, u
   const laneRef = selLine?.kind === 'line' && (selLine.line.ref?.kind === 'master' || selLine.line.ref?.kind === 'project') ? selLine.line.ref.id : null;
   const lane = laneRef ? glData?.lanes?.[laneRef] : undefined;
   const tree = selMr?.kind === 'mr' && glData ? { ...treeCtx(selMr.m, glData, ui.glOpen ?? [], now), grid: graphGrid(graphBlocks(selMr.m, glData, ui.glOpen ?? [], now)), retry: mrRetry(selMr.m, glData) } : lane ? laneTreeCtx(lane, now) : null;
+  // the TO RESUME group opens the list (after the frozen order is settled: its rows are not sessions); folded when the live list needs the room
+  const res = shownEntries(resume, { showDismissed: ui.showDismissed, q: ui.filter?.q });
+  const pending = (resume ?? []).filter((e) => !e.dismissed);
+  const boardLive = boardView(av.visible, glData, now);
+  const resCollapsed = resumeCollapsed(ui.resumeOpen, av.items.length, resumeLineCount(res, now), ui.listRoom);
+  const boardCollapsed = resumeCollapsed(ui.resumeOpen, boardLive.rows.length + boardLive.releases.length + 4, resumeLineCount(res, now), ui.listRoom);
+  if (res.length) {
+    const ri = resumeItems(res, now, resCollapsed);
+    av = { ...av, items: [...ri, ...av.items], nav: [...ri.flatMap((it) => (it.kind === 'header' ? [] : [itemKey(it)])), ...av.nav] };
+  }
   const queue = attentionQueue(av.visible, ui.known, all);
   const idleFoldable = ui.group === 'state' && !ui.filter?.q.trim() && av.visible.filter((r) => r.s.state === 'idle' && !r.pinned).length > IDLE_FOLD_OVER;
-  return { av, ctx: { order: av.order, nav: av.nav, visible: av.visible, gl: all, queue, idleFoldable, tree, board: boardView(av.visible, glData, now) }, glItems: items };
+  return { av, ctx: { order: av.order, nav: av.nav, visible: av.visible, gl: all, queue, idleFoldable, tree, board: boardView(av.visible, glData, now, res.length ? { entries: res, collapsed: boardCollapsed } : null), resume: res, resumePending: pending }, glItems: items };
 }

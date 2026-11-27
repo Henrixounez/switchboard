@@ -10,7 +10,9 @@ import { landOn, landOnGl, nextInQueue, type AttentionEntry, type Tab } from './
 import type { TreeCtx } from './gltab.ts';
 import { gridMove } from './glgraph.ts';
 import { reduceLog, takeKeys, type LogKey, type LogPane } from './logpane.ts';
-import { RELEASE_PREFIX, type DashRow } from './view.ts';
+import { RELEASE_PREFIX, RESUME_PREFIX, type DashRow } from './view.ts';
+import type { ResumeEntry } from '../history/resume.ts';
+import { RESUME_FOLD } from './resume-view.ts';
 import { canReply, channelRequest } from './channel.ts';
 import { boardItemKeys, boardKeys, nextTab } from './board-keys.ts';
 import type { BoardView } from './board.ts';
@@ -92,7 +94,7 @@ export interface UiState {
   tab: Tab;
   /** 'detail' after → : the detail pane is focused (full width under 100 columns). */
   focus: 'list' | 'detail';
-  /** Agents tab cursor: a session id, or "fold:IDLE" on a collapsed group. */
+  /** Agents tab cursor: a session id, "fold:IDLE" / "fold:TO RESUME" on a collapsed group, "res:<id>" on a TO RESUME row. */
   selectedId: string | null;
   /** GitLab tab cursor: the line's key. */
   glSel: string | null;
@@ -100,6 +102,12 @@ export interface UiState {
   showArchived: boolean;
   /** The IDLE group is unfolded (it folds when it has more than IDLE_FOLD_OVER rows). */
   idleOpen: boolean;
+  /** The TO RESUME group: true expanded, false folded to one line (→ / enter / ←); unset: folded only when the live list needs the room. */
+  resumeOpen?: boolean;
+  /** The TO RESUME group also lists dismissed sessions (? menu), so x can bring one back. */
+  showDismissed?: boolean;
+  /** Rows the list has on screen (set by the runner from the terminal size): the TO RESUME group's auto-fold measures against it. */
+  listRoom?: number;
   /** "/" filter: editing while typing; enter keeps it, esc clears it. */
   filter: { q: string; editing: boolean } | null;
   /** The "actions & keys" menu (?): its filter text and the highlighted entry, by command (an index would slide when entries come and go). */
@@ -201,6 +209,10 @@ export type Action =
   | { t: 'setting'; id: string; value: unknown; reset?: boolean }
   /** Link (or, off, unlink) an MR to a session by "!iid" / "group/project!iid": a manual ledger record, which wins over everything. */
   | { t: 'mr-link'; id: string; text: string; off: boolean }
+  /** Reopen sessions left unfinished (R on a TO RESUME row, or "reopen all" after its y/N line): claude --resume <id> in a new Terminal tab each. */
+  | { t: 'resume'; ids: string[] }
+  /** Dismiss (on) a TO RESUME row, or bring it back (prefs.json). */
+  | { t: 'dismiss'; id: string; on: boolean }
   | null;
 
 export const DIGIT_WAIT_MS = 700;
@@ -224,6 +236,10 @@ export interface DashCtx {
   log?: { lines: string[]; view: number } | null;
   /** The Board tab's rows and release lines (board.ts), built with the frame. */
   board?: BoardView | null;
+  /** The TO RESUME rows as shown (filter and "show dismissed" applied). */
+  resume?: ResumeEntry[];
+  /** Every unfinished session not dismissed (filter ignored): what "reopen all" reopens. */
+  resumePending?: ResumeEntry[];
 }
 
 /** One command, reached by a key or a menu entry. */
@@ -233,7 +249,8 @@ export type Cmd =
   | 'snooze:time' | 'snooze:change' | 'open' | 'copy-url'
   | 'write:draft' | 'write:reviewer' | 'write:label-add' | 'write:label-remove' | 'write:resolve'
   | 'log' | 'log:auto'
-  | 'jump' | 'pin-project' | 'link-mr' | 'unlink-mr' | 'retry-job' | 'job-grid';
+  | 'jump' | 'pin-project' | 'link-mr' | 'unlink-mr' | 'retry-job' | 'job-grid'
+  | 'resume' | 'resume-all' | 'dismiss' | 'show-dismissed';
 
 /** Direct item keys. The rest of the actions live in the ? menu only. */
 const DIRECT: Record<string, Cmd> = {
@@ -248,7 +265,7 @@ const MOVED: Record<string, string> = { a: 'archive', A: 'show archived', d: 'dr
 const MR_CMDS = new Set<Cmd>(['ci:brief', 'ci:comments', 'ci:classifier', 'ci:retry', 'ci:merge', 'snooze:time', 'snooze:change', 'write:draft', 'write:reviewer', 'write:label-add', 'write:label-remove', 'write:resolve']);
 
 /** Commands that act on a session or its merge request: a GitLab line refuses them. */
-const SESSION_ONLY = new Set<Cmd>(['phase', 'rename', 'pin', 'archive', 'link-mr', 'unlink-mr', 'ci:brief', 'ci:comments', 'ci:classifier', 'ci:retry', 'ci:merge', 'snooze:time', 'snooze:change', 'write:draft', 'write:reviewer', 'write:label-add', 'write:label-remove', 'write:resolve']);
+const SESSION_ONLY = new Set<Cmd>(['resume', 'dismiss', 'phase', 'rename', 'pin', 'archive', 'link-mr', 'unlink-mr', 'ci:brief', 'ci:comments', 'ci:classifier', 'ci:retry', 'ci:merge', 'snooze:time', 'snooze:change', 'write:draft', 'write:reviewer', 'write:label-add', 'write:label-remove', 'write:resolve']);
 
 const PROMPTS: Record<string, { kind: Prompt['kind']; label: string }> = {
   'write:reviewer': { kind: 'reviewer', label: 'reviewer @' },
@@ -306,6 +323,9 @@ export function itemKeys(ui: UiState, ctx: DashCtx): Array<{ key: string; label:
     return t?.url ? [{ key: 'o', label: 'open' }, { key: 'y', label: 'copy url' }] : [];
   }
   if (ui.selectedId?.startsWith(RELEASE_PREFIX)) return [{ key: 'm', label: 'release lane' }];
+  if (ui.selectedId === RESUME_FOLD) return [{ key: '→', label: 'expand' }];
+  const res = resumeSel(ui, ctx);
+  if (res) return [{ key: 'R', label: 'reopen' }, { key: 'x', label: res.dismissed ? 'undismiss' : 'dismiss' }, ...(ui.focus === 'detail' ? [] : [{ key: '→', label: 'detail' }])];
   const r = ctx.order.find((x) => x.s.id === ui.selectedId);
   // the focused Wants block of a session with a channel: its confirm keys, and nothing else
   if (ui.focus === 'detail' && canReply(r)) return channelRequest(r) ? [{ key: 'a', label: 'allow' }, { key: 'd', label: 'deny' }, { key: 'r', label: 'reply' }] : [{ key: 'r', label: 'reply' }];
@@ -361,6 +381,11 @@ export function menuEntries(ui: UiState, ctx: DashCtx): MenuEntry[] {
     if (t && !t.mr && projectOfTarget(t)) e('pin / unpin ' + (projectOfTarget(t)!.split('/').pop() ?? '') + ' (stays listed with 0 open MRs)', 'pin-project', 'P');
   } else {
     const r = ctx.order.find((x) => x.s.id === ui.selectedId);
+    const res = resumeSel(ui, ctx);
+    if (res) {
+      e('reopen it: claude --resume in a new Terminal tab, in ' + (res.cwd.split('/').pop() ?? res.cwd), 'resume', 'R');
+      e(res.dismissed ? 'undismiss (back in TO RESUME)' : 'dismiss from TO RESUME (show dismissed, in this menu, undoes it)', 'dismiss', 'x');
+    }
     if (r) {
       e('go to its Terminal tab', 'focus', 'enter');
       e('set phase… (exploring, building, harden … auto)', 'phase', 'e');
@@ -391,6 +416,9 @@ export function menuEntries(ui: UiState, ctx: DashCtx): MenuEntry[] {
       }
     }
   }
+  const pending = ctx.resumePending ?? [];
+  if (pending.length) e('reopen all unfinished (' + pending.length + ')… claude --resume in a new tab each, after a y/N line', 'resume-all');
+  if (ui.showDismissed || (ctx.resume ?? []).some((x) => x.dismissed) || pending.length) e(ui.showDismissed ? 'hide dismissed sessions (TO RESUME)' : 'show dismissed sessions (TO RESUME; x brings one back)', 'show-dismissed');
   e(ui.showArchived ? 'hide archived sessions' : 'show archived sessions', 'show-archived');
   e('group by ' + (ui.group === 'state' ? 'project' : 'state'), 'group', 'g');
   e('quiet mode on / off (only needs-you alerts)', 'quiet');
@@ -444,7 +472,9 @@ export function reduceDash(ui0: UiState, key: Key, ctxIn: DashCtx | DashRow[], n
   const cleared: UiState = { ...ui, flash: null, digitBuf: '' };
   const onGl = ui.tab === 'gitlab';
   const sel = onGl ? null : ctx.order.find((r) => r.s.id === ui.selectedId) ?? null;
-  const onFold = !onGl && !!ui.selectedId?.startsWith('fold:');
+  const onResFold = !onGl && ui.selectedId === RESUME_FOLD;
+  const onFold = !onGl && !onResFold && !!ui.selectedId?.startsWith('fold:');
+  const onRes = !onGl && !!ui.selectedId?.startsWith(RESUME_PREFIX);
 
   const move = (delta: number): Reduced => {
     if (onGl) {
@@ -477,11 +507,13 @@ export function reduceDash(ui0: UiState, key: Key, ctxIn: DashCtx | DashRow[], n
       return { ui: cleared, action: null };
     case 'up': return move(-1);
     case 'down': return move(1);
-    case 'right': return onGl ? glRight(cleared, ctx) : right(cleared, sel, onFold);
-    case 'left': return onGl ? glLeft(cleared, ctx) : left(cleared, sel, ctx);
+    case 'right': return onGl ? glRight(cleared, ctx) : onResFold ? expandResume(cleared) : right(cleared, sel, onFold);
+    case 'left': return onGl ? glLeft(cleared, ctx) : onRes && ui.focus !== 'detail' ? foldResume(cleared) : left(cleared, sel, ctx);
     case 'tab': return { ui: { ...cleared, tab: nextTab(ui.tab), focus: 'list', glLog: null }, action: null };
     case 'pgup': case 'pgdn': return { ui: cleared, action: null };
     case 'enter':
+      if (onResFold) return expandResume(cleared);
+      if (onRes) return { ui: { ...cleared, flash: 'R reopens it (claude --resume in a new Terminal tab) · → its detail · x dismisses' }, action: null };
       if (onFold) return { ui: { ...cleared, idleOpen: true }, action: null };
       if (onGl) {
         const t = ctx.gl.find((x) => x.key === ui.glSel);
@@ -496,8 +528,11 @@ export function reduceDash(ui0: UiState, key: Key, ctxIn: DashCtx | DashRow[], n
       const ch = key.ch;
       if (ch === 'j') return move(1);
       if (ch === 'k') return move(-1);
-      if (ch === 'l') return onGl ? glRight(cleared, ctx) : right(cleared, sel, onFold);
-      if (ch === 'h') return onGl ? glLeft(cleared, ctx) : left(cleared, sel, ctx);
+      if (ch === 'l') return onGl ? glRight(cleared, ctx) : onResFold ? expandResume(cleared) : right(cleared, sel, onFold);
+      if (ch === 'h') return onGl ? glLeft(cleared, ctx) : onRes && ui.focus !== 'detail' ? foldResume(cleared) : left(cleared, sel, ctx);
+      // R and x act on a TO RESUME row only (R elsewhere keeps adding a reviewer)
+      if (ch === 'R' && onRes) return runCmd('resume', cleared, ctx, ch);
+      if (ch === 'x') return runCmd('dismiss', cleared, ctx, ch);
       if (ch === 'q') return { ui, action: { t: 'quit' } };
       if (ch === 'f' && onGl && ui.glLog) return { ui: { ...cleared, glLog: { ...ui.glLog, follow: !ui.glLog.follow, top: ui.glLog.follow ? ui.glLog.top : null } }, action: null };
       if (ch === ' ') return nextAttention(cleared, ctx);
@@ -516,6 +551,15 @@ export function reduceDash(ui0: UiState, key: Key, ctxIn: DashCtx | DashRow[], n
     }
   }
 }
+
+/** The TO RESUME entry under the Agents cursor, if any. */
+export function resumeSel(ui: Pick<UiState, 'tab' | 'selectedId'>, ctx: DashCtx): ResumeEntry | null {
+  if (ui.tab !== 'agents' || !ui.selectedId?.startsWith(RESUME_PREFIX)) return null;
+  const id = ui.selectedId.slice(RESUME_PREFIX.length);
+  return ctx.resume?.find((e) => e.id === id) ?? null;
+}
+const expandResume = (ui: UiState): Reduced => ({ ui: { ...ui, resumeOpen: true }, action: null });
+const foldResume = (ui: UiState): Reduced => ({ ui: { ...ui, resumeOpen: false, selectedId: RESUME_FOLD, focus: 'list' }, action: null });
 
 const toggle = (list: string[] | undefined, k: string): string[] => ((list ?? []).includes(k) ? (list ?? []).filter((x) => x !== k) : [...(list ?? []), k]);
 const without = (list: string[] | undefined, k: string): string[] => (list ?? []).filter((x) => x !== k);
@@ -777,6 +821,18 @@ export function runCmd(cmd: Cmd, ui: UiState, ctx: DashCtx, ch: string | null): 
   const sel = ui.tab === 'agents' ? ctx.order.find((r) => r.s.id === ui.selectedId) ?? null : null;
   const id = mrId ?? (sel?.ci ? sel.s.id : null);
   switch (cmd) {
+    case 'resume': case 'dismiss': {
+      const e = resumeSel(ui, ctx);
+      if (!e) return { ui: { ...ui, flash: (ch ?? cmd) + ': ' + (cmd === 'resume' ? 'reopens' : 'dismisses') + ' a TO RESUME row only' }, action: null };
+      return { ui, action: cmd === 'resume' ? { t: 'resume', ids: [e.id] } : { t: 'dismiss', id: e.id, on: !e.dismissed } };
+    }
+    case 'resume-all': {
+      const list = ctx.resumePending ?? [];
+      if (!list.length) return { ui: { ...ui, flash: 'nothing to resume' }, action: null };
+      const n = list.length;
+      return { ui: { ...ui, confirm: { text: 'reopen all ' + n + ' unfinished session' + (n === 1 ? '' : 's') + ' (claude --resume, a new Terminal tab each)?', action: { t: 'resume', ids: list.map((x) => x.id) } } }, action: null };
+    }
+    case 'show-dismissed': return { ui: { ...ui, showDismissed: !ui.showDismissed, flash: ui.showDismissed ? 'dismissed sessions hidden' : 'dismissed sessions shown in TO RESUME (dim): x brings one back' }, action: null };
     case 'group': return { ui: { ...ui, group: ui.group === 'state' ? 'project' : 'state' }, action: null };
     case 'show-archived': return { ui: { ...ui, showArchived: !ui.showArchived }, action: null };
     case 'quiet': return { ui, action: { t: 'quiet' } };

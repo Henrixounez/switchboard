@@ -58,10 +58,10 @@ test('planNew: the configured worktree command (lokki-style) or the plain git fa
 test('prefs: pin and archive through the shared prefs file', () => {
   setPinned('id-1');
   setArchived('id-2');
-  assert.deepEqual(readPrefs(), { pinned: ['id-1'], archived: ['id-2'] });
+  assert.deepEqual(readPrefs(), { pinned: ['id-1'], archived: ['id-2'], dismissed: [] });
   setPinned('id-1', false);
   setArchived('id-2', false);
-  assert.deepEqual(readPrefs(), { pinned: [], archived: [] });
+  assert.deepEqual(readPrefs(), { pinned: [], archived: [], dismissed: [] });
 });
 
 // ---- summary ----

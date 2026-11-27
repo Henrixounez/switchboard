@@ -25,7 +25,7 @@ export function parseSince(s: string, now: number = Date.now()): number | null {
   return Number.isFinite(t) ? t : null;
 }
 
-export interface EventSummary { id: string; cwd: string; firstAt: number; lastAt: number; lastEvent: string }
+export interface EventSummary { id: string; cwd: string; firstAt: number; lastAt: number; lastEvent: string; /** The last state other than ended (needs-you, failed, done …). */ lastState?: string }
 
 /** Fold events.jsonl lines (one JSON object each; garbage skipped) into one entry per session. Pure. */
 export function foldEvents(lines: string[]): EventSummary[] {
@@ -35,12 +35,14 @@ export function foldEvents(lines: string[]): EventSummary[] {
     try { e = JSON.parse(line); } catch { continue; }
     if (!e || typeof e.session !== 'string' || typeof e.t !== 'number') continue;
     const cur = byId.get(e.session);
-    if (!cur) byId.set(e.session, { id: e.session, cwd: String(e.cwd ?? ''), firstAt: e.t, lastAt: e.t, lastEvent: String(e.event ?? '') });
+    const st = typeof e.state === 'string' && e.state !== 'ended' ? e.state : undefined;
+    if (!cur) byId.set(e.session, { id: e.session, cwd: String(e.cwd ?? ''), firstAt: e.t, lastAt: e.t, lastEvent: String(e.event ?? ''), ...(st ? { lastState: st } : {}) });
     else if (e.t >= cur.lastAt) {
       cur.lastAt = e.t;
       cur.lastEvent = String(e.event ?? '');
       if (e.cwd) cur.cwd = String(e.cwd);
-    }
+      if (st) cur.lastState = st;
+    } else if (e.t < cur.firstAt) cur.firstAt = e.t;
   }
   return [...byId.values()];
 }

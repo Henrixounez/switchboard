@@ -8,7 +8,8 @@ import type { DashCtx, Key, Reduced, UiState } from './keys.ts';
 import { landOn, landOnGl, nextInQueue, type Tab } from './cockpit.ts';
 import { BOARD_REL, boardCursor, type BoardRow } from './board.ts';
 import { panEnd, ZOOMS, type Zoom } from './timeline.ts';
-import { RELEASE_PREFIX } from './view.ts';
+import { RELEASE_PREFIX, RESUME_PREFIX } from './view.ts';
+import { BOARD_RES, BOARD_RESFOLD, RESUME_FOLD } from './resume-view.ts';
 
 export const TAB_ORDER: Tab[] = ['board', 'agents', 'gitlab'];
 export const nextTab = (t: Tab): Tab => TAB_ORDER[(TAB_ORDER.indexOf(t) + 1) % TAB_ORDER.length];
@@ -28,6 +29,10 @@ const mrTarget = (ctx: DashCtx, key: string | null) => (key ? ctx.gl.find((t) =>
 
 /** The UiState the Board's row stands for on its home tab: a session row is the Agents tab on that session, an MR row the GitLab tab on that MR. */
 export function boardAs(ui: UiState, ctx: DashCtx): UiState {
+  const k = boardCursor(ui.boardSel, ctx.board);
+  // a TO RESUME line stands for the same line of the Agents list (R, x and the ? menu act on it there)
+  if (k === BOARD_RESFOLD) return { ...ui, tab: 'agents', focus: 'list', selectedId: RESUME_FOLD };
+  if (k?.startsWith(BOARD_RES)) return { ...ui, tab: 'agents', focus: 'list', selectedId: RESUME_PREFIX + k.slice(BOARD_RES.length) };
   const r = rowOf(ui, ctx);
   const rel = relOf(ui, ctx);
   if (r?.kind === 'session' && r.sessionId) return { ...ui, tab: 'agents', focus: 'list', selectedId: r.sessionId };
@@ -46,6 +51,9 @@ function via(ui: UiState, key: Key, ctx: DashCtx, now: number, reduce: Reduce): 
 
 /** → on a session: its Agents detail; on an MR: its GitLab detail; on a review: the review line; on a release line: the lane. */
 function detail(ui: UiState, ctx: DashCtx): Reduced {
+  const k = boardCursor(ui.boardSel, ctx.board);
+  if (k === BOARD_RESFOLD) return { ui: { ...ui, resumeOpen: true }, action: null };
+  if (k?.startsWith(BOARD_RES)) return { ui: { ...ui, tab: 'agents', focus: 'detail', resumeOpen: true, filter: null, selectedId: RESUME_PREFIX + k.slice(BOARD_RES.length) }, action: null };
   const r = rowOf(ui, ctx);
   const rel = relOf(ui, ctx);
   if (rel) return toLane(ui, ctx, rel);
@@ -144,9 +152,17 @@ export function boardKeys(ui0: UiState, key: Key, ctx: DashCtx, now: number, red
     case 'pgup': return move(ui, ctx, -10);
     case 'pgdn': return move(ui, ctx, 10);
     case 'right': return detail(ui, ctx);
-    case 'left': case 'esc': case 'backspace': case 'clear': return { ui, action: null };
+    case 'left': {
+      const k = boardCursor(ui.boardSel, ctx.board);
+      return k?.startsWith(BOARD_RES) ? { ui: { ...ui, resumeOpen: false, boardSel: BOARD_RESFOLD }, action: null } : { ui, action: null };
+    }
+    case 'esc': case 'backspace': case 'clear': return { ui, action: null };
     case 'tab': return { ui: { ...ui, tab: nextTab('board'), focus: 'list' }, action: null };
-    case 'enter':
+    case 'enter': {
+      const k = boardCursor(ui.boardSel, ctx.board);
+      if (k === BOARD_RESFOLD) return { ui: { ...ui, resumeOpen: true }, action: null };
+      if (k?.startsWith(BOARD_RES)) return { ui: { ...ui, flash: 'R reopens it (claude --resume in a new Terminal tab) · → its detail · x dismisses' }, action: null };
+    }
       if (rel) return toLane(ui, ctx, rel);
       if (r?.kind === 'session' && r.sessionId) return { ui: { ...ui, known: landOn(ui.known, ctx.visible.find((x) => x.s.id === r.sessionId)) }, action: { t: 'focus', id: r.sessionId } };
       if (r?.url) return { ui, action: { t: 'gl-link', kind: 'open', url: r.url, label: r.mr } };
@@ -177,6 +193,9 @@ export function boardKeys(ui0: UiState, key: Key, ctx: DashCtx, now: number, red
 export function boardItemKeys(ui: UiState, ctx: DashCtx): Array<{ key: string; label: string }> {
   if (ui.timeline) return [{ key: '+/−', label: 'zoom' }, ...(ui.timeline.zoom === 'day' ? [] : [{ key: '←→', label: 'move' }]), { key: 'esc', label: 'close' }];
   if (relOf(ui, ctx)) return [{ key: 'm', label: 'release lane' }];
+  const k = boardCursor(ui.boardSel, ctx.board);
+  if (k === BOARD_RESFOLD) return [{ key: '→', label: 'expand' }];
+  if (k?.startsWith(BOARD_RES)) return [{ key: 'R', label: 'reopen' }, { key: 'x', label: 'dismiss' }, { key: '→', label: 'detail' }];
   const r = rowOf(ui, ctx);
   if (!r) return [{ key: 'T', label: 'timeline' }];
   if (r.kind === 'session') return [{ key: 'enter', label: 'go to tab' }, { key: '→', label: 'detail' }, ...(r.mrKey ? [{ key: 'm', label: 'MR ' + r.mr }] : [{ key: 'T', label: 'timeline' }])];

@@ -84,7 +84,7 @@ test('prefs: pin and archive are stored as session id lists and toggle off again
   const prev = process.env.SWITCHBOARD_STATE_DIR;
   process.env.SWITCHBOARD_STATE_DIR = dir;
   try {
-    assert.deepEqual(readPrefs(), { pinned: [], archived: [] });
+    assert.deepEqual(readPrefs(), { pinned: [], archived: [], dismissed: [] });
     setPinned('a');
     setPinned('b');
     setPinned('a');
@@ -94,9 +94,9 @@ test('prefs: pin and archive are stored as session id lists and toggle off again
     assert.equal(isArchived('c'), true);
     setPinned('a', false);
     assert.equal(isPinned('a'), false);
-    assert.deepEqual(readPrefs(), { pinned: ['b'], archived: ['c'] });
+    assert.deepEqual(readPrefs(), { pinned: ['b'], archived: ['c'], dismissed: [] });
     writeFileSync(join(dir, 'prefs.json'), '{"pinned": 5}');
-    assert.deepEqual(readPrefs(), { pinned: [], archived: [] }, 'damaged file reads as empty');
+    assert.deepEqual(readPrefs(), { pinned: [], archived: [], dismissed: [] }, 'damaged file reads as empty');
   } finally {
     if (prev === undefined) delete process.env.SWITCHBOARD_STATE_DIR; else process.env.SWITCHBOARD_STATE_DIR = prev;
     cleanup(dir);

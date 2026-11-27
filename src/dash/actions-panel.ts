@@ -16,7 +16,7 @@ export const PANEL_MIN_ROWS = 6;
 export const PANEL_MAX_ROWS = 12;
 
 const GROUP: Record<Cmd, Exclude<PanelGroup, 'Keys'>> = {
-  focus: 'Go', jump: 'Go', open: 'Go', 'copy-url': 'Go', log: 'Go', 'log:auto': 'Go',
+  focus: 'Go', jump: 'Go', resume: 'Go', 'resume-all': 'Go', dismiss: 'Session', 'show-dismissed': 'View', open: 'Go', 'copy-url': 'Go', log: 'Go', 'log:auto': 'Go',
   phase: 'Session', rename: 'Session', pin: 'Session', archive: 'Session', 'link-mr': 'Session', 'unlink-mr': 'Session',
   'ci:brief': 'MR / CI', 'ci:comments': 'MR / CI', 'ci:classifier': 'MR / CI', 'ci:retry': 'MR / CI', 'ci:merge': 'MR / CI', 'retry-job': 'MR / CI',
   'snooze:time': 'MR / CI', 'snooze:change': 'MR / CI', 'write:draft': 'MR / CI', 'write:reviewer': 'MR / CI', 'write:label-add': 'MR / CI',
@@ -69,6 +69,10 @@ export function shortLabel(cmd: Cmd, label: string): string {
     case 'pin-project': return 'pin project';
     case 'job-grid': return /close/.test(label) ? 'close job grid' : 'job history grid';
     case 'settings': return 'settings';
+    case 'resume': return 'reopen (claude --resume)';
+    case 'resume-all': return 'reopen all unfinished' + (label.match(/\(\d+\)/)?.[0] ? ' ' + label.match(/\(\d+\)/)![0] : '');
+    case 'dismiss': return /undismiss/.test(label) ? 'undismiss' : 'dismiss';
+    case 'show-dismissed': return /hide/.test(label) ? 'hide dismissed' : 'show dismissed';
     default: return label.replace(/\s*\(.*$/, '').replace(/\s*\+ go to .*$/, '').replace(/…$/, '');
   }
 }
