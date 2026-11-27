@@ -24,6 +24,14 @@ export interface LogPane {
   focus: boolean;
   /** `cur` indexes the matches array (not the log), so n / N survive the log growing. */
   search: { q: string; editing: boolean; cur: number } | null;
+  /** Opened by auto-show (the cursor rested on the job), not by v: it never took the keys; v or a click gives it them (and drops this). */
+  auto?: true;
+}
+
+/** The pane with the keys (v, or a click in it). It stops being an auto-show pane: the user chose it. */
+export function takeKeys(p: LogPane): LogPane {
+  const { auto: _auto, ...rest } = p;
+  return { ...rest, focus: true };
 }
 
 /** What the last read of the log gave back; the pane shows it as is. */
@@ -38,7 +46,7 @@ export interface LogData {
 
 /** A key as the pane sees it: the caller maps its own key events onto these. */
 export type LogKey =
-  | { t: 'up' } | { t: 'down' } | { t: 'pgup' } | { t: 'pgdn' } | { t: 'enter' } | { t: 'esc' } | { t: 'backspace' } | { t: 'clear' }
+  | { t: 'up' } | { t: 'down' } | { t: 'left' } | { t: 'pgup' } | { t: 'pgdn' } | { t: 'enter' } | { t: 'esc' } | { t: 'backspace' } | { t: 'clear' }
   | { t: 'char'; ch: string } | { t: 'wheel-up' } | { t: 'wheel-down' };
 
 /** How often a followed log is read again; shown in the title so the delay is not a surprise. */
@@ -116,7 +124,8 @@ export function reduceLog(p: LogPane, k: LogKey, lines: string[], view: number):
   }
 
   switch (k.t) {
-    case 'esc': return { pane: null, handled: true };
+    case 'esc':
+    case 'left': return { pane: null, handled: true };
     case 'up': return { pane: scrolled(p, lines, view, -1), handled: true };
     case 'down': return { pane: scrolled(p, lines, view, 1), handled: true };
     case 'pgup': return { pane: scrolled(p, lines, view, -Math.max(1, view - 1)), handled: true };
@@ -128,6 +137,7 @@ export function reduceLog(p: LogPane, k: LogKey, lines: string[], view: number):
   }
 
   switch (k.ch) {
+    case 'h': return { pane: null, handled: true };
     case 'k': return { pane: scrolled(p, lines, view, -1), handled: true };
     case 'j': return { pane: scrolled(p, lines, view, 1), handled: true };
     case 'f': return { pane: { ...p, follow: !p.follow, top: p.follow ? p.top : null }, handled: true };
@@ -147,7 +157,8 @@ export function reduceLog(p: LogPane, k: LogKey, lines: string[], view: number):
   }
 }
 
-const HINT = 'f follow · / search · esc close';
+const HINT_FOCUS = 'f follow · / search · ←/esc close';
+const HINT_IDLE = 'v keys · esc close';
 
 /**
  * The pane as exactly `h` rows of exactly `w` cells: a title bar (what is shown, how fresh, search state), then the log window
@@ -158,6 +169,7 @@ export function logPaneLines(p: LogPane, d: LogData, w: number, h: number, now: 
   const width = Math.max(1, w);
   const rowsTotal = Math.max(1, h);
   const barColor = p.focus ? '36' : '90';
+  const HINT = p.focus ? HINT_FOCUS : HINT_IDLE;
   const s = p.search;
   const matches = s ? logMatches(d.lines, s.q) : [];
 

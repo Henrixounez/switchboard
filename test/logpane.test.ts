@@ -214,6 +214,15 @@ test('reduceLog: a key the pane does not own comes back unhandled and untouched'
   assert.equal(reduceLog(p, { t: 'esc' }, lines, 20).pane, null);
 });
 
+test('reduceLog: ← and h close the pane like esc (a typed search keeps its h; ← there does nothing)', () => {
+  const lines = numbered();
+  assert.deepEqual(reduceLog(pane(), { t: 'left' }, lines, 20), { pane: null, handled: true });
+  assert.deepEqual(reduceLog(pane(), ch('h'), lines, 20), { pane: null, handled: true });
+  const typing = reduceLog(pane(), ch('/'), lines, 20).pane as LogPane;
+  assert.equal((reduceLog(typing, ch('h'), lines, 20).pane as LogPane).search!.q, 'h');
+  assert.equal((reduceLog(typing, { t: 'left' }, lines, 20).pane as LogPane).search!.editing, true);
+});
+
 test('reduceLog: / starts a fresh search and stops following', () => {
   const lines = numbered();
   const r = reduceLog(pane({ follow: true, search: { q: 'old', editing: false, cur: 3 } }), ch('/'), lines, 20).pane as LogPane;
@@ -322,7 +331,8 @@ test('logPaneLines: title shows the search position, or no match', () => {
 
 test('logPaneLines: the hint is right-aligned when it fits and dropped when it does not', () => {
   const wide = logPaneLines(pane(), data(['x']), 100, 2, 5000, plain, { running: false })[0];
-  assert.ok(wide.endsWith('f follow · / search · esc close'));
+  assert.ok(wide.endsWith('f follow · / search · ←/esc close'));
+  assert.ok(logPaneLines(pane({ focus: false }), data(['x']), 100, 2, 5000, plain, { running: false })[0].endsWith('v keys · esc close'), 'without the keys the hint says how to get them');
   assert.equal(visibleWidth(wide), 100);
   const narrow = logPaneLines(pane(), data(['x']), 40, 2, 5000, plain, { running: false })[0];
   assert.ok(!narrow.includes('esc close'));

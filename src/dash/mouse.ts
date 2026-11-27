@@ -5,7 +5,7 @@
  */
 import { landOn, landOnGl, type Tab } from './cockpit.ts';
 import { reduceDash, treeCursor, type DashCtx, type MouseKey, type Reduced, type UiState } from './keys.ts';
-import { reduceLog } from './logpane.ts';
+import { reduceLog, takeKeys } from './logpane.ts';
 
 /** Where everything of one frame sits. Columns and rows are 0-based screen cells. */
 export interface Geometry {
@@ -88,7 +88,7 @@ export function reduceMouse(ui0: UiState, k: MouseKey, ctx: DashCtx, geo: Geomet
   if (inDetail) {
     const onGl = ui0.tab === 'gitlab';
     // a click in the log pane gives it the keys; anywhere else in the detail gives them back to the job cursor
-    if (onGl && ui0.glLog && geo.log && by >= geo.log.y0) return { ui: { ...ui, focus: 'detail', glLog: { ...ui0.glLog, focus: true } }, action: null };
+    if (onGl && ui0.glLog && geo.log && by >= geo.log.y0) return { ui: { ...ui, focus: 'detail', glLog: takeKeys(ui0.glLog) }, action: null };
     const unfocusLog = onGl && ui0.glLog ? { glLog: { ...ui0.glLog, focus: false } } : {};
     const cell = onGl ? geo.detailCells?.find((x) => x.y === by && k.x >= x.x0 && k.x < x.x1) : undefined;
     const tk = onGl ? cell?.key ?? geo.detailKeys?.[by] ?? null : null;

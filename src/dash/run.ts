@@ -22,7 +22,8 @@ import { layoutFrame, renderDashboard, type GlHealth } from './layout.ts';
 import { reduceMouse, type Geometry } from './mouse.ts';
 import { buildFrame, keyContext, observeGl, observeRows, staleness, type ListSnapshot } from './cockpit.ts';
 import { emptyHistory, jobRefs, shardOf, type GlMr, type GlTabData } from './gltab.ts';
-import { LOG_FOLLOW_MS, type LogData, type LogPane } from './logpane.ts';
+import { type LogData, type LogPane } from './logpane.ts';
+import { autoLogStep, LogReader, type Rest } from './logauto.ts';
 import { fetchTraceFollow } from '../gitlab/trace-follow.ts';
 import { cachedTabs } from './tabcache.ts';
 import { readTailLines } from './peek.ts';
@@ -378,40 +379,20 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
   let carry = '';
   let escTimer: ReturnType<typeof setTimeout> | null = null;
   const col = new Collector(() => draw());
-  /** The log pane's reads: the job, the latest data, when the last read was sent, one read at a time. */
-  let logState: { jobId: number; data: LogData; sentAt: number; inflight: boolean } | null = null;
+  /** The log pane's reads (what each job shows, the cache, the cadence) and where the cursor has been resting (auto-show). */
+  const logReader = new LogReader({
+    now: Date.now,
+    fetch: (j, since) => fetchTraceFollow(j.projectPath, j.jobId, {}, { sinceBytes: since, maxLines: LOG_MAX_LINES }),
+    changed: () => draw(),
+  });
+  let logRest: Rest = { key: null, since: 0 };
+  let logWake: ReturnType<typeof setTimeout> | null = null;
 
-  /**
-   * Reads the open log pane's job in the background: once on open, then every LOG_FOLLOW_MS while following or while the job
-   * runs. Never awaited by a draw; latest wins (a read that comes back for a pane that moved on is dropped). fetchTraceFollow
-   * throttles itself per job too (4 s): a throttled answer reschedules.
-   */
+  /** Reads the open log pane's job in the background (see LogReader); never awaited by a draw. */
   function pumpLog(): void {
     const lg = ui.tab === 'gitlab' ? ui.glLog ?? null : null;
-    if (!lg) { logState = null; return; }
-    if (!logState || logState.jobId !== lg.jobId) logState = { jobId: lg.jobId, data: { lines: [], totalBytes: 0, truncated: false, fetchedAt: null, error: null, loading: true }, sentAt: 0, inflight: false };
-    const st = logState;
-    if (st.inflight) return;
-    const due = st.sentAt === 0 || ((lg.follow || logJobRunning(col.glTab, lg) || logJobWaiting(col.glTab, lg)) && Date.now() - st.sentAt >= LOG_FOLLOW_MS);
-    if (!due) return;
-    st.inflight = true;
-    st.sentAt = Date.now();
-    const since = st.data.fetchedAt !== null && !st.data.error ? st.data.totalBytes : undefined;
-    fetchTraceFollow(lg.projectPath, lg.jobId, {}, { sinceBytes: since, maxLines: LOG_MAX_LINES }).then((r) => {
-      if (logState !== st) return;
-      st.inflight = false;
-      if (r.throttled) { st.sentAt = Date.now() - LOG_FOLLOW_MS + r.retryInMs; return; }
-      const at = Date.now();
-      if (!r.value) st.data = { ...st.data, loading: false, fetchedAt: at, error: 'log read failed' + (r.result?.httpStatus ? ' (HTTP ' + r.result.httpStatus + ')' : '') };
-      else if (r.value.changed || since === undefined) st.data = { lines: r.value.lines, totalBytes: r.value.totalBytes, truncated: r.value.truncated, fetchedAt: at, error: null, loading: false };
-      else st.data = { ...st.data, fetchedAt: at, error: null, loading: false };
-      draw();
-    }, (err: Error) => {
-      if (logState !== st) return;
-      st.inflight = false;
-      st.data = { ...st.data, loading: false, error: 'log read failed: ' + err.message };
-      draw();
-    });
+    if (!lg) { logReader.release(); return; }
+    logReader.pump(lg, logJobRunning(col.glTab, lg) || logJobWaiting(col.glTab, lg));
   }
 
   let snap: ListSnapshot | null = null;
@@ -446,7 +427,6 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
 
   function draw(): void {
     if (finished) return;
-    pumpLog();
     const now = Date.now();
     let fr = frameNow();
     const glBefore = ui.glSel;
@@ -454,6 +434,13 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
     // the job tree belongs to the selected MR: a selection that moved (vanished, clamped) needs the frame built again
     if (ui.glSel !== glBefore) fr = frameNow();
     const { av, ctx } = fr;
+    // auto-show: the log of the job the cursor has rested on opens (without the keys); the timer wakes this draw when the rest is up
+    const auto = autoLogStep(ui, ctx, logRest, now);
+    ui = auto.ui;
+    logRest = auto.rest;
+    if (logWake) clearTimeout(logWake);
+    logWake = auto.wakeMs === null ? null : setTimeout(() => { logWake = null; draw(); }, auto.wakeMs + 20);
+    pumpLog();
     snap = av.snap;
     drawnCtx = ctx;
     lastIdx = Math.max(0, av.nav.indexOf(ui.selectedId ?? ''));
@@ -471,7 +458,7 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
     // the settings screen shows what the config holds now (it was just written, or edited by hand)
     const shown: UiState = ui.settings ? { ...ui, settingValues: settingValues(col.cfg) } : ui;
     const frame = layoutFrame(
-      { items: av.items, quota: col.quota, warning: col.warning, quiet: col.quiet, now, peek: peekFor(row), hiddenArchived: hiddenArchived(col.rows, ui), ciLog: ui.focus === 'detail' ? logTail(row?.ci ?? null) : [], gitlab: col.gitlab, glPeek: glPeekFor(glIdx >= 0 ? ctx.gl[glIdx] : null), queue: ctx.queue, pending: av.pending, health: col.health, ctx, glTab: fr.glItems && col.glTab ? { items: fr.glItems, data: col.glTab } : null, glLog: logState?.data ?? null, glLogRunning: ui.glLog ? logJobRunning(col.glTab, ui.glLog) : false, glLogWaiting: ui.glLog ? logJobWaiting(col.glTab, ui.glLog) : false },
+      { items: av.items, quota: col.quota, warning: col.warning, quiet: col.quiet, now, peek: peekFor(row), hiddenArchived: hiddenArchived(col.rows, ui), ciLog: ui.focus === 'detail' ? logTail(row?.ci ?? null) : [], gitlab: col.gitlab, glPeek: glPeekFor(glIdx >= 0 ? ctx.gl[glIdx] : null), queue: ctx.queue, pending: av.pending, health: col.health, ctx, glTab: fr.glItems && col.glTab ? { items: fr.glItems, data: col.glTab } : null, glLog: ui.glLog ? logReader.data(ui.glLog.jobId) : null, glLogRunning: ui.glLog ? logJobRunning(col.glTab, ui.glLog) : false, glLogWaiting: ui.glLog ? logJobWaiting(col.glTab, ui.glLog) : false },
       shown,
       { cols: out.columns || 100, rows: out.rows || 30 },
     );
@@ -479,7 +466,8 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
     if (frame.listOff !== ui.listOff) ui = { ...ui, listOff: frame.listOff };
     // ←→ move between stage columns only while columns are drawn; the log pane's keys scroll what it showed
     if (!!frame.geo.graph !== !!ui.glGraph) ui = { ...ui, glGraph: !!frame.geo.graph };
-    drawnCtx = { ...ctx, log: ui.glLog && logState ? { lines: logState.data.lines, view: Math.max(1, (frame.geo.log?.h ?? 2) - 1) } : null };
+    const shownLog = ui.glLog ? logReader.data(ui.glLog.jobId) : null;
+    drawnCtx = { ...ctx, log: ui.glLog && shownLog ? { lines: shownLog.lines, view: Math.max(1, (frame.geo.log?.h ?? 2) - 1) } : null };
     const lines = frame.lines;
     out.write(diffFrame(prev, lines));
     prev = lines;
@@ -704,6 +692,7 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
     if (timer) clearInterval(timer);
     if (agentTimer) clearInterval(agentTimer);
     if (digitTimer) clearTimeout(digitTimer);
+    if (logWake) clearTimeout(logWake);
     if (escTimer) clearTimeout(escTimer);
     stdin.off('data', dataHandler);
     // mouse reporting and the alternate screen go off first: no report is generated after this, and what is already in flight is

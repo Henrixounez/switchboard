@@ -9,7 +9,7 @@ import { findSetting, fmtSetting, nextValue, parseSetting, SETTINGS, type Settin
 import { landOn, landOnGl, nextInQueue, type AttentionEntry, type Tab } from './cockpit.ts';
 import type { TreeCtx } from './gltab.ts';
 import { gridMove } from './glgraph.ts';
-import { reduceLog, type LogKey, type LogPane } from './logpane.ts';
+import { reduceLog, takeKeys, type LogKey, type LogPane } from './logpane.ts';
 import type { DashRow } from './view.ts';
 import { canReply, channelRequest } from './channel.ts';
 
@@ -124,6 +124,10 @@ export interface UiState {
   glGraph?: boolean;
   /** The job-log pane (v), open under the GitLab detail; its focus decides whether keys scroll the log or move the job cursor. */
   glLog?: LogPane | null;
+  /** V switched the auto-show of the log pane off for this session (undefined / false: the pane opens by itself when the cursor rests on a job). */
+  glAutoOff?: boolean;
+  /** The job key whose pane the user closed (esc, ←, h, v): auto-show leaves it shut until the cursor moves to another job. */
+  glLogDismissed?: string | null;
   /** The settings screen (,): the highlighted setting. It replaces the list and the detail until esc. */
   settings?: { at: string } | null;
   /** The effective value of every curated setting, set by the runner before each key and each draw (the reducer cycles from it). */
@@ -205,13 +209,13 @@ export type Cmd =
   | 'ci:brief' | 'ci:comments' | 'ci:classifier' | 'ci:retry' | 'ci:merge'
   | 'snooze:time' | 'snooze:change' | 'open' | 'copy-url'
   | 'write:draft' | 'write:reviewer' | 'write:label-add' | 'write:label-remove' | 'write:resolve'
-  | 'log';
+  | 'log' | 'log:auto';
 
 /** Direct item keys. The rest of the actions live in the ? menu only. */
 const DIRECT: Record<string, Cmd> = {
   s: 'ci:brief', m: 'ci:comments', c: 'ci:classifier', M: 'ci:merge',
   z: 'snooze:time', Z: 'snooze:change', o: 'open', y: 'copy-url',
-  p: 'pin', g: 'group', R: 'write:reviewer', t: 'write:resolve', e: 'phase', n: 'rename', v: 'log',
+  p: 'pin', g: 'group', R: 'write:reviewer', t: 'write:resolve', e: 'phase', n: 'rename', v: 'log', V: 'log:auto',
 };
 /** Keys of the old footer whose action moved to the menu (a, d, r are kept free for allow / deny / reply). */
 const MOVED: Record<string, string> = { a: 'archive', A: 'show archived', d: 'draft', r: 'retry command', L: 'remove label' };
@@ -260,8 +264,8 @@ export interface Reduced { ui: UiState; action: Action }
 export function itemKeys(ui: UiState, ctx: DashCtx): Array<{ key: string; label: string }> {
   if (ui.tab === 'gitlab') {
     const t = ctx.gl.find((x) => x.key === ui.glSel);
-    if (ui.glLog?.focus) return [{ key: 'f', label: ui.glLog.follow ? 'unfollow' : 'follow' }, { key: '/', label: 'search' }, { key: 'esc', label: 'close' }];
-    if (t?.mr && ui.focus === 'detail') return [...(t.mr.red ? [{ key: 's', label: t.mr.agentId ? 'brief → agent' : 'copy brief' }] : []), { key: 'v', label: ui.glLog ? 'log here' : 'log' }, { key: 'o', label: ctx.tree?.jobs?.[treeCursor(ui, ctx) ?? ''] ? 'open job' : 'open' }].slice(0, 3);
+    if (ui.glLog?.focus) return [{ key: 'f', label: ui.glLog.follow ? 'unfollow' : 'follow' }, { key: '/', label: 'search' }, { key: '←', label: 'close' }];
+    if (t?.mr && ui.focus === 'detail') return [...(t.mr.red ? [{ key: 's', label: t.mr.agentId ? 'brief → agent' : 'copy brief' }] : []), { key: 'v', label: ui.glLog ? 'log keys' : 'log' }, { key: 'o', label: ctx.tree?.jobs?.[treeCursor(ui, ctx) ?? ''] ? 'open job' : 'open' }].slice(0, 3);
     if (t?.mr) return [...(t.mr.red ? [{ key: 's', label: t.mr.agentId ? 'brief → agent' : 'copy brief' }] : []), { key: 'y', label: 'copy url' }, { key: 'o', label: 'open' }].slice(0, 3);
     if (t?.group) return [{ key: '→', label: 'open' }];
     return t?.url ? [{ key: 'o', label: 'open' }, { key: 'y', label: 'copy url' }] : [];
@@ -301,7 +305,8 @@ export function menuEntries(ui: UiState, ctx: DashCtx): MenuEntry[] {
       if (!t.mr.snoozed) e('snooze its alerts until it changes', 'snooze:change', 'Z');
       e(onJob ? 'open the job under the cursor in the browser' : 'open ' + bang + ' in the browser', 'open', 'o');
       e(onJob ? 'copy the url of the job under the cursor' : 'copy the url of ' + bang, 'copy-url', 'y');
-      e(ui.glLog ? 'close the log pane (esc)' : 'view the log of the job under the cursor (pane: f follow · / search · n/N · esc close)', 'log', 'v');
+      e(ui.glLog?.focus ? 'close the log pane (← / esc)' : ui.glLog ? 'give the log pane the keys (scroll · f follow · / search · n/N · ← closes)' : 'view the log of the job under the cursor (pane: f follow · / search · n/N · ← closes)', 'log', 'v');
+      e('auto-show the log of the job the cursor rests on: ' + (ui.glAutoOff ? 'off, turn on' : 'on, turn off'), 'log:auto', 'V');
       const off = ui.writeActions ? '' : '  (gitlab.writeActions off)';
       e('toggle draft' + off, 'write:draft');
       e('add a reviewer' + off, 'write:reviewer', 'R');
@@ -371,7 +376,7 @@ export function reduceDash(ui0: UiState, key: Key, ctxIn: DashCtx | DashRow[], n
   if (lg && (lg.focus || lg.search?.editing) && LOG_KEYS.has(key.t)) {
     // the focused log pane takes its keys first; the ones it does not use (q, tab, v, digits …) carry on below
     const r = reduceLog(lg, key as LogKey, ctx.log?.lines ?? [], Math.max(1, ctx.log?.view ?? 10));
-    if (r.handled) return { ui: { ...ui, glLog: r.pane, flash: r.flash ?? null, digitBuf: '' }, action: null };
+    if (r.handled) return { ui: { ...ui, glLog: r.pane, ...(r.pane === null ? { glLogDismissed: lg.key } : {}), flash: r.flash ?? null, digitBuf: '' }, action: null };
   }
   if (ui.filter?.editing) {
     const f = ui.filter;
@@ -413,7 +418,7 @@ export function reduceDash(ui0: UiState, key: Key, ctxIn: DashCtx | DashRow[], n
 
   switch (key.t) {
     case 'esc':
-      if (onGl && ui.glLog) return { ui: { ...cleared, glLog: null }, action: null };
+      if (onGl && ui.glLog) return { ui: { ...cleared, glLog: null, glLogDismissed: ui.glLog.key }, action: null };
       if (ui.focus === 'detail') return { ui: { ...cleared, focus: 'list' }, action: null };
       if (ui.filter && !onGl) return { ui: { ...cleared, filter: null }, action: null };
       return { ui: cleared, action: null };
@@ -467,7 +472,7 @@ export function treeCursor(ui: Pick<UiState, 'glTree'>, ctx: DashCtx): string | 
 }
 
 /** The keys the log pane may take. */
-const LOG_KEYS = new Set<Key['t']>(['up', 'down', 'pgup', 'pgdn', 'enter', 'esc', 'backspace', 'clear', 'char']);
+const LOG_KEYS = new Set<Key['t']>(['up', 'down', 'left', 'pgup', 'pgdn', 'enter', 'esc', 'backspace', 'clear', 'char']);
 
 /**
  * v: the log pane on the job under the tree cursor (from the list too: the cursor then is where the tree opens, the failing job).
@@ -476,13 +481,24 @@ const LOG_KEYS = new Set<Key['t']>(['up', 'down', 'pgup', 'pgdn', 'enter', 'esc'
 function openLog(ui: UiState, ctx: DashCtx): Reduced {
   if (ui.tab !== 'gitlab' || !ctx.tree) return { ui: { ...ui, flash: 'v: the log of a job of an MR, on the GitLab tab' }, action: null };
   const cur = treeCursor(ui, ctx);
-  if (ui.glLog && ui.glLog.key === cur) return { ui: { ...ui, glLog: null }, action: null };
+  if (ui.glLog && ui.glLog.key === cur) {
+    // an auto-show pane (or one a click took the keys from) is on this job: v gives it the keys, v again closes it
+    if (!ui.glLog.focus) return { ui: { ...ui, focus: 'detail', glLog: takeKeys(ui.glLog) }, action: null };
+    return { ui: { ...ui, glLog: null, glLogDismissed: cur }, action: null };
+  }
   if (cur && ctx.tree.shards.includes(cur)) return { ui: { ...ui, flash: 'v: expand the shard (→) and pick one of its jobs' }, action: null };
   const ref = cur ? ctx.tree.jobs?.[cur] : undefined;
   if (!ref) return { ui: { ...ui, flash: 'v: put the cursor on a job (→ into the detail)' }, action: null };
   if (ref.id === null) return { ui: { ...ui, flash: 'v: no job id for ' + ref.name + ' yet (the watcher has not read this pipeline\'s jobs)' }, action: null };
   const running = ref.status === 'running';
   return { ui: { ...ui, focus: 'detail', glTree: cur, glLog: { key: cur!, jobId: ref.id, projectPath: ref.projectPath, label: ref.name, follow: running, top: null, focus: true, search: null } }, action: null };
+}
+
+/** V: auto-show of the log pane off / on for the session. Turning it off closes a pane it opened (one you took the keys of stays). */
+function toggleAutoLog(ui: UiState): Reduced {
+  if (ui.tab !== 'gitlab') return { ui: { ...ui, flash: 'V: auto-show of the job log, on the GitLab tab' }, action: null };
+  const off = !ui.glAutoOff;
+  return { ui: { ...ui, glAutoOff: off, glLogDismissed: null, glLog: off && ui.glLog?.auto ? null : ui.glLog, flash: 'log auto-show ' + (off ? 'off (v opens the log)' : 'on') }, action: null };
 }
 
 /** → on the GitLab tab: a group opens; an MR row focuses its job tree; in the tree, a shard expands. */
@@ -559,6 +575,7 @@ function reveal(ui: UiState, id: string, ctx: DashCtx): UiState {
 /** One command for the selection, from a direct key (`ch`) or the menu (`ch` null). */
 export function runCmd(cmd: Cmd, ui: UiState, ctx: DashCtx, ch: string | null): Reduced {
   if (cmd === 'log') return openLog(ui, ctx);
+  if (cmd === 'log:auto') return toggleAutoLog(ui);
   let mrId: string | null = null;
   if (ui.tab === 'gitlab') {
     const t = ctx.gl.find((x) => x.key === ui.glSel) ?? null;
