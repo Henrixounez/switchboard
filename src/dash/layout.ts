@@ -17,6 +17,7 @@ import { isUnseen, isUnseenGl, type AttentionEntry, type Staleness } from './coc
 import { jobTree, mrGlyph as mrRowGlyph, mrHead, mrSig, pipelineAge, stageStrip, type GlItem, type GlMr, type GlTabData, type TreeLine } from './gltab.ts';
 import { treeCursor } from './keys.ts';
 import { itemKey, selectableRows, type DashRow, type Item, type Tone } from './view.ts';
+import { CHANNEL_MARK, canReply, channelRequest } from './channel.ts';
 
 /** GitLab facts for the header; null when the module is off. */
 export interface GlHealth {
@@ -250,7 +251,7 @@ export function glyphCell(g: string): string {
 
 /** The list's title: the session's name without its leading emoji (the phase emoji has its own cell in the row). */
 export function listTitle(r: DashRow): string {
-  return (r.pinned ? '★ ' : '') + stripLeadingEmoji(r.s.title);
+  return (r.pinned ? '★ ' : '') + (r.channel ? CHANNEL_MARK + ' ' : '') + stripLeadingEmoji(r.s.title);
 }
 
 /**
@@ -409,7 +410,7 @@ export function detailPane(r: DashRow | null, peek: PeekItem[], w: number, h: nu
   const L = (t: string) => ' ' + t;
   const head: string[] = [];
   const phase = s.phase ? s.phase.emoji + ' ' + s.phase.id : null;
-  const stateBits = [c(GLYPH_CODE[s.state] ?? '', listGlyph(s) + ' ' + s.state), phase, formatAge(s.ageMs), s.project].filter(Boolean).join(c('90', ' · '));
+  const stateBits = [c(GLYPH_CODE[s.state] ?? '', listGlyph(s) + ' ' + s.state), phase, formatAge(s.ageMs), s.project, r.channel ? c('36', CHANNEL_MARK + ' channel') : null].filter(Boolean).join(c('90', ' · '));
   head.push(L(c('1', clipW(s.number + ' ' + displayTitle(s), tw))));
   head.push(L(truncateVisible(stateBits, tw)));
   if (s.state === 'needs-you') {
@@ -418,6 +419,13 @@ export function detailPane(r: DashRow | null, peek: PeekItem[], w: number, h: nu
     for (const l of wrapText(sanitize(what), tw).slice(0, 3)) head.push(L(c('33', l)));
     const pend = peek.filter((p) => p.k === 'pending');
     for (const p of pend.slice(-1)) for (const l of wrapText(sanitize(p.text), tw).slice(0, 4)) head.push(L(c('33', l)));
+    // the channel's permission request (phase 3): a / d answer it, only once the detail is focused
+    const req = channelRequest(r);
+    if (req) {
+      head.push(L(c('36', clipW(CHANNEL_MARK + ' ' + sanitize(req.tool_name) + ': ' + sanitize(req.description), tw))));
+      for (const l of wrapText(sanitize(req.input_preview), tw).slice(0, 3)) head.push(L(c('90', l)));
+      head.push(L(o.focused ? c('1', 'a allow · d deny · r reply') : c('90', '→ then a allow · d deny · r reply')));
+    } else if (canReply(r)) head.push(L(c('90', o.focused ? 'r reply' : '→ then r reply')));
   } else {
     const d = detailOf(s);
     if (d) for (const l of wrapText(sanitize(d), tw).slice(0, 2)) head.push(L(c(s.state === 'failed' || s.state === 'stuck' ? '31' : '90', l)));

@@ -5,6 +5,7 @@ import type { SessionCost } from '../cost/index.ts';
 import type { Session, SessionState } from '../state/model.ts';
 import type { DashSettings } from './settings.ts';
 import type { CiEntry } from '../gitlab/rows.ts';
+import type { ChannelInfo } from '../channel/state.ts';
 
 export type Tone = 'ok' | 'bad' | 'wait' | 'none';
 
@@ -31,6 +32,8 @@ export interface DashRow {
   coldInMs?: number | null;
   /** Epoch ms the merge train is expected to merge the session's MR, when it rides one and history allows an estimate. */
   etaAt?: number | null;
+  /** The session's live switchboard channel (sb channel), when it was started with it. */
+  channel?: ChannelInfo | null;
 }
 
 export interface RowInputs {
@@ -44,6 +47,7 @@ export interface RowInputs {
   now: number;
   ci?: CiEntry | null;
   etaAt?: number | null;
+  channel?: ChannelInfo | null;
 }
 
 /** Pure: how long the prompt cache stays warm, by the same rules as coldMinutes; null once it is cold (or when nothing says). */
@@ -109,6 +113,7 @@ export function buildRow(s: Session, i: RowInputs): DashRow {
     groupLabel: label,
     ci: i.ci ?? null,
     etaAt: i.etaAt ?? null,
+    channel: i.channel ?? null,
   };
 }
 

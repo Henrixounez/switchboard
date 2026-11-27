@@ -195,6 +195,31 @@ Per project (`projects.<main checkout>.gitlab`): `ciFailures.command` (`{pipelin
 - **Haiku auto-name** (`"autoName": "haiku"`, off unless set; **one Haiku call per new session**): on the session's first `UserPromptSubmit`, when its name is unset or is the one SessionStart gave from the branch (never one set with `/rename` or in the dashboard), the hook records the attempt (`haikuTriedAt`: one call per session, ever) and starts a detached `sb autoname <id>` without waiting for it. That runs the same headless call as the summaries (`claude -p --model haiku --no-session-persistence --settings '{"disableAllHooks":true}' --tools ""`, `SWITCHBOARD_DISABLE=1`) with the first prompt (clipped to 1500 characters) and the branch name, and asks for 2 to 4 words in Title Case, at most 32 characters. The answer is sanitised (one line, no emoji, no quotes or punctuation at the ends; an empty, multi-line or longer answer is dropped, never truncated) and stored as a pending name like the dashboard's rename but marked automatic: the tab and the dashboard show it at once and Claude Code gets it at the next prompt. Nothing is spawned under `node --test`, with `SWITCHBOARD_DISABLE=1` or `SWITCHBOARD_NO_SPAWN=1`.
 - **New window, not tab**: Terminal's `do script ... in window` reuses the tab and a real new tab needs Accessibility keystrokes, so every reopen is a new window (own tty, so `sb focus` works on it).
 
+## Answer from the dashboard (channel, opt-in)
+
+A session started with switchboard's channel can be answered from `sb dash` without going to its tab. The channel is `sb channel`, a small MCP server Claude Code starts for that session ([Claude Code channels](https://code.claude.com/docs/en/channels-reference.md)).
+
+- **Allow / deny a tool prompt.** When the session asks to run a tool, Claude Code relays the prompt to the channel. Its Wants block shows `⌁ Bash: <description>` and the arguments. Press → to focus the detail, then `a` allows or `d` denies *that* prompt: the answer carries the prompt's id, and the channel refuses it if a different prompt is waiting by then. The terminal dialog stays open and the first answer wins, so you can still answer in the tab. `enter` still means "go there".
+- **Reply.** `r` (detail focused, session needs you) opens a one-line input. Its text reaches the session as a message from you.
+- **Briefs.** `s` on a red MR sends the failure brief straight into the owning session when that session has a channel (flash "brief sent"). Otherwise it copies the brief and jumps to the tab, as before.
+- A session with a live channel shows `⌁` before its title and `⌁ channel` on its state line. Sessions without one behave exactly as before. Nothing is ever answered automatically.
+
+Opt in:
+
+1. `sb self-update`: the channel runs the installed copy.
+2. `sb channel install` prints the user-scope MCP entry (absolute node path + `~/.local/share/switchboard/app/bin/sb.ts channel`) and the fish alias `alias claude 'claude --dangerously-load-development-channels server:switchboard'`. `sb channel install --apply` registers the entry with `claude mcp add-json --scope user` and appends the alias to `~/.config/fish/config.fish`.
+3. Start sessions with the alias. Each start shows Claude Code's development-channel warning, which you confirm.
+
+How it works: the server finds its session through its parent `claude` process (`~/.claude/sessions/<pid>.json`, the same file the hooks use). It writes `~/.local/state/switchboard/channels/<pid>.json` (the session and the waiting prompt) and listens on `<pid>.sock` beside it. The socket is mode 0600 in a 0700 directory. Both files are removed when the session ends. A prompt is dropped from the dashboard once the session stops needing you, for example when it was answered in the terminal.
+
+Caveats:
+- Channels are a Claude Code **research preview**: the flag and the protocol may change. Custom channels load only with `--dangerously-load-development-channels`, never in `-p` mode.
+- Channels need claude.ai or Console authentication. On a Team or Enterprise plan an admin must enable them (`channelsEnabled`). Without that, the server connects but no prompt or message arrives.
+- Only sessions started with the flag have a channel.
+- Relay covers tool approvals only. Plan approval, questions, trust and MCP consent dialogs stay in the terminal.
+- In auto mode the classifier answers, so no prompt reaches the channel.
+- Claude Code's v2 MCP runtime does not register a channel on protocol revision 2026-07-28. The server answers an older revision. If the channel still does not register, start Claude Code with `MCP_PROTOCOL_NEGOTIATION=legacy`.
+
 ## Tests
 
 `node --test "test/**/*.test.ts"`. State machine, reconciler self-healing, installer merge (fixtures are the real shape of `~/.claude/settings.json` and the statusline script), title and notification decisions, picker logic, hook entry point as a child process.

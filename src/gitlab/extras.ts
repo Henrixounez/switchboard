@@ -1,9 +1,10 @@
 import { existsSync } from 'node:fs';
 import { logError } from '../state/store.ts';
 import { fetchDurations, fetchMasterPipelines, fetchMrPipelines, fetchPipelineJobs, fetchTestReport, fetchThreads, fetchTraceTail } from './api.ts';
+import { fetchPipelineNeeds } from './needs.ts';
 import {
-  mergeReport, readDurations, readFleetCache, readHistory, readJobs, readMasterHistory, readReport, readThreads, readVerdicts, traceLogFile,
-  writeDurations, writeHistory, writeJobs, writeMasterHistory, writeThreads, writeTrace, writeTraceLog,
+  mergeReport, readDurations, readFleetCache, readHistory, readJobs, readMasterHistory, readNeeds, readReport, readThreads, readVerdicts, traceLogFile,
+  writeDurations, writeHistory, writeJobs, writeMasterHistory, writeNeeds, writeThreads, writeTrace, writeTraceLog,
 } from './cache.ts';
 import { classifyJob, type RunCmd } from './classifier.ts';
 import type { ApiResult, GlabDeps } from './glab.ts';
@@ -25,6 +26,9 @@ const THREADS_MAX_AGE = 10 * 60_000;
 const CHILD_ACTIVE_MAX_AGE = 2 * 60_000;
 const CHILD_RETRY_MS = 5 * 60_000;
 const childTried = new Map<number, number>();
+/** Job dependencies (needs): one GraphQL read per pipeline id; a failed read waits NEEDS_RETRY_MS. */
+const NEEDS_RETRY_MS = 5 * 60_000;
+const needsTried = new Map<number, number>();
 
 /** One classifier at a time for the whole watcher; a job without a verdict is tried again after CLASSIFIER_RETRY_MS. */
 let classifierChain: Promise<unknown> = Promise.resolve();
@@ -34,6 +38,7 @@ export function classifierIdle(): Promise<unknown> { return classifierChain; }
 export function resetClassifierState(): void {
   classified.clear();
   childTried.clear();
+  needsTried.clear();
   classifierChain = Promise.resolve();
 }
 
@@ -200,6 +205,30 @@ export async function afterFleet(o: { glab: GlabDeps; now: number; prev: Fleet |
       } else if (stop(r.result)) return r.result;
       else childTried.set(id, now);
     }
+  }
+
+  // 8. job dependencies (needs:) for the pipeline graph: the head pipeline of an MR that is running or failed, and its child
+  //    pipelines whose jobs step 7 holds. Once per pipeline id (needs do not change inside a pipeline), at most two reads a tick.
+  let needsReads = 0;
+  const wanted: Array<{ projectPath: string; id: number; iid: number }> = [];
+  for (const m of next.mrs) {
+    const p = m.pipeline;
+    if (!p || (p.status !== 'failed' && !isActive(p.status))) continue;
+    if (typeof p.id === 'number' && typeof p.iid === 'number') wanted.push({ projectPath: m.projectPath, id: p.id, iid: p.iid });
+    for (const dn of p.downstream) {
+      if (typeof dn.id === 'number' && typeof dn.iid === 'number' && dn.projectPath && readJobs(dn.id)) wanted.push({ projectPath: dn.projectPath, id: dn.id, iid: dn.iid });
+    }
+  }
+  for (const w of wanted) {
+    if (needsReads >= 2) break;
+    if (readNeeds(w.id) || now - (needsTried.get(w.id) ?? -Infinity) < NEEDS_RETRY_MS) continue;
+    needsReads++;
+    const r = await fetchPipelineNeeds(w.projectPath, w.id, w.iid, glab, now);
+    if (r.value) {
+      needsTried.delete(w.id);
+      writeNeeds(r.value);
+    } else if (stop(r.result)) return r.result;
+    else needsTried.set(w.id, now);
   }
   return null;
 }

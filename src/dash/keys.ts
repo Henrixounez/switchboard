@@ -9,6 +9,7 @@ import { findSetting, fmtSetting, nextValue, parseSetting, SETTINGS, type Settin
 import { landOn, landOnGl, nextInQueue, type AttentionEntry, type Tab } from './cockpit.ts';
 import type { TreeCtx } from './gltab.ts';
 import type { DashRow } from './view.ts';
+import { canReply, channelRequest } from './channel.ts';
 
 /** A mouse report (SGR 1006): 0-based cell, `press` is the left button, `other` is any other button, motion or a modified click. */
 export interface MouseKey { t: 'mouse'; kind: 'press' | 'release' | 'wheel-up' | 'wheel-down' | 'other'; x: number; y: number }
@@ -124,7 +125,7 @@ export interface UiState {
 }
 
 /** `id` of a 'setting' prompt is the setting's id. */
-export interface Prompt { kind: Exclude<WriteKind, 'draft'> | 'rename' | 'setting'; id: string; label: string; buf: string }
+export interface Prompt { kind: Exclude<WriteKind, 'draft'> | 'rename' | 'setting' | 'reply'; id: string; label: string; buf: string }
 
 export interface PhaseChoice {
   /** What `sb phase` is given: a phase name or "auto". */
@@ -161,6 +162,10 @@ export type Action =
   | { t: 'write'; id: string; kind: WriteKind; arg: string | null }
   | { t: 'phase'; id: string; arg: string }
   | { t: 'rename'; id: string; name: string }
+  /** Answer the permission request the Wants block showed (its id: the channel refuses it if another one waits now). */
+  | { t: 'channel-verdict'; id: string; requestId: string; behavior: 'allow' | 'deny'; tool: string }
+  /** A one-line message into the session through its channel. */
+  | { t: 'channel-say'; id: string; text: string }
   /** Write one curated setting to config.json (`reset`: remove the key, back to the default). */
   | { t: 'setting'; id: string; value: unknown; reset?: boolean }
   | null;
@@ -249,6 +254,8 @@ export function itemKeys(ui: UiState, ctx: DashCtx): Array<{ key: string; label:
     return t?.url ? [{ key: 'o', label: 'open' }, { key: 'y', label: 'copy url' }] : [];
   }
   const r = ctx.order.find((x) => x.s.id === ui.selectedId);
+  // the focused Wants block of a session with a channel: its confirm keys, and nothing else
+  if (ui.focus === 'detail' && canReply(r)) return channelRequest(r) ? [{ key: 'a', label: 'allow' }, { key: 'd', label: 'deny' }, { key: 'r', label: 'reply' }] : [{ key: 'r', label: 'reply' }];
   if (!r?.ci) return [];
   const out: Array<{ key: string; label: string }> = [];
   if (r.ci.view.red) out.push({ key: 's', label: 'brief' });
@@ -409,6 +416,7 @@ export function reduceDash(ui0: UiState, key: Key, ctxIn: DashCtx | DashRow[], n
       if (ch === '/' && onGl) return { ui: { ...cleared, flash: '/: filters the Agents list only' }, action: null };
       if (ch === '/') return { ui: { ...cleared, filter: { q: ui.filter?.q ?? '', editing: true } }, action: null };
       if (/^[0-9]$/.test(ch)) return digit(ui, ch, ctx, now);
+      if ((ch === 'a' || ch === 'd' || ch === 'r') && !onGl && ui.focus === 'detail' && canReply(sel)) return channelKey(cleared, sel!, ch);
       const cmd = DIRECT[ch];
       if (cmd) return runCmd(cmd, cleared, ctx, ch);
       if (MOVED[ch]) return { ui: { ...cleared, flash: ch + ': ' + MOVED[ch] + ' is in the ? menu now' }, action: null };
@@ -620,12 +628,24 @@ function promptKey(ui: UiState, p: Prompt, key: Key): Reduced {
         return { ui: { ...ui, prompt: null, flash: null }, action: { t: 'setting', id: d.id, value: v.value } };
       }
       if (p.kind === 'rename') return { ui: { ...ui, prompt: null, flash: null }, action: { t: 'rename', id: p.id, name: p.buf } };
+      if (p.kind === 'reply') return p.buf.trim() ? { ui: { ...ui, prompt: null, flash: null }, action: { t: 'channel-say', id: p.id, text: p.buf } } : { ui: { ...ui, prompt: null, flash: 'nothing sent' }, action: null };
       return { ui: { ...ui, prompt: null, flash: null }, action: { t: 'write', id: p.id, kind: p.kind as Exclude<WriteKind, 'draft'>, arg: p.buf } };
     case 'backspace': return set(p.buf.slice(0, -1));
     case 'clear': return set('');
     case 'char': return printable(key.ch) ? set(p.buf + key.ch) : { ui, action: null };
     default: return { ui, action: null };
   }
+}
+
+/**
+ * a / d / r in the focused Wants block of a session with a live channel (the only place these keys exist). a and d answer the
+ * request shown, bound to its id; r opens a one-line reply.
+ */
+function channelKey(ui: UiState, sel: DashRow, ch: 'a' | 'd' | 'r'): Reduced {
+  if (ch === 'r') return { ui: { ...ui, prompt: { kind: 'reply', id: sel.s.id, label: 'reply ›', buf: '' } }, action: null };
+  const req = channelRequest(sel);
+  if (!req) return { ui: { ...ui, flash: 'no permission request from its channel: answer in its tab (enter)' }, action: null };
+  return { ui, action: { t: 'channel-verdict', id: sel.s.id, requestId: req.request_id, behavior: ch === 'a' ? 'allow' : 'deny', tool: req.tool_name } };
 }
 
 /** Open the settings screen on its first setting. */

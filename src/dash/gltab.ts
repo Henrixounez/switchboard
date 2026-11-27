@@ -266,17 +266,31 @@ export const TRACE_KEEP = 200;
 
 /** A line that starts the interesting part of a failing log. */
 export const TRACE_MARKER = /error|failed|fail:|✗|×|assert|exception|threshold|ERR!/i;
+/** A test runner's own failure line (Playwright ✘, vitest/jest FAIL and "● ", node:test ✗, "3 failed"): the failure itself, not a logged error that came before it. */
+export const TRACE_FAILURE = /✘|✗|×|\bFAIL\b|AssertionError|\bExpected\b|^\s*● |\b\d+ failed\b/;
 const TRACE_CONTEXT = 3;
+export type TraceAnchor = 'test' | 'failure' | 'error';
 
 /**
- * The log lines worth showing under a failing job: from 3 lines before the first error marker, at most `max` lines; the tail when
- * nothing matches (a long coverage table at the end of a log would otherwise push the failure out of the last 30 lines).
+ * The log lines worth showing under a failing job, at most `max`, from 3 lines before the first of: (1) the line naming a failing JUnit
+ * case (its name, or its file; a title a runner truncated with "…" counts by its head), a runner failure line preferred over
+ * a plain mention; (2) a test-runner failure line (✘, FAIL, AssertionError, "N failed"…); (3) an error marker; else the tail (a long
+ * coverage table at the end of a log would otherwise push the failure out of the last 30 lines). A logged, expected "ERROR: …" with a
+ * stack trace before the failing test is thus skipped over.
  */
-export function traceWindow(lines: readonly string[], max = TRACE_LINES): { lines: string[]; around: boolean } {
-  const at = lines.findIndex((l) => TRACE_MARKER.test(l));
-  if (at < 0) return { lines: lines.slice(-max), around: false };
+export function traceWindow(lines: readonly string[], max = TRACE_LINES, cases: ReadonlyArray<{ name: string; classname?: string | null }> = []): { lines: string[]; around: boolean; anchor: TraceAnchor | null } {
+  const needles = cases.flatMap((c) => [c.classname, c.name]).filter((n): n is string => !!n && n.length >= 8);
+  // a runner cuts a long title with "…" ("› E2E — a s…"): that head is a prefix of the case name
+  const names = cases.map((c) => c.name);
+  const mentions = (l: string) => needles.some((n) => l.includes(n)) || (l.endsWith('…') && ((h) => h.length >= 6 && names.some((n) => n.startsWith(h)))(l.slice(l.lastIndexOf('› ') + 2, -1)));
+  const named = needles.length ? lines.flatMap((l, i) => (mentions(l) ? [i] : [])) : [];
+  let at = named.find((i) => TRACE_FAILURE.test(lines[i])) ?? named[0] ?? -1;
+  let anchor: TraceAnchor = 'test';
+  if (at < 0) { at = lines.findIndex((l) => TRACE_FAILURE.test(l)); anchor = 'failure'; }
+  if (at < 0) { at = lines.findIndex((l) => TRACE_MARKER.test(l)); anchor = 'error'; }
+  if (at < 0) return { lines: lines.slice(-max), around: false, anchor: null };
   const from = Math.max(0, at - TRACE_CONTEXT);
-  return { lines: lines.slice(from, from + max), around: true };
+  return { lines: lines.slice(from, from + max), around: true, anchor };
 }
 
 /** Under the failing job: failure_reason · verdict · failing JUnit cases (≤5) · 30 log lines (from the first error, else the last). */
@@ -291,8 +305,9 @@ export function triageLines(m: GlMr, masterChecked: boolean): TreeLine[] {
   if (!red.cases.length) out.push({ key: null, text: bar + 'no failing test in the saved report', dim: true });
   if (m.trace == null) out.push({ key: null, text: bar + 'log not fetched yet (the watcher reads it on its next poll)', dim: true });
   else {
-    const w = traceWindow(m.trace);
-    out.push({ key: null, text: bar + (w.around ? w.lines.length + ' log lines from the first error' : 'last ' + w.lines.length + ' log lines') + (red.jobId ? ' (o opens the job)' : '') + ':', dim: true });
+    const w = traceWindow(m.trace, TRACE_LINES, red.cases);
+    const from = w.anchor === 'test' ? 'the failing test' : w.anchor === 'failure' ? 'the first test failure' : 'the first error';
+    out.push({ key: null, text: bar + (w.around ? w.lines.length + ' log lines from ' + from : 'last ' + w.lines.length + ' log lines') + (red.jobId ? ' (o opens the job)' : '') + ':', dim: true });
     for (const l of w.lines) out.push({ key: null, text: bar + '│ ' + l, dim: true });
   }
   return out;

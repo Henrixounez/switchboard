@@ -1,0 +1,73 @@
+HTTP/2.0 200 OK
+Cache-Control: max-age=0, private, must-revalidate
+Cf-Cache-Status: BYPASS
+Cf-Ray: a611afb239d81bea-CDG
+Content-Disposition: infile; filename="18432405243.log"
+Content-Security-Policy: default-src 'none'
+Content-Type: text/plain
+Date: Fri, 27 Nov 2026 14:05:11 GMT
+Etag: W/"941505750d80464430508e8dc502f23a"
+Gitlab-Lb: haproxy-main-http-us-east1-c-7dd48fdd67-smrfb
+Gitlab-Sv: api-gke-us-east1-c
+Nel: {"max_age": 0}
+Ratelimit-Limit: 2000
+Ratelimit-Name: throttle_authenticated_api
+Ratelimit-Observed: 35
+Ratelimit-Remaining: 1965
+Ratelimit-Reset: 1795788360
+Server: cloudflare
+Strict-Transport-Security: max-age=31536000
+Vary: Origin
+X-Content-Type-Options: nosniff
+X-Frame-Options: SAMEORIGIN
+X-Gitlab-Meta: {"correlation_id":"a611afb239d81bea-CDG","version":"1"}
+X-Request-Id: a611afb239d81bea-CDG
+X-Runtime: 0.232235
+
+[0KRunning with gitlab-runner 18.4.0 (139a0ac0)[0;m
+[0K  on gitlab-runner-e2e-db8fd57b7-w89lj Xi2NEUXg8, system ID: r_ihTztgJVhdTR[0;m
+[0K  feature flags: FF_USE_FASTZIP:true, FF_USE_ADVANCED_POD_SPEC_CONFIGURATION:true, FF_PRINT_POD_EVENTS:true, FF_WAIT_FOR_POD_TO_BE_REACHABLE:true[0;m
+[0K[36;1mResolving secrets[0;m[0;m
+section_start:1795787741:prepare_executor[0K[0K[36;1mPreparing the "kubernetes" executor[0;m[0;m
+[0K"PodAnnotations" "karpenter.sh/do-not-disrupt" overwritten with "true"[0;m
+[0K"CPURequest" overwritten with "2"[0;m
+[0K"MemoryRequest" overwritten with "6Gi"[0;m
+[0K"EphemeralStorageRequest" overwritten with "10Gi"[0;m
+[0K"CPULimit" overwritten with "2"[0;m
+[0K"MemoryLimit" overwritten with "8Gi"[0;m
+[0K"EphemeralStorageLimit" overwritten with "10Gi"[0;m
+[0KUsing Kubernetes namespace: gitlab-runner-e2e[0;m
+[0KUsing Kubernetes executor with image gitlab.com:443/lokki-app/dependency_proxy/containers/node:26 ...[0;m
+[0KUsing attach strategy to execute scripts...[0;m
+[0KUsing effective pull policy of [] for container init-permissions[0;m
+[0KUsing effective pull policy of [] for container postgres[0;m
+[0KUsing effective pull policy of [] for container redis[0;m
+[0KUsing effective pull policy of [] for container minio[0;m
+[0KUsing effective pull policy of [] for container build[0;m
+[0KUsing effective pull policy of [] for container helper[0;m
+section_end:1795787741:prepare_executor[0Ksection_start:1795787741:prepare_script[0K[0K[36;1mPreparing environment[0;m[0;m
+[0KUsing FF_USE_POD_ACTIVE_DEADLINE_SECONDS, the Pod activeDeadlineSeconds will be set to the job timeout: 30m0s...[0;m
+[0;33mWARNING: Advanced Pod Spec configuration enabled, merging the provided PodSpec to the generated one. This is a beta feature and is subject to change. Feedback is collected in this issue: https://gitlab.com/gitlab-org/gitlab-runner/-/issues/29659 ...[0;m
+[0KSubscribing to Kubernetes Pod events...[0;m
+Type      Reason             Message
+Warning   FailedScheduling   0/20 nodes are available: 1 Insufficient cpu, 13 node(s) had untolerated taint(s), 6 node(s) didn't match Pod's node affinity/selector. no new claims to deallocate, preemption: 0/20 nodes are available: 1 No preemption victims found for incoming pod, 19 Preemption is not helpful for scheduling.
+Normal   Nominated   Pod should schedule on: nodeclaim/ci-c9dwq
+Warning   FailedScheduling   0/20 nodes are available: 1 Insufficient cpu, 13 node(s) had untolerated taint(s), 6 node(s) didn't match Pod's node affinity/selector. no new claims to deallocate, preemption: 0/20 nodes are available: 1 No preemption victims found for incoming pod, 19 Preemption is not helpful for scheduling.
+Warning   FailedScheduling   0/20 nodes are available: 1 Insufficient cpu, 13 node(s) had untolerated taint(s), 6 node(s) didn't match Pod's node affinity/selector. no new claims to deallocate, preemption: 0/20 nodes are available: 1 No preemption victims found for incoming pod, 19 Preemption is not helpful for scheduling.
+Warning   FailedScheduling   0/21 nodes are available: 1 Insufficient cpu, 14 node(s) had untolerated taint(s), 6 node(s) didn't match Pod's node affinity/selector. no new claims to deallocate, preemption: 0/21 nodes are available: 1 No preemption victims found for incoming pod, 20 Preemption is not helpful for scheduling.
+Warning   FailedScheduling   0/21 nodes are available: 1 Insufficient cpu, 14 node(s) had untolerated taint(s), 6 node(s) didn't match Pod's node affinity/selector. no new claims to deallocate, preemption: 0/21 nodes are available: 1 No preemption victims found for incoming pod, 20 Preemption is not helpful for scheduling.
+Normal   Scheduled   Successfully assigned gitlab-runner-e2e/runner-xi2neuxg8-project-84517923-concurrent-5-koz7b99z to ip-10-0-4-130.eu-west-3.compute.internal
+Warning   FailedToRetrieveImagePullSecret   Unable to retrieve some image pull secrets (runner-xi2neuxg8-project-84517923-concurrent-5-96aax3as); attempting to pull the image may not succeed.
+Normal   Pulling   Pulling image "registry.gitlab.com/gitlab-org/gitlab-runner/gitlab-runner-helper:x86_64-latest"
+Normal   TaintManagerEviction   Cancelling deletion of Pod gitlab-runner-e2e/runner-xi2neuxg8-project-84517923-concurrent-5-koz7b99z
+Normal   Pulled   Successfully pulled image "registry.gitlab.com/gitlab-org/gitlab-runner/gitlab-runner-helper:x86_64-latest" in 2.155s (2.155s including waiting). Image size: 43928386 bytes.
+Normal   Created   Created container: init-permissions
+Normal   Started   Started container init-permissions
+Normal   Pulling   Pulling image "gitlab.com:443/lokki-app/dependency_proxy/containers/node:26"
+  ✓   92 e2e/equipe-droits.spec.ts:938:3 › Équipe — le droit de prendre une caution › sans le droit, le tiroir de la réservation n'offre pas « Prendre une caution » (4.6s)
+  ✓   93 e2e/equipe-droits.spec.ts:951:3 › Équipe — le droit de prendre une caution › avec le droit, la même fiche l'offre (4.3s)
+  ✓   94 e2e/exemplaire-import.spec.ts:67:3 › import d'exemplaires › a file lands its good row and says why each other row is refused, with the button shut while it checks (8.1s)
+  ✓   95 e2e/exemplaire-import.spec.ts:147:3 › import d'exemplaires › pinned to one article, the article cells are hidden and a row naming another article is refused by name (5.9s)
+  ✓   96 e2e/exemplaire-import.spec.ts:189:3 › import d'exemplaires › the Exemplaires tab and the entry drawer both open the import pinned to their article (7.1s)
+  ✓   97 e2e/exemplaire-import.spec.ts:218:3 › import d'exemplaires › the export writes one row per unit the table shows, in the table's order (6.5s)
+  ✓   98 e2e/facturation-clients.spec.ts:22:3 › Factures — la chaîne d'un document remplacé › une facture émise se lit avec ses actions, et sans erreur d'ouverture (5.1s)

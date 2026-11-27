@@ -156,13 +156,24 @@ async function call(args: string[], deps: GlabDeps): Promise<ApiResult> {
   return { status: classify(httpStatus, text), body: parsed, httpStatus, headers, holdUntil, rateLimitRemaining: remaining, error: oneLine(r.stderr || body) };
 }
 
+/** Request headers a read may add (a Range for a log tail). Credentials, cookies and method overrides (a GET turned into a write) are never ours to set. */
+const FORBIDDEN_HEADERS = /^(authorization|private-token|job-token|deploy-token|cookie|host|x-http-method-override|x-http-method|x-method-override)$/i;
+export function headerRefusal(headers: Record<string, string>): string | null {
+  for (const [k, v] of Object.entries(headers)) {
+    if (!/^[A-Za-z][A-Za-z0-9-]*$/.test(k) || FORBIDDEN_HEADERS.test(k)) return 'header ' + k + ' is not allowed';
+    if (/[\r\n\0]/.test(v)) return 'header ' + k + ' contains a newline or NUL';
+  }
+  return null;
+}
+
 /** A REST call. path is relative to /api/v4 ("projects/a%2Fb/pipelines/1/jobs?include_retried=true"). */
-export async function glabRest(path: string, deps: GlabDeps, method = 'GET'): Promise<ApiResult> {
+export async function glabRest(path: string, deps: GlabDeps, method = 'GET', headers: Record<string, string> = {}): Promise<ApiResult> {
   // reads only: every write goes through glabWrite and its endpoint allowlist, whatever writeActions says
-  const why = method.toUpperCase() !== 'GET' ? method + ' goes through glabWrite' : refusal({ method, path }, deps.writeActions === true);
+  const why = method.toUpperCase() !== 'GET' ? method + ' goes through glabWrite' : refusal({ method, path }, deps.writeActions === true) ?? headerRefusal(headers);
   if (why) return { status: 'refused', body: null, httpStatus: null, headers: {}, holdUntil: null, rateLimitRemaining: null, error: why };
   // "-X GET" always: glab switches to POST by itself as soon as a field is passed.
-  return call(['api', '-i', '-X', method.toUpperCase(), path], deps);
+  const extra = Object.entries(headers).flatMap(([k, v]) => ['-H', k + ': ' + v]);
+  return call(['api', '-i', '-X', method.toUpperCase(), ...extra, path], deps);
 }
 
 /**

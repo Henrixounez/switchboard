@@ -47,6 +47,8 @@ import { readFleetCache, setFocus, touchDashAlive, writeKick } from '../gitlab/c
 import { ensureWatcher } from '../notify/watch.ts';
 import { gitlabEnabled } from '../gitlab/poller.ts';
 import { runAction } from '../project/actions.ts';
+import { channelFor, readChannels, type ChannelInfo } from '../channel/state.ts';
+import { briefViaChannel, channelCall } from '../channel/client.ts';
 
 /** Everything the dashboard reads each refresh. One instance lives for the whole run. */
 export class Collector {
@@ -75,6 +77,8 @@ export class Collector {
   glTab: GlTabData | null = null;
   /** CI entry per MR key (fleet-wide), for the GitLab tab's MR actions. */
   mrCi = new Map<string, CiEntry>();
+  /** Live switchboard channels (sb channel), re-read every refresh and after each verdict. */
+  channels: ChannelInfo[] = [];
 
   constructor(onInfo: () => void = () => {}) {
     this.info = new InfoCache(30_000, onInfo);
@@ -103,12 +107,19 @@ export class Collector {
     this.eta = trainEtas(this.ci, now);
     this.glTab = glTabData(this.cfg, this.sessions, this.ci, this.gitlab, this.health, now);
     this.mrCi = new Map((this.glTab?.mrs ?? []).flatMap((m) => (m.ci ? [[m.mr.key, m.ci] as const] : [])));
+    this.channels = readChannels();
     this.seq++;
     this.enrich(now);
   }
 
   enrich(now = Date.now()): void {
-    this.rows = enrichSessions(this.sessions, { idx: this.withCost ? this.idx : null, paths: this.paths, info: (id) => this.info.get(id), cfg: this.cfg, now, ci: (id) => this.ci.get(id) ?? null, eta: (id) => this.eta.get(id) ?? null });
+    this.rows = enrichSessions(this.sessions, { idx: this.withCost ? this.idx : null, paths: this.paths, info: (id) => this.info.get(id), cfg: this.cfg, now, ci: (id) => this.ci.get(id) ?? null, eta: (id) => this.eta.get(id) ?? null, channel: (s) => channelFor(s, this.channels) });
+  }
+
+  /** The live channel of a session, read now (not from the last refresh). */
+  channelOf(id: string): ChannelInfo | null {
+    const s = this.sessions.find((x) => x.id === id);
+    return s ? channelFor(s, readChannels()) : null;
   }
 }
 
@@ -393,7 +404,11 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
       const e = entryFor(a.id);
       const res = ciAction(a.kind, e, e ? threadsOf(e) : []);
       let flash = res.flash;
-      if (res.clipboard !== null) {
+      // the brief goes straight into the owning session when it has a live channel; else copy + jump as before
+      const via = await briefViaChannel(a.kind, res.clipboard, a.kind === 'brief' && s ? col.channelOf(s.id) : null);
+      if (via.sent && s) flash = 'brief sent to ' + s.number + ' ' + s.title + ' (through its channel)';
+      else if (res.clipboard !== null) {
+        if (via.error) flash += ' (channel: ' + via.error + ')';
         const copied = await runAction({ key: 'copy', label: 'copy', command: ['pbcopy'], stdin: res.clipboard });
         if (!copied.ok) flash = 'could not copy to the clipboard: ' + copied.detail;
         else if (res.focus && s) {
@@ -402,6 +417,20 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
         }
       }
       ui = { ...ui, flash };
+    } else if (a.t === 'channel-verdict' || a.t === 'channel-say') {
+      const s = col.sessions.find((x) => x.id === a.id);
+      const ch = col.channelOf(a.id);
+      const who = s ? s.number + ' ' + s.title : 'the session';
+      if (!ch) ui = { ...ui, flash: 'no live channel for ' + who + ': answer in its tab (enter)' };
+      else if (a.t === 'channel-verdict') {
+        const r = await channelCall(ch.sock, { op: 'verdict', request_id: a.requestId, behavior: a.behavior });
+        ui = { ...ui, flash: r.ok ? (a.behavior === 'allow' ? 'allowed ' : 'denied ') + a.tool + ' in ' + who : 'not answered: ' + (r.error ?? 'failed') };
+      } else {
+        const r = await channelCall(ch.sock, { op: 'say', text: a.text });
+        ui = { ...ui, flash: r.ok ? 'sent to ' + who : 'not sent: ' + (r.error ?? 'failed') };
+      }
+      col.channels = readChannels();
+      col.enrich();
     } else if (a.t === 'snooze') {
       const e = entryFor(a.id);
       if (!e) ui = { ...ui, flash: 'no merge request for this row' };

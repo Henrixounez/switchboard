@@ -137,9 +137,50 @@ test('traceWindow: from 3 lines before the first error marker (max 30), else the
   assert.ok(!w.lines.some((l) => /threshold/.test(l)), 'the window ends before the trailing coverage error');
   const early = traceWindow(['Error: boom', 'at x', 'at y']);
   assert.deepEqual(early.lines, ['Error: boom', 'at x', 'at y'], 'a match at the top has nothing before it');
-  assert.deepEqual(traceWindow(noise(50)), { lines: noise(50).slice(-30), around: false }, 'no marker: the tail');
+  assert.deepEqual(traceWindow(noise(50)), { lines: noise(50).slice(-30), around: false, anchor: null }, 'no marker: the tail');
   for (const m of ['2 failed', 'fail: x', '✗ y', '× z', 'AssertionError', 'UncaughtException', 'coverage threshold', 'npm ERR! code 1']) assert.equal(traceWindow(['ok', m]).around, true, m);
-  assert.deepEqual(traceWindow([]), { lines: [], around: false });
+  assert.deepEqual(traceWindow([]), { lines: [], around: false, anchor: null });
+});
+
+// a real lokki-caisse test:e2e:api trace: shard-prefixed lines, an expected logged ERROR + stack, then the failing spec far below
+const shard = (s: string) => '[shard 2] ' + s;
+const e2eTrace = (): string[] => [
+  ...Array.from({ length: 8 }, (_, i) => shard('11:57:0' + i + ' INFO: request ' + i + ' ok')),
+  shard('11:57:15 ERROR: POSTMARK_WEBHOOK_UNAUTHORIZED invalid token'),
+  shard('    at PostmarkGuard.canActivate (src/postmark/guard.ts:21:11)'),
+  shard('    at processTicksAndRejections (node:internal/process/task_queues:95:5)'),
+  ...Array.from({ length: 12 }, (_, i) => shard('11:57:2' + (i % 10) + ' INFO: after ' + i)),
+  shard('  ✘ src/special-order/special-order-notify.e2e.spec.ts › E2E — a s…'),
+  shard('    Error: expect(received).toBe(expected)'),
+  ...Array.from({ length: 40 }, (_, i) => shard('tail ' + i)),
+];
+const notifyCase = { name: 'E2E — a special order notifies the renter by email', classname: 'src/special-order/special-order-notify.e2e.spec.ts' };
+
+test('traceWindow: the failing JUnit case beats a logged, expected ERROR + stack that came first', () => {
+  const log = e2eTrace();
+  const w = traceWindow(log, 30, [notifyCase]);
+  assert.equal(w.anchor, 'test');
+  assert.equal(w.lines[3], log.find((l) => l.includes('✘'))!, 'three lines of context, then the failing spec (matched by its file / truncated name)');
+  assert.ok(!w.lines.some((l) => l.includes('POSTMARK_WEBHOOK_UNAUTHORIZED')), 'the expected ERROR is above the window');
+  assert.ok(w.lines.length <= 30);
+  // a case named only by its (full) name, no file: the head of the name still finds the truncated trace line
+  const byName = traceWindow(log, 30, [{ name: notifyCase.name, classname: null }]);
+  assert.equal(byName.anchor, 'test');
+  assert.equal(byName.lines[3], w.lines[3]);
+  // a plain mention of the file earlier in the log must not beat the runner's failure line
+  const withRun = [shard('Running src/special-order/special-order-notify.e2e.spec.ts'), ...log];
+  assert.equal(traceWindow(withRun, 30, [notifyCase]).lines[3], w.lines[3]);
+});
+
+test('traceWindow: without known cases a test-runner failure line beats an error marker; markers and the tail remain fallbacks', () => {
+  const log = e2eTrace();
+  const w = traceWindow(log);
+  assert.equal(w.anchor, 'failure');
+  assert.equal(w.lines[3], log.find((l) => l.includes('✘'))!, 'no cases (or none matching): still the ✘ line, not the ERROR one');
+  assert.equal(traceWindow(log, 30, [{ name: 'some other case entirely', classname: 'other/spec.ts' }]).anchor, 'failure', 'cases that never appear in the log fall through to tier 2');
+  for (const m of ['✘ x', '✗ x', '× x', 'FAIL src/a.spec.ts', 'AssertionError [ERR_ASSERTION]', 'Expected: 1', '  ● suite › case', '3 failed, 9 passed']) assert.equal(traceWindow(['ERROR: logged', 'at x', 'at y', 'at z', m]).anchor, 'failure', m);
+  assert.equal(traceWindow(['ok', 'ERROR: logged', 'at x']).anchor, 'error');
+  assert.equal(traceWindow(['ok', 'fine']).anchor, null);
 });
 
 test('the triage block shows the lines around the first error, labelled as such', () => {
@@ -148,7 +189,7 @@ test('the triage block shows the lines around the first error, labelled as such'
   const ci = redEntry(m, { total: 1, failed: 1, errors: 0, suites: [], failedCases: [] });
   const trace = [...Array.from({ length: 20 }, (_, i) => 'before ' + i), 'AssertionError: nope', ...Array.from({ length: 60 }, (_, i) => 'coverage row ' + i)];
   const lines = triageLines(gm(m, { ci, trace }), false).map((l) => l.text);
-  assert.ok(lines.some((l) => /30 log lines from the first error/.test(l)));
+  assert.ok(lines.some((l) => /30 log lines from the first test failure/.test(l)));
   const body = lines.filter((l) => l.includes(' │ '));
   assert.equal(body.length, 30);
   assert.ok(body[3].endsWith('AssertionError: nope'));

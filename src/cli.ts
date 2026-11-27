@@ -37,6 +37,8 @@ const HELP = `switchboard: juggle several Claude Code sessions (Terminal.app)
   sb self-update [--force] [--dry-run]   copy this checkout to the installed copy (tests must pass; --force overrides)
   sb uninstall [--settings P] [--statusline P] [--purge [--yes]] [--dry-run]
   sb doctor [--settings P] [--notify-test]
+  sb channel                  the switchboard channel (an MCP server Claude Code starts; see README "Answer from the dashboard")
+  sb channel install [--apply]   print (--apply: register) the MCP entry and the fish alias that load it
 ${LOT2_HELP}${LOT3_HELP}`;
 
 function flag(args: string[], name: string): string | null {
@@ -179,6 +181,12 @@ export async function main(cmd: string | undefined, args: string[]): Promise<num
 
     case 'self-update':
       return selfUpdate(args, (s) => console.log(s), (s) => console.error(s));
+
+    case 'channel': {
+      if (args[0] !== 'install') { console.error('usage: sb channel (started by Claude Code) | sb channel install [--apply]'); return 2; }
+      const { runChannelInstall } = await import('./channel/install.ts');
+      return runChannelInstall(args.slice(1), (s) => console.log(s), (s) => console.error(s));
+    }
 
     case 'doctor': {
       const checks = await runDoctor(flag(args, '--settings') ?? defaultSettingsPath());

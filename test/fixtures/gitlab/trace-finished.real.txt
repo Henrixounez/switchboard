@@ -1,0 +1,106 @@
+[0KRunning with gitlab-runner 18.4.0 (139a0ac0)[0;m
+[0K  on gitlab-runner-7d75b944d5-nvsdq 3yV_Iu_Cc, system ID: r_6bJpNcrjIpuq[0;m
+[0K  feature flags: FF_USE_FASTZIP:true, FF_USE_ADVANCED_POD_SPEC_CONFIGURATION:true, FF_PRINT_POD_EVENTS:true, FF_WAIT_FOR_POD_TO_BE_REACHABLE:true[0;m
+[0K[36;1mResolving secrets[0;m[0;m
+section_start:1795780946:prepare_executor[0K[0K[36;1mPreparing the "kubernetes" executor[0;m[0;m
+[0K"CPURequest" overwritten with "500m"[0;m
+[0K"MemoryRequest" overwritten with "2Gi"[0;m
+[0K"EphemeralStorageRequest" overwritten with "10Gi"[0;m
+[0K"CPULimit" overwritten with "1000m"[0;m
+[0K"MemoryLimit" overwritten with "4Gi"[0;m
+[0K"EphemeralStorageLimit" overwritten with "10Gi"[0;m
+[0KUsing Kubernetes namespace: gitlab-runner[0;m
+[0KUsing Kubernetes executor with image gitlab.com:443/lokki-app/dependency_proxy/containers/node:26-alpine ...[0;m
+[0KUsing attach strategy to execute scripts...[0;m
+[0KUsing effective pull policy of [] for container build[0;m
+[0KUsing effective pull policy of [] for container helper[0;m
+[0KUsing effective pull policy of [] for container init-permissions[0;m
+section_end:1795780946:prepare_executor[0Ksection_start:1795780946:prepare_script[0K[0K[36;1mPreparing environment[0;m[0;m
+[0KUsing FF_USE_POD_ACTIVE_DEADLINE_SECONDS, the Pod activeDeadlineSeconds will be set to the job timeout: 1h0m0s...[0;m
+[0;33mWARNING: Advanced Pod Spec configuration enabled, merging the provided PodSpec to the generated one. This is a beta feature and is subject to change. Feedback is collected in this issue: https://gitlab.com/gitlab-org/gitlab-runner/-/issues/29659 ...[0;m
+[0KSubscribing to Kubernetes Pod events...[0;m
+Type     Reason      Message
+Normal   Scheduled   Successfully assigned gitlab-runner/runner-3yviucc-project-84517923-concurrent-4-xeewufwk to ip-10-0-3-253.eu-west-3.compute.internal
+Normal   Pulled   Container image "registry.gitlab.com/gitlab-org/gitlab-runner/gitlab-runner-helper:x86_64-latest" already present on machine
+Normal   Created   Created container: init-permissions
+Normal   Started   Started container init-permissions
+Normal   Pulled   Container image "gitlab.com:443/lokki-app/dependency_proxy/containers/node:26-alpine" already present on machine
+Normal   Created   Created container: build
+Normal   Started   Started container build
+Normal   Pulled   Container image "registry.gitlab.com/gitlab-org/gitlab-runner/gitlab-runner-helper:x86_64-latest" already present on machine
+Normal   Created   Created container: helper
+Normal   Started   Started container helper
+Running on runner-3yviucc-project-84517923-concurrent-4-xeewufwk via gitlab-runner-7d75b944d5-nvsdq...
+
+section_end:1795780951:prepare_script[0Ksection_start:1795780951:get_sources[0K[0K[36;1mGetting source from Git repository[0;m[0;m
+[32;1mGitaly correlation ID: a610fbdf596f4742-CDG[0;m
+[32;1mFetching changes with git depth set to 20...[0;m
+Initialized empty Git repository in /builds/lokki-app/lokki-caisse/.git/
+[32;1mCreated fresh repository.[0;m
+[32;1mChecking out 9520be6a as detached HEAD (ref is refs/merge-requests/228/merge)...[0;m
+
+[32;1mSkipping Git submodules setup[0;m
+
+section_end:1795780985:get_sources[0Ksection_start:1795780985:download_artifacts[0K[0K[36;1mDownloading artifacts[0;m[0;m
+[32;1mDownloading artifacts for gate:mr-proof (18428966796)...[0;m
+Direct download from cdn.artifacts.gitlab-static.net[0;m  correlation_id[0;m=a610fcd87f5a004f-CDG id[0;m=18428966796 status[0;m=302 token[0;m=eyJraWQiO
+Downloading artifacts from coordinator... ok      [0;m  correlation_id[0;m=9b40ce160198498fa0195ceba13f0d4c id[0;m=18428966796 status[0;m=200 token[0;m=eyJraWQiO
+
+section_end:1795780986:download_artifacts[0Ksection_start:1795780986:step_script[0K[0K[36;1mExecuting "step_script" stage of the job script[0;m[0;m
+[32;1m$ if [ "${TRAIN_PROVEN_SHA:-}" = "$CI_COMMIT_SHA" ] && [ "$CI_COMMIT_BRANCH" = "master" ]; then # collapsed multi-line command[0;m
+[32;1m$ if [ -n "${PROOF_SKIP_JOBS:-}" ] && [ "${PROOF_PIPELINE_ID:-}" = "$CI_PIPELINE_ID" ]; then # collapsed multi-line command[0;m
+[32;1m$ npm install --global pnpm@${PNPM_VERSION}[0;m
+
+added 2 packages in 4s
+npm warn install-scripts 1 package has install scripts not yet covered by allowScripts:
+npm warn install-scripts   pnpm@12.18.0 (preinstall: node install.js; postinstall: node install.js)
+npm warn install-scripts
+npm warn install-scripts Run `npm install -g --allow-scripts=pnpm` to allow these scripts once, or `npm config set allow-scripts=pnpm --location=user` to allow them for all global installs.
+[32;1m$ pnpm config set store-dir .pnpm-store[0;m
+[32;1m$ pnpm install --frozen-lockfile --filter lokki-caisse[0;m
+? Verifying lockfile against supply-chain policies (1039 entries)...
+✓ Lockfile passes supply-chain policies (1039 entries in 2.3s)
+Lockfile is up to date, resolution step is skipped
+Packages are hard linked from the content-addressable store to the virtual store.
+  Content-addressable store is at: /builds/lokki-app/lokki-caisse/.pnpm-store/v11
+  Virtual store is at:             node_modules/.pnpm
+Downloading jscpd-linux-x64-musl@5.4.3: 0.00 B/10.57 MB
+Downloading @typescript/typescript-linux-x64@7.0.2: 0.00 B/9.66 MB
+Downloading @oxlint/binding-linux-x64-musl@1.93.0: 0.00 B/6.58 MB
+Downloading @oxlint-tsgolint/linux-x64@7.0.2006: 0.00 B/7.83 MB
+Downloading @turbo/linux-64@2.11.10: 0.00 B/19.62 MB
+Progress: resolved 84, reused 0, downloaded 75, added 74
+Progress: resolved 84, reused 0, downloaded 83, added 82
+Packages: +84
+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+Progress: resolved 84, reused 0, downloaded 84, added 84, done
+. prepare$ simple-git-hooks
+. prepare: [INFO] SKIP_INSTALL_SIMPLE_GIT_HOOKS is set to "1", skipping installing hook.
+. prepare: Done
+
+devDependencies:
++ @typescript/native <- typescript 7.0.2
++ dependency-cruiser 18.8.0
++ eslint-plugin-playwright 2.12.2
++ jscpd 5.4.3
++ knip 6.45.1
++ lint-staged 17.6.0
++ mprocs 0.9.6
++ oxfmt 0.78.0
++ oxlint 1.93.0
++ oxlint-tsgolint 7.0.2006
++ simple-git-hooks 2.14.0
++ turbo 2.11.10
++ typescript <- @typescript/typescript6 6.0.2
+
+Done in 5s using pnpm v12.18.0
+[32;1m$ pnpm format:check[0;m
+$ oxfmt --check .
+Checking formatting...
+
+All matched files use the correct format.
+Finished in 3926ms on 9204 files using 1 threads.
+
+section_end:1795780999:step_script[0Ksection_start:1795780999:cleanup_file_variables[0K[0K[36;1mCleaning up project directory and file based variables[0;m[0;m
+
+section_end:1795781000:cleanup_file_variables[0K[32;1mJob succeeded[0;m

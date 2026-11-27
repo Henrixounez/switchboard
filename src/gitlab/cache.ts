@@ -4,7 +4,7 @@ import { stateDir } from '../paths.ts';
 import { readJson, writeJsonAtomic } from '../state/store.ts';
 import { withFileLock } from '../state/lock.ts';
 import type { TraceTail } from './parse.ts';
-import type { FailedCase, Fleet, FleetEvent, Job, PipelineRef, TestReport } from './types.ts';
+import type { FailedCase, Fleet, FleetEvent, Job, PipelineNeeds, PipelineRef, TestReport } from './types.ts';
 import type { ApiStatus } from './glab.ts';
 
 export function gitlabDir(): string { return join(stateDir(), 'gitlab'); }
@@ -14,6 +14,7 @@ export function focusFile(): string { return join(gitlabDir(), 'focus.json'); }
 export function jobsFile(pipelineId: number): string { return join(gitlabDir(), 'jobs', pipelineId + '.json'); }
 export function reportFile(pipelineId: number): string { return join(gitlabDir(), 'reports', pipelineId + '.json'); }
 export function traceFile(jobId: number): string { return join(gitlabDir(), 'trace', jobId + '.json'); }
+export function needsFile(pipelineId: number): string { return join(gitlabDir(), 'needs', pipelineId + '.json'); }
 
 /**
  * The poller's whole state, persisted so a restarted watcher keeps the cadence and, above all, the auth backoff.
@@ -110,6 +111,10 @@ export function readTrace(jobId: number): TraceCache | null { return readJson<Tr
 export interface JobsCache { fetchedAt: number; pipelineId: number; jobs: Job[]; status?: string }
 export function writeJobs(c: JobsCache): void { writeJsonAtomic(jobsFile(c.pipelineId), c); }
 export function readJobs(pipelineId: number): JobsCache | null { return readJson<JobsCache>(jobsFile(pipelineId)); }
+
+/** Job dependencies of a pipeline (needs: and the previous-stage rule), once per pipeline id: they do not change inside a pipeline. */
+export function writeNeeds(c: PipelineNeeds): void { writeJsonAtomic(needsFile(c.pipelineId), c); }
+export function readNeeds(pipelineId: number): PipelineNeeds | null { return readJson<PipelineNeeds>(needsFile(pipelineId)); }
 
 export interface ReportCache { fetchedAt: number; pipelineId: number; report: TestReport }
 

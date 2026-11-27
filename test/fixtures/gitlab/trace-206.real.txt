@@ -1,0 +1,51 @@
+HTTP/2.0 206 Partial Content
+Accept-Ranges: bytes
+Cache-Control: no-cache
+Cf-Cache-Status: BYPASS
+Cf-Ray: a611b25a4cfed702-CDG
+Content-Disposition: infile; filename="18428966797.log"
+Content-Length: 500
+Content-Range: bytes 6157-6656/6657
+Content-Security-Policy: default-src 'none'
+Content-Type: text/plain
+Date: Fri, 27 Nov 2026 14:07:00 GMT
+Etag: "00ae64a93df47d6ae9913a79577d1f8c"
+Gitlab-Lb: haproxy-main-http-us-east1-d-64c64c49cc-b9l7v
+Gitlab-Sv: api-gke-us-east1-d
+Last-Modified: Fri, 27 Nov 2026 12:05:27 GMT
+Nel: {"max_age": 0}
+Ratelimit-Limit: 2000
+Ratelimit-Name: throttle_authenticated_api
+Ratelimit-Observed: 25
+Ratelimit-Remaining: 1975
+Ratelimit-Reset: 1795788480
+Server: cloudflare
+Strict-Transport-Security: max-age=31536000
+Vary: Origin
+X-Content-Type-Options: nosniff
+X-Frame-Options: SAMEORIGIN
+X-Gitlab-Meta: {"correlation_id":"a611b25a4cfed702-CDG","version":"1"}
+X-Goog-Generation: 1795781127836677
+X-Goog-Hash: crc32c=YThomQ==, md5=AK5kqT30fWrpkTp5V30fjA==
+X-Goog-Metageneration: 1
+X-Goog-Storage-Class: STANDARD
+X-Goog-Stored-Content-Encoding: identity
+X-Goog-Stored-Content-Length: 6657
+X-Guploader-Uploadid: AFy3sg0DGDQXOEtIq-xAdAbSl5oo0FgerWkFyunWtzgmByXgAkMz5-Yjp6hhBUeWn3sz7d5sR3JIyEg
+X-Request-Id: a611b25a4cfed702-CDG
+X-Runtime: 0.132945
+
+bo 2.11.10
++ typescript <- @typescript/typescript6 6.0.2
+
+Done in 5s using pnpm v12.18.0
+[32;1m$ pnpm format:check[0;m
+$ oxfmt --check .
+Checking formatting...
+
+All matched files use the correct format.
+Finished in 3926ms on 9204 files using 1 threads.
+
+section_end:1795780999:step_script[0Ksection_start:1795780999:cleanup_file_variables[0K[0K[36;1mCleaning up project directory and file based variables[0;m[0;m
+
+section_end:1795781000:cleanup_file_variables[0K[32;1mJob succeeded[0;m

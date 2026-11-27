@@ -12,6 +12,10 @@ if (cmd === 'hook') {
     /* a hook never fails */
   }
   process.exit(0);
+} else if (cmd === 'channel' && rest.length === 0) {
+  // the MCP server Claude Code spawns: stdout carries JSON-RPC only, so none of the CLI is loaded
+  const { runChannel } = await import('../src/channel/server.ts');
+  process.exitCode = await runChannel();
 } else {
   const { main } = await import('../src/cli.ts');
   process.exitCode = await main(cmd, rest);

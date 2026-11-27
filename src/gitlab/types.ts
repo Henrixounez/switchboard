@@ -28,6 +28,22 @@ export interface Job {
 
 export interface Stage { name: string; status: CiStatus; jobs: Job[] }
 
+/**
+ * What a job waits for, from the GraphQL job list (needs do not change within a pipeline: read once per pipeline id).
+ * needs: the names the job declares with needs: (empty = none declared). after: previousStageJobsOrNeeds, GitLab's own
+ * answer to "what must finish first" (the declared needs, else every job of the previous stage).
+ */
+export interface JobNeeds { name: string; stage: string; needs: string[]; after: string[] }
+export interface PipelineNeeds {
+  fetchedAt: number;
+  pipelineId: number;
+  pipelineIid: number | null;
+  /** Stage names in pipeline order. */
+  stages: string[];
+  /** The latest attempt of each job (retried attempts left out). */
+  jobs: JobNeeds[];
+}
+
 export interface Downstream {
   iid: number | null;
   status: CiStatus;
