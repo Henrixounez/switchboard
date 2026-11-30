@@ -8,6 +8,7 @@ import { DASH_DEFAULTS } from '../src/dash/settings.ts';
 import { ensureSelection, initialUi, itemKeys, menuEntries, parseKeys, reduceDash, type DashCtx, type UiState } from '../src/dash/keys.ts';
 import { detailPane, glyphCell, headerLine, lastFromAgent, listWidth, renderDashboard, rowCols, rowDetail, rowLine, type GlHealth } from '../src/dash/layout.ts';
 import { trainEtaSeconds } from '../src/gitlab/rules.ts';
+import { prevTab, TAB_ORDER } from '../src/dash/board-keys.ts';
 import { attentionQueue, buildFrame, FREEZE_MS, isUnseen, keyContext, landOn, nextInQueue, observeRows, rowSig, stableItems, staleness, type ListSnapshot } from '../src/dash/cockpit.ts';
 import { tabTargets } from '../src/dash/gltarget.ts';
 import { stripSgr, truncateVisible, visibleWidth, strWidth } from '../src/dash/text.ts';
@@ -239,6 +240,11 @@ test('keys: q quits, esc is a no-op at the top and goes back from the detail, ta
   assert.equal(reduceDash(detail, { t: 'esc' }, rows, NOW).ui.focus, 'list');
   assert.equal(reduceDash(detail, { t: 'char', ch: 'h' }, rows, NOW).ui.focus, 'list');
   assert.equal(reduceDash(ui, { t: 'tab' }, rows, NOW).ui.tab, 'gitlab');
+  // shift+tab: the tab on the left, wrapping from the first to the last
+  assert.equal(reduceDash(ui, { t: 'btab' }, rows, NOW).ui.tab, 'board');
+  assert.equal(prevTab('board'), TAB_ORDER[TAB_ORDER.length - 1]);
+  assert.equal(prevTab('gitlab'), 'agents');
+  assert.deepEqual(parseKeys('\x1b[Z'), [{ t: 'btab' }]);
   for (const ch of ['a', 'd', 'r']) assert.match(reduceDash(ui, { t: 'char', ch }, rows, NOW).ui.flash ?? '', /\? menu/);
   assert.deepEqual(parseKeys('\x1b[C\x1b[D\t\x1b\x03'), [{ t: 'right' }, { t: 'left' }, { t: 'tab' }, { t: 'esc' }, { t: 'cancel' }]);
 });

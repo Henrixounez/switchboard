@@ -13,6 +13,8 @@ import { BOARD_RES, BOARD_RESFOLD, RESUME_FOLD } from './resume-view.ts';
 
 export const TAB_ORDER: Tab[] = ['board', 'agents', 'gitlab', 'day'];
 export const nextTab = (t: Tab): Tab => TAB_ORDER[(TAB_ORDER.indexOf(t) + 1) % TAB_ORDER.length];
+/** shift+tab: the tab on the left, wrapping. */
+export const prevTab = (t: Tab): Tab => TAB_ORDER[(TAB_ORDER.indexOf(t) + TAB_ORDER.length - 1) % TAB_ORDER.length];
 export const LANDING_TABS: Tab[] = ['agents', 'board', 'gitlab', 'day'];
 
 type Reduce = (ui: UiState, key: Key, ctx: DashCtx, now: number) => Reduced;
@@ -134,6 +136,7 @@ function dayKey(ui: UiState, key: Key, ctx: DashCtx, now: number, reduce: Reduce
     case 'pgup': return scroll(-10);
     case 'pgdn': return scroll(10);
     case 'tab': return { ui: { ...ui, tab: nextTab('day'), focus: 'list' }, action: null };
+    case 'btab': return { ui: { ...ui, tab: prevTab('day'), focus: 'list' }, action: null };
     case 'char': {
       const ch = key.ch;
       if (ch === 'T') return { ui: dayBack(ui), action: null };
@@ -184,6 +187,7 @@ export function boardKeys(ui0: UiState, key: Key, ctx: DashCtx, now: number, red
     }
     case 'esc': case 'backspace': case 'clear': return { ui, action: null };
     case 'tab': return { ui: { ...ui, tab: nextTab('board'), focus: 'list' }, action: null };
+    case 'btab': { const t = prevTab('board'); return { ui: t === 'day' ? toDay(ui, 'board') : { ...ui, tab: t, focus: 'list' }, action: null }; }
     case 'enter': {
       const k = boardCursor(ui.boardSel, ctx.board);
       if (k === BOARD_RESFOLD) return { ui: { ...ui, resumeOpen: true }, action: null };

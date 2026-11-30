@@ -45,7 +45,7 @@ export function panelEntries(ui: UiState, ctx: DashCtx): PanelEntry[] {
   }
   out.push({ group: 'Keys', key: 'T', label: ui.tab === 'day' ? 'back to the tab you came from' : 'the Day tab: timeline of today + end-of-day recap', short: ui.tab === 'day' ? 'back' : 'day', value: 'key:T' });
   out.push({ group: 'Keys', key: 'space', label: 'next thing that needs you', short: 'next', value: 'key: ' });
-  out.push({ group: 'Keys', key: 'tab', label: 'switch tab', short: 'switch', value: 'tab' });
+  out.push({ group: 'Keys', key: 'tab', label: 'switch tab (shift+tab: back)', short: 'switch', value: 'tab' });
   out.push({ group: 'Keys', key: '?', label: 'all actions & keys (type to filter)', short: 'all', value: 'key:?' });
   return out;
 }

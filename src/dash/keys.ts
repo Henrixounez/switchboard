@@ -14,7 +14,7 @@ import { RELEASE_PREFIX, RESUME_PREFIX, type DashRow } from './view.ts';
 import type { ResumeEntry } from '../history/resume.ts';
 import { RESUME_FOLD } from './resume-view.ts';
 import { canReply, channelRequest } from './channel.ts';
-import { boardItemKeys, boardKeys, nextTab, toDay } from './board-keys.ts';
+import { boardItemKeys, boardKeys, nextTab, prevTab, toDay } from './board-keys.ts';
 import type { BoardView } from './board.ts';
 import type { Zoom } from './timeline.ts';
 import { retryKey } from './retry-key.ts';
@@ -25,7 +25,7 @@ import type { InboxEntry } from '../notify/inbox.ts';
 export interface MouseKey { t: 'mouse'; kind: 'press' | 'release' | 'wheel-up' | 'wheel-down' | 'other'; x: number; y: number }
 
 /** The dashboard's keys: the picker's, plus ← → tab, a lone Esc told apart from Ctrl-C (cancel), and the mouse. */
-export type Key = PickerKey | { t: 'left' } | { t: 'right' } | { t: 'tab' } | { t: 'esc' } | { t: 'pgup' } | { t: 'pgdn' } | MouseKey;
+export type Key = PickerKey | { t: 'left' } | { t: 'right' } | { t: 'tab' } | { t: 'btab' } | { t: 'esc' } | { t: 'pgup' } | { t: 'pgdn' } | MouseKey;
 
 /** One SGR mouse report "ESC [ < b ; x ; y M|m" (1-based x, y; m is the release). */
 const SGR_MOUSE = /^\x1b\[<(\d+);(\d+);(\d+)([Mm])/;
@@ -61,7 +61,7 @@ export function splitPartialMouse(chunk: string): { whole: string; rest: string 
 /** Split one raw stdin chunk into keys. Esc alone is 'esc'; Ctrl-C / Ctrl-D are 'cancel' (quit). Mouse reports never become 'char'. */
 export function parseKeys(chunk: string): Key[] {
   const keys: Key[] = [];
-  const arrow: Record<string, Key> = { A: { t: 'up' }, B: { t: 'down' }, C: { t: 'right' }, D: { t: 'left' }, Z: { t: 'tab' } };
+  const arrow: Record<string, Key> = { A: { t: 'up' }, B: { t: 'down' }, C: { t: 'right' }, D: { t: 'left' }, Z: { t: 'btab' } };
   for (let i = 0; i < chunk.length; i++) {
     const ch = chunk[i];
     if (ch === '\x1b') {
@@ -496,7 +496,7 @@ export function reduceDash(ui0: UiState, key: Key, ctxIn: DashCtx | DashRow[], n
     if (key.t === 'clear') return set('');
     if (key.t === 'char') return printable(key.ch) ? set(f.q + key.ch) : { ui, action: null };
     // typing a filter: switching tab or focus would strand it; ↑↓ still move the list cursor (they fall through)
-    if (key.t === 'tab' || key.t === 'left' || key.t === 'right') return { ui, action: null };
+    if (key.t === 'tab' || key.t === 'btab' || key.t === 'left' || key.t === 'right') return { ui, action: null };
   }
   const cleared: UiState = { ...ui, flash: null, digitBuf: '' };
   const onGl = ui.tab === 'gitlab';
@@ -539,6 +539,7 @@ export function reduceDash(ui0: UiState, key: Key, ctxIn: DashCtx | DashRow[], n
     case 'right': return onGl ? glRight(cleared, ctx) : onResFold ? expandResume(cleared) : right(cleared, sel, onFold);
     case 'left': return onGl ? glLeft(cleared, ctx) : onRes && ui.focus !== 'detail' ? foldResume(cleared) : left(cleared, sel, ctx);
     case 'tab': return { ui: nextTab(ui.tab) === 'day' ? toDay({ ...cleared, glLog: null }, ui.tab) : { ...cleared, tab: nextTab(ui.tab), focus: 'list', glLog: null }, action: null };
+    case 'btab': return { ui: prevTab(ui.tab) === 'day' ? toDay({ ...cleared, glLog: null }, ui.tab) : { ...cleared, tab: prevTab(ui.tab), focus: 'list', glLog: null }, action: null };
     case 'pgup': case 'pgdn': return { ui: cleared, action: null };
     case 'enter':
       if (onResFold) return expandResume(cleared);
