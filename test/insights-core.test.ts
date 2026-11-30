@@ -168,6 +168,7 @@ test('swimlane: a session left open for days shows its last burst, and the sessi
   assert.equal(l.trimmedFrom, at(9, 0, -3));
   const all = [...list, ev(at(8), 'old', 'UserPromptSubmit', 'working', null, '/x/y/.claude/worktrees/agent-1'), ev(at(8, 10), 'old', 'Stop', 'done', null, '/x/y/.claude/worktrees/agent-1'), ev(at(9, 0, -20), 'ancient', 'Stop', 'done')];
   const s = swimSessions(all, NOW, 7, new Map([['s', 'My session']]));
+  assert.equal(swimSessions(all, NOW, 7, new Map(), new Set(), () => 'From transcript')[0].title, 'From transcript', 'an ended session is named by its transcript title');
   assert.deepEqual(s.map((x) => x.id), ['s', 'old']);
   assert.equal(s[0].title, 'My session');
   assert.match(s[1].title, /^y old$/, 'a worktree is named after its project');
@@ -370,11 +371,12 @@ test('keys: I opens the Insights tab from any tab and I or esc go back; ←→ a
   assert.match(press(onIns({ view: 'cost' }), 'm').flash ?? '', /heatmap/);
 });
 
-test('keys: on the swimlanes ←→ are off and ↑↓ pick the session; elsewhere ↑↓ scroll the page; tab goes on to the Board; space and q behave as on the Day tab', () => {
+test('keys: on the swimlanes ←→ walk the views like elsewhere and ↑↓ pick the session; elsewhere ↑↓ scroll the page; tab goes on to the Board; space and q behave as on the Day tab', () => {
   const s = onIns({ view: 'swimlane' });
-  assert.equal(press(s, { t: 'right' }).insights!.view, 'swimlane');
-  assert.match(press(s, { t: 'right' }).flash ?? '', /↑↓ pick a session/);
-  assert.equal(press(s, ']').insights!.view, 'releases', '[ ] still change the view');
+  assert.equal(press(s, { t: 'right' }).insights!.view, 'releases');
+  assert.equal(press(s, ']').insights!.view, 'releases');
+  assert.notEqual(press(s, { t: 'left' }).insights!.view, 'swimlane', '← goes to the previous view');
+  assert.equal(press(s, 'l').insights!.view, 'releases');
   assert.equal(press(s, { t: 'down' }, { t: 'down' }).insights!.sel, 2);
   assert.equal(press(s, { t: 'up' }).insights!.sel, 0, 'never below the first');
   assert.equal(press(onIns(), { t: 'down' }, { t: 'down' }).listOff, 2);
@@ -403,7 +405,7 @@ test('the ? menu and the ACTIONS panel list the Insights keys, and a click on an
   assert.equal(run('insights:mode', ui).insights!.mode, 'waiting');
   assert.equal(run('insights:go', ui).tab, 'agents');
   assert.equal(run('insights:go', { ...initialUi(), tab: 'gitlab' }).tab, 'insights');
-  assert.deepEqual(itemKeys(onIns({ view: 'swimlane' }), ctx).map((k) => k.key), ['↑↓', '+/−', '[ ]', 'I']);
+  assert.deepEqual(itemKeys(onIns({ view: 'swimlane' }), ctx).map((k) => k.key), ['↑↓', '←→', '+/−', 'I']);
   assert.deepEqual(itemKeys(ui, ctx).map((k) => k.key), ['←→', '+/−', 'm', 'I']);
 });
 

@@ -12,6 +12,7 @@ import { dayLabel, fmtSpan, hhmm, notEnough, shade, heading } from './charts.ts'
 import { readEventsCached, recordedDays, spansOfSession } from './events.ts';
 import { readShips, shipSpans, type ShipRecord } from '../dash/shipping-store.ts';
 import type { ReadDeps, ViewOpts, ViewOut } from './types.ts';
+import { transcriptTitle } from '../history/transcript-title.ts';
 
 export type Iv = [number, number];
 
@@ -47,7 +48,7 @@ const AGENT_CAP_MS = 45 * 60_000;
 const dirName = (cwd: string, id: string) => (cwd.split('/.claude/worktrees/')[0].split('/').filter(Boolean).pop() ?? id.slice(0, 8));
 
 /** Pure: the sessions with events in the last `days` days, the most recently active first. */
-export function swimSessions(events: ReportEvent[], now: number, days: number, titles: Map<string, string>, live: ReadonlySet<string> = new Set()): SwSession[] {
+export function swimSessions(events: ReportEvent[], now: number, days: number, titles: Map<string, string>, live: ReadonlySet<string> = new Set(), titleOf?: (id: string, cwd: string) => string | null): SwSession[] {
   const since = now - days * 86_400_000;
   const by = new Map<string, ReportEvent[]>();
   for (const e of events) by.set(e.session, [...(by.get(e.session) ?? []), e]);
@@ -57,7 +58,7 @@ export function swimSessions(events: ReportEvent[], now: number, days: number, t
     if (last.t < since) continue;
     const cwd = [...list].reverse().find((e) => e.cwd)?.cwd ?? '';
     const prompts = countPrompts(list).permission;
-    out.push({ id, title: titles.get(id) ?? dirName(cwd, id) + ' ' + id.slice(0, 4), cwd, from: list[0].t, to: live.has(id) && last.state !== 'ended' ? now : last.t, live: live.has(id) && last.state !== 'ended', prompts });
+    out.push({ id, title: titles.get(id) ?? titleOf?.(id, cwd) ?? dirName(cwd, id) + ' ' + id.slice(0, 4), cwd, from: list[0].t, to: live.has(id) && last.state !== 'ended' ? now : last.t, live: live.has(id) && last.state !== 'ended', prompts });
   }
   return out.sort((a, b) => b.to - a.to || a.id.localeCompare(b.id)).slice(0, 40);
 }
@@ -165,7 +166,7 @@ export function readSwimlane(d: ReadDeps): SwimlaneData {
   const events = readEventsCached();
   const titles = new Map(d.sessions.map((s) => [s.id, s.title] as const));
   const live = new Set(d.sessions.map((s) => s.id));
-  const sessions = swimSessions(events, d.now, d.days, titles, live);
+  const sessions = swimSessions(events, d.now, d.days, titles, live, transcriptTitle);
   const memo = new Map<string, SessionLanes>();
   const ships = readShips();
   return {

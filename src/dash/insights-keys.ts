@@ -1,5 +1,5 @@
 /**
- * Keys of the Insights tab, pure. ←→ (h l) and [ ] walk the sub-views (swimlanes keep ←→ for nothing: ↑↓ pick a session there),
+ * Keys of the Insights tab, pure. ←→ (h l) and [ ] walk the sub-views (on swimlanes ↑↓ pick a session),
  * + / − the period (7 / 14 / 30 days), m flips the heatmap between "working" and "waited on you" (the burn: tokens / cost), ↑↓ (j k, pgup pgdn) scroll the
  * page, I or esc go back to the tab I was pressed on, T the Day tab, tab the next tab, space the next attention entry, q quits.
  * ? , and the digits run as anywhere else (null: reduceDash carries on); anything else only says the keys.
@@ -31,7 +31,6 @@ export function insightsKey(ui: UiState, key: Key, ctx: DashCtx, now: number, re
     const next = VIEW_IDS[Math.max(0, Math.min(VIEW_IDS.length - 1, i + d))];
     return next === iu.view ? { ui, action: null } : set({ view: next, sel: 0 }, { listOff: 0 });
   };
-  const arrow = (d: -1 | 1): Reduced => (swim ? { ui: { ...ui, flash: 'swimlanes: ↑↓ pick a session · [ ] change view' }, action: null } : view(d));
   const period = (d: -1 | 1): Reduced => {
     const i = Math.max(0, PERIODS.indexOf(iu.days));
     const days = PERIODS[Math.max(0, Math.min(PERIODS.length - 1, i + d))] as Period;
@@ -41,8 +40,8 @@ export function insightsKey(ui: UiState, key: Key, ctx: DashCtx, now: number, re
   switch (key.t) {
     case 'esc': return { ui: back(ui), action: null };
     case 'cancel': return { ui, action: { t: 'quit' } };
-    case 'left': return arrow(-1);
-    case 'right': return arrow(1);
+    case 'left': return view(-1);
+    case 'right': return view(1);
     case 'up': return move(-1);
     case 'down': return move(1);
     case 'pgup': return pick ? move(-5) : move(-10);
@@ -56,8 +55,8 @@ export function insightsKey(ui: UiState, key: Key, ctx: DashCtx, now: number, re
       if (ch === 'q') return { ui, action: { t: 'quit' } };
       if (ch === '[') return view(-1);
       if (ch === ']') return view(1);
-      if (ch === 'h') return arrow(-1);
-      if (ch === 'l') return arrow(1);
+      if (ch === 'h') return view(-1);
+      if (ch === 'l') return view(1);
       if (ch === 'j') return move(1);
       if (ch === 'k') return move(-1);
       if (ch === '+' || ch === '=') return period(1);

@@ -390,7 +390,7 @@ export function menuEntries(ui: UiState, ctx: DashCtx): MenuEntry[] {
   if (ui.tab === 'day') e('copy the end-of-day recap as markdown (stand-up: shipped, opened, sessions, reviews, to resume, cost)', 'copy-recap', 'y');
   if (ui.tab === 'insights') {
     const v = (ui.insights ?? INSIGHTS_DEFAULT).view;
-    e('next sub-view: heatmap, lead time, CI, cost, swimlanes, releases (←→ or [ ] walk them' + (v === 'swimlane' ? '; ←→ are off on swimlanes' : '') + ')', 'insights:view', ']');
+    e('next sub-view: heatmap, lead time, CI, cost, swimlanes, releases (←→ or [ ] walk them)', 'insights:view', ']');
     e('period: 7, 14 or 30 days (+ longer, − shorter)', 'insights:period', '+');
     if (v === 'heatmap') e('heatmap mode: sessions working ↔ time they waited on you', 'insights:mode', 'm');
     if (v === 'burn') e('burn mode: fresh tokens ↔ cost; ↑↓ pick the 5h window (current, earlier, last 24h)', 'insights:mode', 'm');
