@@ -7,6 +7,7 @@
 import type { RowLink } from '../gitlab/links.ts';
 import type { Ship } from '../dash/ship.ts';
 import type { EventSummary } from './restore.ts';
+import { withCodeMode } from './codemode.ts';
 
 export const LOOKBACK_DAYS = 14;
 /** A handoff counts for a session when it was written while the session ran (its first event, minus a minute, to its last plus this). */
@@ -201,9 +202,19 @@ export function groupByDay(entries: ResumeEntry[], now: number): ResumeDay[] {
 
 // ---------- reopening ----------
 
-/** The argv a reopen runs in the session's folder: never a shell string (open-tab.ts writes it to a /bin/sh launcher, each word quoted). */
-export function reopenArgv(claude: string, id: string): string[] {
-  return [claude, '--resume', id];
+/**
+ * The argv a reopen runs in the session's folder: never a shell string (open-tab.ts writes it to a /bin/sh launcher, each word quoted).
+ * A session that ran in Code Mode is resumed with env CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1 (via env(1)), else the resumed session blocks.
+ */
+export function reopenArgv(claude: string, id: string, codeMode = false): string[] {
+  return withCodeMode([claude, '--resume', id], codeMode);
+}
+
+/** Pure: sb restore's list narrowed to the unfinished rule of TO RESUME (not dismissed there); null entries (rule not computed) or `all`: the list as it is. */
+export function restrictToUnfinished<T extends { id: string }>(cands: T[], entries: Array<Pick<ResumeEntry, 'id' | 'dismissed'>> | null, all: boolean): T[] {
+  if (all || !entries) return cands;
+  const keep = new Set(entries.filter((e) => !e.dismissed).map((e) => e.id));
+  return cands.filter((c) => keep.has(c.id));
 }
 
 export type OpenTab = (cwd: string, argv: string[]) => Promise<{ ok: boolean; detail: string }>;
@@ -212,13 +223,13 @@ export type OpenTab = (cwd: string, argv: string[]) => Promise<{ ok: boolean; de
  * Reopen each entry in a new Terminal tab (a window when tabs cannot open), one after the other; marks the ones that opened as
  * restored (they leave the group). Returns the flash. Only ever called after a key press (R, or "reopen all" confirmed with y).
  */
-export async function reopenEntries(entries: Array<Pick<ResumeEntry, 'id' | 'cwd' | 'title'>>, d: { open: OpenTab; claude: string; mark: (ids: string[], now: number) => void; now: () => number; pause?: (ms: number) => Promise<void> }): Promise<{ flash: string; opened: string[] }> {
+export async function reopenEntries(entries: Array<Pick<ResumeEntry, 'id' | 'cwd' | 'title'> & { transcriptPath?: string | null }>, d: { open: OpenTab; claude: string; /** Did the session at this transcript run in Code Mode? (codemode.ts); absent: never. */ codeMode?: (transcriptPath: string | null) => boolean; mark: (ids: string[], now: number) => void; now: () => number; pause?: (ms: number) => Promise<void> }): Promise<{ flash: string; opened: string[] }> {
   const opened: string[] = [];
   let failed: string | null = null;
   let window = false;
   for (const [n, e] of entries.entries()) {
     if (n > 0 && d.pause) await d.pause(700);
-    const r = await d.open(e.cwd, reopenArgv(d.claude, e.id));
+    const r = await d.open(e.cwd, reopenArgv(d.claude, e.id, d.codeMode?.(e.transcriptPath ?? null) ?? false));
     if (r.ok) {
       opened.push(e.id);
       if (/window/.test(r.detail)) window = true;

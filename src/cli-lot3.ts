@@ -6,8 +6,10 @@ import { loadConfig, type Config } from './config.ts';
 import { resolveRef } from './focus.ts';
 import { liveSessions } from './gather.ts';
 import { pickFromList } from './history/listpicker.ts';
-import { eventTimes, lastWorkday } from './history/resume.ts';
-import { markRestored, parseSelection, parseSince, readEventLines, readRestored, restoreCandidates, foldEvents, titleFromTail, transcriptFor, type RestoreCandidate } from './history/restore.ts';
+import { eventTimes, lastWorkday, reopenArgv, restrictToUnfinished, unfinishedSessions, type ResumeEntry } from './history/resume.ts';
+import { transcriptUsesCodeMode } from './history/codemode.ts';
+import { readHandoff } from './dash/resume-read.ts';
+import { markRestored, parseSelection, parseSince, readEventLines, readRestored, restoreCandidates, foldEvents, titleFromTail, transcriptFor, type EventSummary, type RestoreCandidate } from './history/restore.ts';
 import { searchTranscripts, type SearchHit } from './history/search.ts';
 import { runNew } from './newfeature.ts';
 import { readPrefs, setArchived, setPinned } from './prefs.ts';
@@ -32,7 +34,7 @@ export const LOT3_HELP = `  sb info <n> [--wait]        repo, branch, dev stack,
   sb open <n> [action]        quick action: editor, mr, copy, scratchpad, reveal (no action: list them)
   sb search <text> [--since 7d] [--limit n] [--list]
                               search every transcript; in a terminal, Enter resumes the session in a new window
-  sb restore [--since last-workday|yesterday|<date>|<n>d] [--yes] [--all] [--dry-run]
+  sb restore [--since last-workday|yesterday|<date>|<n>d] [--yes] [--all] [--dry-run]   unfinished sessions only (the dashboard's TO RESUME rule); --all lists every ended one
                               reopen sessions that were live and are not now (asks first; default: since the start of
                               the last day before today with activity, 14 days back at most)
   sb pin|unpin|archive|unarchive <n|id>
@@ -162,13 +164,31 @@ async function cmdSearch(args: string[]): Promise<number> {
 
 async function resumeHit(h: SearchHit): Promise<number> {
   if (!h.cwd || !existsSync(h.cwd)) { console.error('the session ran in ' + (h.cwd ?? 'an unknown folder') + ', which no longer exists; run: claude --resume ' + h.sessionId); return 1; }
-  const r = await openTerminalTab(h.cwd, [claudeBin(), '--resume', h.sessionId]);
+  const r = await openTerminalTab(h.cwd, reopenArgv(claudeBin(), h.sessionId, transcriptUsesCodeMode(transcriptFor(h.sessionId, h.cwd))));
   console.log(r.ok ? 'resuming ' + (h.name ?? h.sessionId) + ' in ' + h.cwd : 'could not open Terminal: ' + r.detail);
   return r.ok ? 0 : 1;
 }
 
 function formatCandidate(c: RestoreCandidate, i: number, now: number): string {
   return String(i + 1).padStart(2) + '  ' + c.title.slice(0, 40).padEnd(40) + '  ' + ago(now - c.lastAt).padStart(9) + '  ' + (c.exited ? 'exited     ' : 'interrupted') + '  ' + c.cwd;
+}
+
+/** The TO RESUME rule over sb restore's window: the dashboard's collector supplies the owned MRs (link ledger + fleet cache; no network). */
+async function unfinishedEntries(adapter: TerminalAdapter, cfg: Config, events: EventSummary[], sinceMs: number, liveIds: Set<string>, now: number): Promise<ResumeEntry[] | null> {
+  try {
+    const { Collector } = await import('./dash/run.ts');
+    const col = new Collector();
+    await col.refresh(adapter, { tint: false, sweep: false, writeList: false });
+    const prefs = readPrefs();
+    return unfinishedSessions({
+      events, sinceMs, liveIds, archived: new Set(prefs.archived), dismissed: new Set(prefs.dismissed), restored: readRestored(),
+      transcriptFor, dirExists: existsSync, titleFor: (_id, _cwd, p) => titleFromTail(p),
+      handoff: (cwd) => readHandoff(cwd, cfg.handoff?.path ?? '.claude/HANDOFF.md'),
+      mrs: col.mrsOf(now),
+    });
+  } catch {
+    return null; // the rule cannot be computed: the unfiltered list is better than none
+  }
 }
 
 async function cmdRestore(args: string[], adapter: TerminalAdapter, cfg: Config): Promise<number> {
@@ -181,8 +201,10 @@ async function cmdRestore(args: string[], adapter: TerminalAdapter, cfg: Config)
   if (sinceMs === null) { console.error('cannot read --since "' + since + '" (last-workday, yesterday, today, 6h, 2d or a date)'); return 2; }
   const sinceText = wd ? 'last working day (' + (wd.day === null ? 'none in 14 days: today' : new Date(wd.day).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'short' }).replace(',', '')) + ')' : since;
   const live = await liveList(adapter, cfg);
-  const cands = restoreCandidates({
-    events: foldEvents(lines),
+  const events = foldEvents(lines);
+  const all = args.includes('--all');
+  const allCands = restoreCandidates({
+    events,
     sinceMs,
     liveIds: new Set(live.map((s) => s.id)),
     archived: new Set(readPrefs().archived),
@@ -191,8 +213,13 @@ async function cmdRestore(args: string[], adapter: TerminalAdapter, cfg: Config)
     dirExists: existsSync,
     titleFor: (id, cwd) => { const t = transcriptFor(id, cwd); return t ? titleFromTail(t) : null; },
   });
-  if (cands.length === 0) { console.log('nothing to restore since ' + sinceText + ': every session that was live is live now, archived or restored'); return 0; }
-  const pre = cands.map((c, i) => i + 1).filter((n) => args.includes('--all') || !cands[n - 1].exited);
+  // the dashboard's TO RESUME rule (handoff next step, owned MR not shipped, left needs-you / failed / stuck): finished work is not offered
+  const cands = restrictToUnfinished(allCands, all || allCands.length === 0 ? null : await unfinishedEntries(adapter, cfg, events, sinceMs, new Set(live.map((s) => s.id)), now), all);
+  if (cands.length === 0) {
+    console.log(allCands.length === 0 ? 'nothing to restore since ' + sinceText + ': every session that was live is live now, archived or restored' : 'nothing unfinished since ' + sinceText + ' (' + allCands.length + ' ended session(s) left no handoff step, open MR or needs-you state): sb restore --all lists them');
+    return 0;
+  }
+  const pre = cands.map((c, i) => i + 1).filter((n) => all || !cands[n - 1].exited);
   console.log(cands.map((c, i) => formatCandidate(c, i, now)).join('\n'));
   console.log('\nsince ' + sinceText + ' · interrupted = no SessionEnd was seen (machine restarted, window closed); exited = ended normally.');
   if (args.includes('--dry-run')) return 0;
@@ -216,7 +243,7 @@ async function cmdRestore(args: string[], adapter: TerminalAdapter, cfg: Config)
   const done: string[] = [];
   for (const n of chosen) {
     const c = cands[n - 1];
-    const r = await openTerminalTab(c.cwd, [claudeBin(), '--resume', c.id]);
+    const r = await openTerminalTab(c.cwd, reopenArgv(claudeBin(), c.id, transcriptUsesCodeMode(transcriptFor(c.id, c.cwd))));
     console.log((r.ok ? 'reopened ' : 'failed   ') + c.title + (r.ok ? '' : ': ' + r.detail));
     if (r.ok) done.push(c.id);
     await new Promise((res) => setTimeout(res, 700));

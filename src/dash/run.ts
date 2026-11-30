@@ -11,7 +11,8 @@ import { blockedWarning } from '../notify/health.ts';
 import { sweepSeen } from '../notify/watch.ts';
 import { isArchived, isPinned, setArchived, setDismissed, setPinned } from '../prefs.ts';
 import { ResumeReader } from './resume-read.ts';
-import { mrStatus, reopenEntries, type ResumeEntry } from '../history/resume.ts';
+import { mrStatus, reopenEntries, type ResumeEntry, type ResumeMr } from '../history/resume.ts';
+import { transcriptUsesCodeMode } from '../history/codemode.ts';
 import { markRestored } from '../history/restore.ts';
 import { claudeBin, openTerminalTab } from '../terminal/open-tab.ts';
 import { resumeRow, RESUME_PREFIX } from './resume-view.ts';
@@ -145,20 +146,24 @@ export class Collector {
     this.readResume(now);
   }
 
+  /** The owned MRs of a session with their status (link ledger, fleet, merged.json, ship track); the fleet is read once, on first need. */
+  mrsOf(now: number): (id: string) => ResumeMr[] {
+    let src: Parameters<Collector['shipsOf']>[2] | null = null;
+    return (id) => {
+      const own = this.links.bySession.get(id);
+      if (!own?.length) return [];
+      src ??= { fleet: readFleetCache()?.fleet?.mrs ?? [], merged: readMerged(), beyond: readBeyond() };
+      const rl = rowLinks([...own], src.fleet, src.merged);
+      const ships = this.shipsOf(rl, now, src);
+      return rl.map((l) => mrStatus(l, ships.find((s) => s.key === l.key) ?? null));
+    };
+  }
+
   /** The TO RESUME entries (off with dashboard.resumeSection false). Never throws. */
   readResume(now = Date.now()): void {
     if (!dashSettings(this.cfg).resumeSection) { this.resume = []; return; }
     try {
-      let src: Parameters<Collector['shipsOf']>[2] | null = null;
-      const mrs = (id: string) => {
-        const own = this.links.bySession.get(id);
-        if (!own?.length) return [];
-        src ??= { fleet: readFleetCache()?.fleet?.mrs ?? [], merged: readMerged(), beyond: readBeyond() };
-        const rl = rowLinks([...own], src.fleet, src.merged);
-        const ships = this.shipsOf(rl, now, src);
-        return rl.map((l) => mrStatus(l, ships.find((s) => s.key === l.key) ?? null));
-      };
-      this.resume = this.resumeReader.read(now, { liveIds: new Set(this.sessions.map((s) => s.id)), mrs, handoffPath: this.cfg.handoff?.path ?? '.claude/HANDOFF.md' });
+      this.resume = this.resumeReader.read(now, { liveIds: new Set(this.sessions.map((s) => s.id)), mrs: this.mrsOf(now), handoffPath: this.cfg.handoff?.path ?? '.claude/HANDOFF.md' });
     } catch {
       this.resume = [];
     }
@@ -658,7 +663,7 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
       const list = a.ids.map((id) => col.resume.find((e) => e.id === id)).filter((e): e is ResumeEntry => !!e);
       if (!list.length) ui = { ...ui, flash: 'that session is no longer in TO RESUME' };
       else {
-        const r = await reopenEntries(list, { open: openTerminalTab, claude: claudeBin(), mark: markRestored, now: Date.now, pause: (ms) => new Promise((res) => setTimeout(res, ms)) });
+        const r = await reopenEntries(list, { open: openTerminalTab, claude: claudeBin(), codeMode: transcriptUsesCodeMode, mark: markRestored, now: Date.now, pause: (ms) => new Promise((res) => setTimeout(res, ms)) });
         ui = { ...ui, flash: r.flash };
         col.resumeReader.invalidate();
         col.resume = col.resume.filter((e) => !r.opened.includes(e.id));
