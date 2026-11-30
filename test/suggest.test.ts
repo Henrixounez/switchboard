@@ -63,23 +63,26 @@ test('firstUserPrompts: the first three real prompts, oldest first, each clipped
 
 /* ---------- the prompt and the answer ---------- */
 
-test('suggestInput: the prompts, the branch and worktree (never a trunk), the last assistant line, then the instruction (2 to 5 words, 40 characters, no emoji)', () => {
+test('suggestInput: the prompts, the branch and worktree (never a trunk), never the last assistant line (it named the current step), then the Type - Subject instruction', () => {
   const s = suggestInput({ prompts: ['fix the release notes', 'use openai'], branch: 'feat/release-notes-openai', worktree: 'release-notes-openai', assistant: 'Done: switched to gpt' });
   assert.match(s, /1\. fix the release notes\n2\. use openai/);
   assert.match(s, /The git branch is: feat\/release-notes-openai/);
   assert.match(s, /The git worktree is: release-notes-openai/);
-  assert.match(s, /The last thing the assistant said: Done: switched to gpt/);
+  assert.doesNotMatch(s, /switched to gpt/, 'the last assistant line pulled names toward the current step ("Merge train watch for !236")');
   assert.ok(s.trim().endsWith(SUGGEST_INSTRUCTION));
-  assert.match(SUGGEST_INSTRUCTION, /2 to 5 words.*40 characters.*no emoji/);
+  assert.match(SUGGEST_INSTRUCTION, /"Type - Subject".*Feat, Fix.*the goal, not the current step.*merge request numbers.*40 characters.*no emoji/);
   assert.doesNotMatch(suggestInput({ prompts: ['x'], branch: 'master', worktree: null, assistant: null }), /branch|worktree|assistant said/, 'a trunk says nothing about the work');
   assert.doesNotMatch(suggestInput({ prompts: ['x'], branch: 'HEAD@abc123', worktree: null, assistant: null }), /branch/);
 });
 
 test('cleanSuggestion: first line, no emoji, no quotes, up to 40 characters, never truncated', () => {
-  assert.equal(cleanSuggestion('"Release Notes With OpenAI"\n'), 'Release Notes With OpenAI');
-  assert.equal(cleanSuggestion('🚀 Fix Login Redirect\n\nThis names the session after...'), 'Fix Login Redirect', 'a chatty tail is ignored');
-  assert.equal(cleanSuggestion('Title: Fix Login.'), 'Fix Login');
-  assert.equal(cleanSuggestion('A'.repeat(40)), 'A'.repeat(40));
+  assert.equal(cleanSuggestion('"Feat - Release Notes With OpenAI"\n'), 'Feat - Release Notes With OpenAI');
+  assert.equal(cleanSuggestion('🚀 Fix - Login Redirect\n\nThis names the session after...'), 'Fix - Login Redirect', 'a chatty tail is ignored');
+  assert.equal(cleanSuggestion('Title: fix: Login.'), 'Fix - Login', 'the type word in house form');
+  assert.equal(cleanSuggestion('Release Notes With OpenAI'), 'Feat - Release Notes With OpenAI', 'no type: Feat');
+  assert.equal(cleanSuggestion('Feat - Login Redirect', 'fix/login-redirect'), 'Fix - Login Redirect', 'the branch type wins over the model');
+  assert.equal(cleanSuggestion('Investigate - Monday Flaky Specs', 'master'), 'Investigate - Monday Flaky Specs', 'a verb type on a trunk is kept');
+  assert.equal(cleanSuggestion('Feat - ' + 'A'.repeat(33)), 'Feat - ' + 'A'.repeat(33));
   assert.equal(cleanSuggestion('A'.repeat(41)), null, 'too long: dropped, not cut');
   assert.equal(cleanSuggestion(''), null);
   assert.equal(cleanSuggestion(null), null);
@@ -117,14 +120,14 @@ test('suggestName: one call with the context, the cleaned answer; nothing to des
   const sent: string[] = [];
   const p = transcript([user('write release notes'), user('use openai')]);
   const name = await suggestName(rec({ transcriptPath: p }), { git, run: async (s) => { sent.push(s); return '"Release Notes With OpenAI"\n'; } });
-  assert.equal(name, 'Release Notes With OpenAI');
+  assert.equal(name, 'Feat - Release Notes With OpenAI');
   assert.equal(sent.length, 1);
   assert.match(sent[0], /1\. write release notes\n2\. use openai/);
   let calls = 0;
   assert.equal(await suggestName(rec({ transcriptPath: null }), { git, run: async () => { calls++; return 'Anything'; } }), null);
   assert.equal(calls, 0, 'nothing to describe: no model call');
   assert.equal(await suggestName(rec({ transcriptPath: p }), { git, run: async () => { throw new Error('boom'); } }), null, 'a failed call is no name');
-  assert.equal(await suggestName(rec({ transcriptPath: p }), { git, run: async () => 'line one\nline two that is not a name at all, it is far too long' }), 'line one', 'first line only');
+  assert.equal(await suggestName(rec({ transcriptPath: p }), { git, run: async () => 'line one\nline two that is not a name at all, it is far too long' }), 'Feat - line one', 'first line only');
 });
 
 const sess = (n: number, title: string, over: Partial<Session> = {}): Session => ({
@@ -138,7 +141,7 @@ test('suggestForSession: resolves the session, asks once, stores nothing; says w
   writeRecord({ ...rec({ transcriptPath: p }), sessionId: 'id-1' });
   const sessions = async () => [sess(1, 'lokki-caisse-27', { id: 'id-1' })];
   const ok = await suggestForSession('id-1', { sessions, git, run: async () => 'Release Notes' });
-  assert.deepEqual([ok.code, ok.name], [0, 'Release Notes']);
+  assert.deepEqual([ok.code, ok.name], [0, 'Feat - Release Notes']);
   assert.equal(readRecord('id-1')!.pendingName ?? null, null, 'only the user\'s enter stores a name');
   const none = await suggestForSession('id-1', { sessions, git, run: async () => null });
   assert.deepEqual([none.code, none.name], [1, null]);
@@ -308,10 +311,10 @@ test('runAutoName (rich job): Haiku sees the transcript\'s first prompts, the an
   writeJsonAtomic(autoNameJobPath('s1'), { prompt: 'use openai', branch: 'master', rich: true });
   const sent: string[] = [];
   const r = await runAutoName('s1', { run: async (s) => { sent.push(s); return 'Release Notes With OpenAI'; }, now: T0 });
-  assert.deepEqual(r, { ok: true, detail: 'Release Notes With OpenAI' });
+  assert.deepEqual(r, { ok: true, detail: 'Feat - Release Notes With OpenAI' });
   assert.match(sent[0], /1\. write release notes\n2\. use openai/);
   assert.doesNotMatch(sent[0], /branch is/, 'master is no information');
-  assert.deepEqual(readRecord('s1')!.pendingName, { name: 'Release Notes With OpenAI', auto: true, at: T0 });
+  assert.deepEqual(readRecord('s1')!.pendingName, { name: 'Feat - Release Notes With OpenAI', auto: true, at: T0 });
   // meanwhile /rename
   writeRecord({ ...rec({ transcriptPath: p, pid: 4242 }), sessionId: 's1' });
   writeJsonAtomic(autoNameJobPath('s1'), { prompt: 'use openai', branch: null, rich: true });

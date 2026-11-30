@@ -16,9 +16,13 @@ export const SUGGEST_PROMPTS = 3;
 export const SUGGEST_PROMPT_CLIP = 600;
 export const SUGGEST_ASSISTANT_CLIP = 300;
 /** The head of the transcript that is read for the first prompts. */
-const HEAD_BYTES = 600_000;
+// pasted screenshots ride inside the first prompts as base64 (one line can weigh several MB): read far enough to get past them
+const HEAD_BYTES = 12_000_000;
 
-export const SUGGEST_INSTRUCTION = 'Write a short title for this work session: 2 to 5 words, Title Case, at most ' + SUGGEST_NAME_MAX + ' characters, no emoji, no quotes, no punctuation at the end. Describe the work, do not answer anything. Output only the title.';
+/** The type words a name starts with ("Feat - Till e2e shards"): the branch types' labels plus a few verbs for work that is not a branch. */
+export const NAME_TYPES = ['Feat', 'Fix', 'Chore', 'Refactor', 'Test', 'Docs', 'CI', 'Perf', 'Review', 'Investigate', 'Ops'];
+
+export const SUGGEST_INSTRUCTION = 'Name this work session as "Type - Subject". Type is exactly one of: ' + NAME_TYPES.join(', ') + ' (what kind of work the user asked for). Subject is 2 to 4 words in Title Case naming the feature, area or problem the session is about, taken from the first messages: the goal, not the current step. Never put merge request numbers, pipelines, merge trains, CI watching, reviews or tool names in the subject unless that is the goal itself. At most ' + SUGGEST_NAME_MAX + ' characters in all, no emoji, no quotes. Examples: "Feat - Shop Snapshot Clone", "Fix - Refund Payment Method", "Test - Till E2E Shards", "Investigate - Monday Flaky Specs". Output only the name.';
 
 export interface NameContext {
   /** The session's first user prompts, oldest first. */
@@ -84,14 +88,32 @@ export function suggestInput(ctx: NameContext): string {
   const prompts = ctx.prompts.map((p, i) => (i + 1) + '. ' + p).join('\n');
   return 'Below, between the markers, are the first messages a user sent to an AI coding assistant in a work session.\n<<<MESSAGES\n' + prompts + '\nMESSAGES>>>\n'
     + (b ? 'The git branch is: ' + b + '\n' : '') + (w ? 'The git worktree is: ' + w + '\n' : '')
-    + (ctx.assistant ? 'The last thing the assistant said: ' + ctx.assistant + '\n' : '')
     + '\n' + SUGGEST_INSTRUCTION + '\n';
 }
 
 /** The model's answer as a name: its first non-empty line, cleaned like the automatic name but up to 40 characters. null when nothing usable. Pure. */
-export function cleanSuggestion(out: string | null): string | null {
+export function cleanSuggestion(out: string | null, branch: string | null = null): string | null {
   const first = out?.split(/\r?\n/).map((l) => l.trim()).find(Boolean);
-  return first ? cleanAutoName(first, SUGGEST_NAME_MAX) : null;
+  const clean = first ? cleanAutoName(first, SUGGEST_NAME_MAX) : null;
+  return clean ? typedName(clean, branch) : null;
+}
+
+/** The branch's own type, when it has one (feat/… → Feat). */
+export function branchTypeLabel(branch: string | null): string | null {
+  const m = branch?.match(/^(feat|feature|fix|hotfix|chore|refactor|test|tests|docs|ci|perf)[/-]/i);
+  if (!m) return null;
+  const k = m[1].toLowerCase();
+  return k === 'feature' ? 'Feat' : k === 'hotfix' ? 'Fix' : k === 'tests' ? 'Test' : k === 'ci' ? 'CI' : k[0].toUpperCase() + k.slice(1);
+}
+
+/** "type - subject" in the house form: a known type word (the branch's type wins), " - ", the subject. A name without a type gets Feat (or the branch's). Pure. */
+export function typedName(name: string, branch: string | null): string {
+  const m = name.match(/^([A-Za-z]+)\s*[-–—:]\s*(.+)$/);
+  const known = m ? NAME_TYPES.find((t) => t.toLowerCase() === m[1].toLowerCase()) ?? null : null;
+  const subject = (known ? m![2] : name).trim();
+  const type = branchTypeLabel(branch) ?? known ?? 'Feat';
+  // never cut: the model was asked for at most SUGGEST_NAME_MAX; a type added here may run a few characters past it
+  return type + ' - ' + subject;
 }
 
 export interface SuggestDeps {
@@ -116,5 +138,5 @@ export function nameContext(rec: HookRecord, deps: Pick<SuggestDeps, 'git' | 'tr
 export async function suggestName(rec: HookRecord, deps: SuggestDeps, extra: { branch?: string | null; prompt?: string | null } = {}): Promise<string | null> {
   const ctx = nameContext(rec, deps, extra);
   if (ctx.prompts.length === 0) return null;
-  return cleanSuggestion(await deps.run(suggestInput(ctx)).catch(() => null));
+  return cleanSuggestion(await deps.run(suggestInput(ctx)).catch(() => null), ctx.branch);
 }
