@@ -122,26 +122,82 @@ export const SEVEN_DAYS_MS = 7 * 24 * 3600_000;
 export interface Projection {
   pct: number;
   resetsAt: number;
-  /** Percent per hour over the recent readings, or null when there are too few or usage is flat. */
+  /** Percent per hour (per WORKING hour for the 7-day window), or null when there are too few readings or usage is flat. */
   ratePerHour: number | null;
   /** Epoch ms the limit is projected to be hit, only when that comes before the window resets. */
   hitAt: number | null;
 }
 
+/** When the user works: local days (0 = Sunday) and the hours [from, to) of those days. The 7-day projection only spends quota inside it. */
+export interface WorkSchedule { days: number[]; fromHour: number; toHour: number }
+export const DEFAULT_WORK: WorkSchedule = { days: [1, 2, 3, 4, 5], fromHour: 9, toHour: 19 };
+
+/** The working intervals [start, end) of the local day containing `ms`, or null on a day off. */
+function workDay(ms: number, w: WorkSchedule): [number, number] | null {
+  const d = new Date(ms);
+  if (!w.days.includes(d.getDay())) return null;
+  const s = new Date(d.getFullYear(), d.getMonth(), d.getDate(), w.fromHour).getTime();
+  const e = new Date(d.getFullYear(), d.getMonth(), d.getDate(), w.toHour).getTime();
+  return e > s ? [s, e] : null;
+}
+
+const nextDay = (ms: number): number => { const d = new Date(ms); return new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1, 12).getTime(); };
+
+/** Milliseconds of working time between two instants. */
+export function workMsBetween(from: number, to: number, w: WorkSchedule = DEFAULT_WORK): number {
+  let sum = 0;
+  for (let day = from; day < to + 86400_000; day = nextDay(day)) {
+    const iv = workDay(day, w);
+    if (!iv) continue;
+    const s = Math.max(iv[0], from);
+    const e = Math.min(iv[1], to);
+    if (e > s) sum += e - s;
+    if (iv[0] >= to) break;
+  }
+  return sum;
+}
+
+/** The instant at which `workMs` of working time have passed since `from`, or null when that is later than `limit`. */
+export function addWorkMs(from: number, workMs: number, limit: number, w: WorkSchedule = DEFAULT_WORK): number | null {
+  let left = workMs;
+  for (let day = from; day <= limit + 86400_000; day = nextDay(day)) {
+    const iv = workDay(day, w);
+    if (!iv) continue;
+    const s = Math.max(iv[0], from);
+    if (iv[1] <= s) continue;
+    if (s + left <= iv[1]) {
+      const at = s + left;
+      return at <= limit ? at : null;
+    }
+    left -= iv[1] - s;
+  }
+  return null;
+}
+
 /**
- * Linear projection of a window's usage. Uses the readings of the CURRENT window (same resets_at) from the last hour (24 hours for the 7-day window),
- * least squares percent-over-time; needs two readings at least 3 minutes apart and a rising trend.
+ * Projection of a window's usage.
+ * 5-hour window: least squares percent-over-time on the CURRENT window's readings (same resets_at) of the last hour; needs two readings
+ * at least 3 minutes apart and a rising trend. Wall-clock, since a session in progress is by definition work.
+ * 7-day window: nobody works nights and weekends, so the rate is the percent used so far over the WORKING hours elapsed since the window opened
+ * (resets_at - 7 days), spent forward over the working hours still to come (`work`, Mon-Fri 9-19 local by default). It needs two working hours of window.
  * hitAt is set only if 100% is reached before resets_at.
  */
-export function project(history: QuotaSnap[], which: 'five' | 'seven', now: number): Projection | null {
+export function project(history: QuotaSnap[], which: 'five' | 'seven', now: number, work: WorkSchedule = DEFAULT_WORK): Projection | null {
   const pts = history.filter((h) => h[which]).sort((a, b) => a.t - b.t);
-  // the 7-day meter moves too slowly for an hour of readings to say anything
-  const lookback = which === 'five' ? 3600_000 : 24 * 3600_000;
   const cur = pts[pts.length - 1]?.[which];
   if (!cur) return null;
   if (cur.resetsAt * 1000 <= now) return null;
-  const window = pts.filter((h) => Math.abs((h[which] as { resetsAt: number }).resetsAt - cur.resetsAt) < 120 && h.t >= now - lookback);
   const base: Projection = { pct: cur.pct, resetsAt: cur.resetsAt, ratePerHour: null, hitAt: null };
+  if (which === 'seven') {
+    const elapsed = workMsBetween(cur.resetsAt * 1000 - SEVEN_DAYS_MS, now, work) / 3600_000;
+    if (elapsed < 2 || cur.pct <= 0) return cur.pct >= 100 ? { ...base, hitAt: now } : base;
+    const rate = cur.pct / elapsed;
+    base.ratePerHour = rate;
+    if (cur.pct >= 100) base.hitAt = now;
+    else base.hitAt = addWorkMs(now, ((100 - cur.pct) / rate) * 3600_000, cur.resetsAt * 1000 - 1, work);
+    return base;
+  }
+  const window = pts.filter((h) => Math.abs((h[which] as { resetsAt: number }).resetsAt - cur.resetsAt) < 120 && h.t >= now - 3600_000);
   if (window.length < 2) return base;
   const span = window[window.length - 1].t - window[0].t;
   if (span < 180_000) return base;

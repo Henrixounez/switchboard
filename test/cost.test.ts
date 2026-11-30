@@ -6,7 +6,7 @@ import { costOfRequest, priceFor, requestKey } from '../src/cost/prices.ts';
 import { advance, ingestLine, emptyState, localDay, tokensOfUsage } from '../src/cost/transcript.ts';
 import { CostIndex, findTranscript, leaderboard, sessionCost, subagentFiles } from '../src/cost/index.ts';
 import { contextPercent, contextTokens, readStatusline, type Statusline } from '../src/cost/statusline.ts';
-import { harvestQuota, lastQuota, project, readQuotaHistory, recordQuota, snapFromStatusline, type QuotaSnap } from '../src/cost/quota.ts';
+import { DEFAULT_WORK, addWorkMs, harvestQuota, lastQuota, project, readQuotaHistory, recordQuota, snapFromStatusline, workMsBetween, type QuotaSnap } from '../src/cost/quota.ts';
 import { coldMinutes, contextLevel } from '../src/cost/warnings.ts';
 import { DASH_DEFAULTS } from '../src/dash/settings.ts';
 import { cleanup, tempDir } from './helpers.ts';
@@ -236,6 +236,34 @@ test('quota: harvest takes the newest reading of each changed statusline file, o
   } finally { cleanup(dir); }
 });
 
+test('quota: the 7-day projection spends only working hours (Mon-Fri 9-19), not nights and weekends', () => {
+  const at = (d: number, h: number, m = 0): number => new Date(2026, 10, d, h, m).getTime(); // Nov 2026: the 30th is a Monday
+  const opens = at(30, 3);
+  const snap = (pct: number, resetsAt: number): QuotaSnap => ({ t: at(30, 18), seven: { pct, resetsAt: resetsAt / 1000 } });
+  // the window opened Monday 03:00, 7% at 18:11 = 9h11 of work (9:00-18:11) so far
+  const now = at(30, 18, 11);
+  const resets = opens + 7 * 86400_000;
+  const p = project([snap(7, resets)], 'seven', now)!;
+  near(p.ratePerHour!, 7 / (9 + 11 / 60), 1e-6);
+  assert.equal(p.hitAt, null, 'at that pace 100% is further than the 7 days: the weekend and nights do not burn quota');
+  // the same pace read as wall-clock hours would have said Wednesday: 93% left at 15 h of window = 1.4 per hour
+  // 30% at the same moment: 3.27/h, 70% left = 21.4 working hours = Tue 10h, Wed 10h, Thu 9:00 + 1.4h
+  const q = project([snap(30, resets)], 'seven', now)!;
+  const want = addWorkMs(now, (70 / (30 / (9 + 11 / 60))) * 3600_000, resets, DEFAULT_WORK)!;
+  near(q.hitAt!, want, 1);
+  const hit = new Date(q.hitAt!);
+  assert.equal(hit.getDay(), 4, 'Thursday');
+  assert.ok(hit.getHours() >= 9 && hit.getHours() < 19, 'inside working hours');
+  // helpers: a weekend is skipped, a day off counts for nothing, the window end bounds the answer
+  assert.equal(workMsBetween(at(28, 0), at(30, 0)), 0, 'Sat + Sun');
+  assert.equal(workMsBetween(at(27, 17), at(30, 10)), 3600_000 * 3, 'Fri 17-19 and Mon 9-10');
+  near(addWorkMs(at(27, 18), 2 * 3600_000, at(31, 0))!, at(30, 10), 1);
+  assert.equal(addWorkMs(at(30, 12), 100 * 3600_000, at(31, 0)), null);
+  // too early in the window to say anything (under two working hours), and 100% is now
+  assert.equal(project([snap(7, resets)], 'seven', at(30, 10))!.ratePerHour, null);
+  assert.equal(project([snap(100, resets)], 'seven', now)!.hitAt, now);
+});
+
 test('quota: linear projection hits 100% before the reset, or says nothing', () => {
   const now = 1_700_000_000_000;
   const resetsAt = (now + 3 * 3600_000) / 1000;
@@ -254,10 +282,7 @@ test('quota: linear projection hits 100% before the reset, or says nothing', () 
   assert.equal(project([snap(2, 30), snap(0, 60)], 'five', now)!.ratePerHour, null);
   p = project([snap(50, 90, resetsAt - 18000), snap(0, 5)], 'five', now)!;
   assert.equal(p.ratePerHour, null, 'the old window is not mixed in');
-  // the 7-day window looks back a day: readings from 5 hours ago still count
   const wk = (hAgo: number, pct: number): QuotaSnap => ({ t: now - hAgo * 3600_000, seven: { pct, resetsAt: resetsAt + 86400 } });
-  const seven = project([wk(10, 10), wk(5, 15), wk(0, 20)], 'seven', now)!;
-  near(seven.ratePerHour!, 1, 1e-6);
   assert.equal(project([wk(10, 10), wk(5, 15), wk(0, 20)], 'five', now), null, 'no five-hour readings');
   // the window already reset
   assert.equal(project([snap(10, 50, (now - 1000) / 1000)], 'five', now), null);
