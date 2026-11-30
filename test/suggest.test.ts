@@ -168,6 +168,7 @@ test('wantsLateName: an unnamed or auto-named session whose cwd moved; never a u
   assert.equal(wantsLateName(cfg, f({ branchTitle: 'old-branch' }, '👷 Feat - old-branch', 'user')), true, 'our own branch title (reported as user) follows the branch');
   assert.equal(wantsLateName(cfg, f({}, 'lokki-caisse-27', 'derived')), true, 'Claude\'s derived name is no name');
   assert.equal(wantsLateName(cfg, f({}, 'Some title', null)), false, 'a title and no way to know who set it');
+  assert.equal(wantsLateName(cfg, f({}, '📦 Feat - Switchboard upgrades', 'hook')), false, 'the user\'s own name re-prefixed by the phase hook is reported as hook: kept');
 });
 
 test('wantsAutoHaiku: from the 2nd prompt, only a session still unnamed, once, never over a user name', () => {
@@ -185,6 +186,9 @@ test('wantsAutoHaiku: from the 2nd prompt, only a session still unnamed, once, n
   assert.equal(wantsAutoHaiku(cfg, f({ branchTitle: 'login' })), false, 'the branch already named it');
   assert.equal(wantsAutoHaiku(cfg, f({}, { nameSource: 'user' })), false, '/rename');
   assert.equal(wantsAutoHaiku(cfg, f({}, { title: 'A name', nameSource: null })), false, 'a title nobody can attribute');
+  // observed 2026-11-30: a /rename name the phase hook re-prefixed came back as nameSource 'hook' and Haiku replaced it
+  assert.equal(wantsAutoHaiku(cfg, f({}, { title: '📦 Feat - Switchboard upgrades', nameSource: 'hook' })), false, 'a hook-reported name is the user\'s');
+  assert.equal(wantsAutoHaiku(cfg, f({}, { title: 'lokki-caisse-27', nameSource: 'derived' })), true, 'Claude\'s derived name is no name');
   assert.equal(wantsAutoHaiku(cfg, f({}, { prompt: '/clear' })), false);
   assert.equal(wantsAutoHaiku(cfg, { ...f(), rec: null }), false);
   assert.equal(DEFAULT_CONFIG.autoNameHaiku, true);

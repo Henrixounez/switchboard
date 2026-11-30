@@ -125,7 +125,8 @@ export function wantsLateName(cfg: Pick<Config, 'autoName'>, f: LateNameFacts): 
   // a hook's sessionTitle also marks the name "user": only the branch title we gave ourselves is still ours to replace
   if (f.nameSource === 'user') return !!title && isBranchTitle(title, r.branchTitle);
   if (!title) return true;
-  return f.nameSource !== null || isBranchTitle(title, r.branchTitle);
+  // only Claude Code's own derived name or our branch title: a 'hook' name may be the user's name re-prefixed by the phase hook
+  return f.nameSource === 'derived' || isBranchTitle(title, r.branchTitle);
 }
 
 export interface AutoHaikuFacts {
@@ -146,7 +147,8 @@ export function wantsAutoHaiku(cfg: Pick<Config, 'autoName' | 'autoNameHaiku'>, 
   const r = f.rec;
   if ((r.promptCount ?? 0) < 2 || r.haikuTriedAt || r.nameBy || r.pendingName || r.branchTitle) return false;
   if (f.nameSource === 'user') return false;
-  return !f.title?.trim() || f.nameSource !== null;
+  // a 'hook' name may be the user's own name re-prefixed by the phase hook (Claude Code then records 'hook', not 'user'): leave it
+  return !f.title?.trim() || f.nameSource === 'derived';
 }
 
 /* ---------- the pending name ---------- */
