@@ -11,9 +11,9 @@ import { tintPass } from './terminal/tint-pass.ts';
 
 export const LOT2_COMMANDS = new Set(['dash', 'cost', 'report', 'recap', 'menubar', 'tint']);
 
-export const LOT2_HELP = `  sb | sb dash [--once [--cols N] [--rows N] [--peek] [--group state|project] [--tab board|agents|gitlab|day] [--select !IID [--job NAME [--log]]] [--settings] [--color [off]]]
+export const LOT2_HELP = `  sb | sb dash [--once [--cols N] [--rows N] [--peek] [--group state|project] [--tab board|agents|gitlab|day] [--select !IID|master:GROUP/PROJECT [--job NAME [--log]]] [--settings] [--color [off]]]
                               live dashboard (Board | Agents | GitLab | Day tabs, T the Day tab): ↑↓ move, → detail, enter go there, space next attention, tab switch, / filter, ? actions & keys, , settings, q quit
-                              (--once --select / --job / --log: an MR of the GitLab tab, a job under the cursor, its log pane read once)
+                              (--once --select / --job / --log: an MR of the GitLab tab, or a pinned project's default-branch line "master:group/project" with its release pipeline as stage columns; a job under the cursor, its log pane read once)
   sb cost [--today|--all] [--top N] [--json]
                               estimated cost per session from the transcripts (list prices), today and all time
   sb report [--day YYYY-MM-DD] [--json]

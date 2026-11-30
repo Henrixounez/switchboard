@@ -355,6 +355,15 @@ export function glTabData(cfg: Config, sessions: Session[], ci: Map<string, CiEn
         const s = lk ? sessions.find((x) => x.id === lk.session) : undefined;
         return s ? { id: s.id, number: s.number, title: s.title } : null;
       });
+      // needs/<id>.json of the master and tag pipelines the lane's stage columns draw (the watcher reads one per such pipeline): dimming only, none cached = nothing dims
+      for (const v of Object.values(lanes)) {
+        const needs: Record<number, PipelineNeeds> = {};
+        for (const id of [v.master?.id, v.tag?.id]) {
+          const n = typeof id === 'number' ? readNeeds(id) : null;
+          if (n && typeof id === 'number') needs[id] = n;
+        }
+        if (Object.keys(needs).length) v.needs = needs;
+      }
     } catch { lanes = {}; }
     // the job history grid (H) and the train diagram read caches the watcher already wrote: no call
     let grids: GlTabData['grids'] = {};
@@ -437,7 +446,8 @@ export async function renderOnce(adapter: TerminalAdapter, opts: { cols: number;
   if (g?.select) {
     const want = g.select;
     const hit = first.ctx.gl.find((t) => t.key === want || t.key === 'mr:' + want || (want.startsWith('!') && t.ref.kind === 'mr' && t.ref.id.endsWith(want)));
-    if (hit) ui = { ...ui, tab: 'gitlab', glSel: hit.key };
+    // a default-branch line draws its pipeline as stage columns when the pane is wide: its keys are the columns' (the frame says below whether they are)
+    if (hit) ui = { ...ui, tab: 'gitlab', glSel: hit.key, ...(hit.ref.kind === 'master' || hit.ref.kind === 'project' ? { glGraph: true } : {}) };
     // an Agents line: a TO RESUME row ("res:<id prefix>"), its folded line or a session id
     const nav = first.av.nav.find((k) => k === want || (want.startsWith(RESUME_PREFIX) && k.startsWith(want)));
     if (!hit && nav) ui = { ...ui, tab: opts.tab === 'board' ? 'board' : 'agents', selectedId: nav, boardSel: nav.startsWith(RESUME_PREFIX) ? 'b:res:' + nav.slice(RESUME_PREFIX.length) : ui.boardSel };
@@ -446,7 +456,9 @@ export async function renderOnce(adapter: TerminalAdapter, opts: { cols: number;
   let { av, ctx, glItems } = buildFrame(col.rows, col.gitlab, ui, now, null, col.glTab, col.resume);
   let glLog: LogData | null = null;
   if (g?.job && ctx.tree) {
-    const key = Object.keys(ctx.tree.jobs ?? {}).find((k) => ctx.tree!.jobs![k].name === g.job) ?? ctx.tree.keys.find((k) => k === 'shard:' + g.job) ?? null;
+    // a job drawn as a cell ("job:<name>") before a lane's gate / rail row of the same job
+    const named = Object.keys(ctx.tree.jobs ?? {}).filter((k) => ctx.tree!.jobs![k].name === g.job);
+    const key = named.find((k) => k.startsWith('job:')) ?? named[0] ?? ctx.tree.keys.find((k) => k === 'shard:' + g.job) ?? null;
     // a shard's job is drawn (and can hold the cursor) once its shard is expanded
     const sh = key?.startsWith('job:') ? shardOf(g.job) : null;
     if (key && sh) ui = { ...ui, glOpen: [...(ui.glOpen ?? []), ctx.tree.mrKey + ' shard:' + sh.base + key.slice(('job:' + g.job).length)] };
@@ -471,7 +483,16 @@ export async function renderOnce(adapter: TerminalAdapter, opts: { cols: number;
   const input = { items: av.items, quota: col.quota, warning: col.warning, quiet: col.quiet, now, peek, hiddenArchived: hiddenArchived(col.rows, ui), ciLog: logTail(row?.ci ?? null), gitlab: col.gitlab, glPeek: glOnce(ui, ctx, col), queue: ctx.queue, pending: av.pending, health: col.health, ctx, glTab: glItems && col.glTab ? { items: glItems, data: col.glTab } : null, glLog, glLogRunning: ui.glLog ? logJobRunning(col.glTab, ui.glLog) : false, glLogWaiting: ui.glLog ? logJobWaiting(col.glTab, ui.glLog) : false, actionsPanel: dashSettings(col.cfg).actionsPanel, ...(ui.tab === 'day' ? { timeline: readTimeline({ now, seq: col.seq, sessions: col.sessions, links: col.links }), recap: readRecap({ now, cfg: col.cfg, sessions: col.sessions, links: col.links, resume: col.resume, idx: col.idx }) } : {}) };
   // the columns-or-tree decision is the frame's: draw once to learn it, then again with it (the cursor's keys read it)
   const probe = layoutFrame(input, ui, { cols: opts.cols, rows: opts.rows }, false);
-  ui = { ...ui, glGraph: !!probe.geo.graph };
+  const graph = !!probe.geo.graph;
+  if (graph !== !!ui.glGraph) {
+    ui = { ...ui, glGraph: graph };
+    // a lane's keys are the columns' only while they are drawn: build them again with the frame's answer
+    if (ctx.tree?.lane) {
+      ({ av, ctx, glItems } = buildFrame(col.rows, col.gitlab, ui, now, null, col.glTab, col.resume));
+      input.ctx = ctx;
+      input.items = av.items;
+    }
+  }
   return renderDashboard(input, ui, { cols: opts.cols, rows: opts.rows }, opts.color ?? false);
 }
 

@@ -9,7 +9,7 @@ import { dependencyClosure, jobProgress } from '../gitlab/graph.ts';
 import type { JobRun } from '../gitlab/parse.ts';
 import { sanitize } from '../gitlab/sanitize.ts';
 import { fmtDuration, type CiTone } from '../gitlab/session.ts';
-import type { Job, PipelineNeeds, Stage } from '../gitlab/types.ts';
+import type { Job, Pipeline, PipelineNeeds, Stage } from '../gitlab/types.ts';
 import { childStages, collapseShards, DONE, DOT, jobGlyph, jobSeconds, jobTone, shardOf, type GlMr, type GlTabData } from './gltab.ts';
 import { clipW, padW, strWidth, truncateVisible } from './text.ts';
 import { isTestJob } from './shardcounts.ts';
@@ -106,20 +106,64 @@ function columns(stages: Stage[], sfx: string, mrKey: string, open: readonly str
   return out;
 }
 
+/**
+ * What the stage columns draw: one pipeline, whoever owns it. An MR's head pipeline (mrGraphInput) or a default-branch / tag
+ * pipeline of a release lane (lanegraph.ts). `key` is the owner's key, the prefix of the expanded-shard keys in UiState.glOpen
+ * (an MR's key, "lane:<project>").
+ */
+export interface GraphInput {
+  key: string;
+  projectPath: string;
+  pipeline: Pick<Pipeline, 'id' | 'stages' | 'downstream'> | null;
+  /** needs/<pipeline id>.json when the watcher read it; null = not read, no dimming. */
+  needs?: PipelineNeeds | null;
+  /** REST jobs of the downstream (child) pipelines the watcher read, by pipeline id. */
+  childJobs?: Record<number, Job[]>;
+  childNeeds?: Record<number, PipelineNeeds>;
+}
+
+/** An MR's head pipeline as the graph's input. */
+export const mrGraphInput = (m: GlMr): GraphInput => ({ key: m.mr.key, projectPath: m.mr.projectPath, pipeline: m.mr.pipeline, needs: m.needs, childJobs: m.childJobs, childNeeds: m.childNeeds });
+
 /** The MR's head pipeline, then one block per child pipeline (its jobs when the watcher read them, else its heading alone). */
-export function graphBlocks(m: GlMr, d: GlTabData, open: readonly string[], now: number): GBlock[] {
-  const p = m.mr.pipeline;
+export function graphBlocks(m: GlMr, d: Pick<GlTabData, 'history' | 'testProgress'>, open: readonly string[], now: number): GBlock[] {
+  return graphBlocksFor(mrGraphInput(m), d, open, now);
+}
+
+/** One pipeline, then one block per child pipeline (its jobs when the watcher read them, else its heading alone). */
+export function graphBlocksFor(m: GraphInput, d: Pick<GlTabData, 'history' | 'testProgress'>, open: readonly string[], now: number): GBlock[] {
+  const p = m.pipeline;
   if (!p) return [];
-  const runs = d.history.jobs[m.mr.projectPath] ?? null;
-  const blocks: GBlock[] = [{ title: null, columns: columns(p.stages, '', m.mr.key, open, runs, now, d.testProgress), needs: m.needs && m.needs.pipelineId === p.id ? m.needs : null }];
+  const runs = d.history.jobs[m.projectPath] ?? null;
+  const blocks: GBlock[] = [{ title: null, columns: columns(p.stages, '', m.key, open, runs, now, d.testProgress), needs: m.needs && m.needs.pipelineId === p.id ? m.needs : null }];
   p.downstream.forEach((c, i) => {
     const jobs = typeof c.id === 'number' ? m.childJobs?.[c.id] ?? null : null;
     const text = clean('↳ child ' + (c.projectPath.split('/').pop() || c.projectPath) + (c.iid ? ' #' + c.iid : '') + ': ' + c.status + (jobs ? '' : ' (jobs not fetched)'));
     const tone: CiTone = c.status === 'failed' ? 'bad' : c.status === 'success' ? 'ok' : 'wait';
     const needs = typeof c.id === 'number' ? m.childNeeds?.[c.id] ?? null : null;
-    blocks.push({ title: { key: jobs ? null : 'child:' + i, text, tone }, columns: jobs ? columns(childStages(jobs), '@' + c.id, m.mr.key, open, d.history.jobs[c.projectPath] ?? runs, now, d.testProgress) : [], needs: needs && needs.pipelineId === c.id ? needs : null });
+    blocks.push({ title: { key: jobs ? null : 'child:' + i, text, tone }, columns: jobs ? columns(childStages(jobs), '@' + c.id, m.key, open, d.history.jobs[c.projectPath] ?? runs, now, d.testProgress) : [], needs: needs && needs.pipelineId === c.id ? needs : null });
   });
   return blocks;
+}
+
+/** What the reducer needs of drawn blocks: every cell key in order, the shard cells, and each member's shard while expanded. */
+export function graphKeys(blocks: GBlock[]): { keys: string[]; shards: string[]; parent: Record<string, string> } {
+  const keys: string[] = [];
+  const shards: string[] = [];
+  const parent: Record<string, string> = {};
+  for (const b of blocks) {
+    if (b.title?.key) keys.push(b.title.key);
+    for (const col of b.columns) {
+      let shard: string | null = null;
+      for (const cell of col.cells) {
+        keys.push(cell.key);
+        if (cell.key.startsWith('shard:')) { shards.push(cell.key); shard = cell.key; }
+        else if (cell.member && shard) parent[cell.key] = shard;
+        else shard = null;
+      }
+    }
+  }
+  return { keys, shards, parent };
 }
 
 /** The cursor's grid: blocks → columns → cell keys, top to bottom. A child with no jobs fetched is one cell (its heading). */
@@ -217,7 +261,7 @@ export interface GraphView {
  * row by row. A block wider than the pane scrolls sideways to keep the cursor's column in view ("‹" / "›" mark what is hidden).
  * Taller than `h`: the rows scroll to keep the cursor a third down, "↑ n more" on the first row.
  */
-export function graphView(blocks: GBlock[], o: { w: number; h: number; cursor: string | null; c: Paint; stale?: boolean }): GraphView {
+export function graphView(blocks: GBlock[], o: { w: number; h: number; cursor: string | null; c: Paint; stale?: boolean; /** With no cursor: the cell whose column a block wider than the pane scrolls into view (not drawn as the cursor). */ scrollTo?: string | null }): GraphView {
   const { c, w } = o;
   const bright = brightNames(blocks, o.cursor);
   const rows: Array<{ text: string; cells: GraphView['cells'] }> = [];
@@ -232,7 +276,8 @@ export function graphView(blocks: GBlock[], o: { w: number; h: number; cursor: s
     }
     if (!b.columns.length) return;
     const { n, colW } = colFit(w, b.columns.length);
-    const cursorCol = o.cursor ? b.columns.findIndex((col) => col.cells.some((x) => x.key === o.cursor)) : -1;
+    const colOf = (key: string | null | undefined) => (key ? b.columns.findIndex((col) => col.cells.some((x) => x.key === key)) : -1);
+    const cursorCol = colOf(o.cursor) >= 0 ? colOf(o.cursor) : colOf(o.scrollTo);
     const start = colStart(b.columns.length, n, cursorCol);
     const vis = b.columns.slice(start, start + n);
     const gap = ' '.repeat(COL_GAP);

@@ -12,12 +12,14 @@ import { fmtDuration, heuristicVerdict, type CiTone } from '../gitlab/session.ts
 import type { Job } from '../gitlab/types.ts';
 import { formatAge } from '../render.ts';
 import type { GlAgent, JobRef, TreeCtx, TreeLine } from './gltab.ts';
-import { progressBar } from './glgraph.ts';
+import { graphBlocksFor, graphGrid, graphKeys, graphView, progressBar, type GBlock } from './glgraph.ts';
+import { laneGraphInput, laneGraphRefs, lanePipeline, type LanePipe } from './lanegraph.ts';
+import type { GlTabData } from './gltab.ts';
 import { railRows } from './rail.ts';
 import type { RetryTarget } from '../gitlab/retry.ts';
 import type { MasterRun } from '../gitlab/release-watch.ts';
 import type { RailCommit } from '../gitlab/release.ts';
-import type { PipelineRef } from '../gitlab/types.ts';
+import type { PipelineNeeds, PipelineRef } from '../gitlab/types.ts';
 import { clipW, truncateVisible, visibleWidth } from './text.ts';
 import { PAUSE } from '../gitlab/rules.ts';
 import { readableTitle } from '../gitlab/release-read.ts';
@@ -36,6 +38,8 @@ export interface LaneView {
   rail?: RailCommit[];
   runs?: MasterRun[];
   pipelines?: PipelineRef[] | null;
+  /** needs/<pipeline id>.json of the master and tag pipelines the watcher read (the stage columns dim with them), by pipeline id. */
+  needs?: Record<number, PipelineNeeds>;
 }
 
 /** A lane line: a TreeLine plus what its keys act on. */
@@ -136,7 +140,7 @@ const jobRef = (project: string, j: Job): JobRef => ({ id: j.id, projectPath: pr
  * three positions. Without a rail the two commit lists come back. Keys: "pos:master", "c:s:<sha>" / "c:p:<sha>" (commits),
  * "r:<sha>" (rail), "gate:staging" / "gate:production", "job:<name>@chain-<pipeline>".
  */
-export function laneRows(v: LaneView, now: number, w?: number): LaneRow[] {
+export function laneRows(v: LaneView, now: number, w?: number, graph = false): LaneRow[] {
   const L = v.lane;
   const out: LaneRow[] = [];
   const read = L.fetchedAt === null ? 'not read yet' : 'read ' + ago(now, L.fetchedAt) + (L.complete ? '' : ' (still reading)') + (L.stale ? ' · master moved since' : '');
@@ -189,6 +193,11 @@ export function laneRows(v: LaneView, now: number, w?: number): LaneRow[] {
       const shared = failed.length > 1 && verdicts.size === 1 ? [...verdicts][0] : null;
       for (const j of js) {
         const real = p ? jobNamed(p.jobs, j.job) : null;
+        // stage columns above draw these jobs (cursor, log, retry): a failed one keeps its verdict line, the rest is the head's glyph strip
+        if (graph) {
+          if (j.status === 'failed' && shared === null) out.push({ key: null, text: '  ✗ ' + j.job + ' · verdict: ' + verdictOf(j) + ' · v reads its log · o opens the job', tone: 'bad' });
+          continue;
+        }
         out.push({ key: 'job:' + j.job + '@chain-' + side, text: '  ' + statusGlyph(j.status) + ' ' + j.job + '  ' + chainJobText(j), tone: j.status === 'failed' ? 'bad' : j.status === 'running' ? 'wait' : undefined, dim: j.status === 'created', url: j.webUrl, ...(real ? { job: jobRef(v.project, real) } : {}) });
         if (j.status === 'failed' && shared === null) {
           out.push({ key: null, text: '    verdict: ' + verdictOf(j) + ' · v reads its log · o opens the job', tone: 'bad' });
@@ -262,9 +271,15 @@ export function laneRows(v: LaneView, now: number, w?: number): LaneRow[] {
   return out;
 }
 
-/** What the reducer needs of a lane: its selectable keys, urls, jobs (the log pane), owners (m) and play commands (y). */
-export function laneTreeCtx(v: LaneView, now: number): TreeCtx {
-  const rows = laneRows(v, now);
+/**
+ * What the reducer needs of a lane: its selectable keys, urls, jobs (the log pane), owners (m) and play commands (y). With `graph`
+ * (the pane is wide enough for stage columns and the lane has a pipeline with its jobs read) the keys are the columns' cells
+ * ("job:<name>", "shard:<base>", the same keys the MR detail uses) then the lane's own lines below, and `grid` is the cursor's map:
+ * the columns' blocks, then one more block holding the lane's lines (↓ from a column's last cell lands on the first of them).
+ */
+export function laneTreeCtx(v: LaneView, now: number, o: { graph?: boolean; d?: Pick<GlTabData, 'history' | 'testProgress'>; open?: readonly string[] } = {}): TreeCtx {
+  const lp = o.graph ? lanePipeline(v) : null;
+  const rows = laneRows(v, now, undefined, !!lp);
   const keys: string[] = [];
   const urls: Record<string, string> = {};
   const jobs: Record<string, JobRef> = {};
@@ -281,8 +296,25 @@ export function laneTreeCtx(v: LaneView, now: number): TreeCtx {
     if (r.retry) retry[r.key] = r.retry;
   }
   // the cursor opens on what waits on you: a failed chain job, else a gate, else the first commit not on staging
-  const initial = keys.find((k) => (k.startsWith('job:') || k.startsWith('rj:')) && rows.find((r) => r.key === k)?.tone === 'bad') ?? keys.find((k) => k.startsWith('gate:') && copies[k]) ?? keys.find((k) => k.startsWith('c:') || k.startsWith('r:')) ?? keys[0] ?? null;
-  return { keys, shards: [], parent: {}, initial, urls, mrKey: 'lane:' + v.project, jobs, lane: v.project, agents, copies, ...(Object.keys(retry).length ? { retry } : {}) };
+  let initial = keys.find((k) => (k.startsWith('job:') || k.startsWith('rj:')) && rows.find((r) => r.key === k)?.tone === 'bad') ?? keys.find((k) => k.startsWith('gate:') && copies[k]) ?? keys.find((k) => k.startsWith('c:') || k.startsWith('r:')) ?? keys[0] ?? null;
+  const base = { shards: [] as string[], parent: {} as Record<string, string>, urls, mrKey: 'lane:' + v.project, jobs, lane: v.project, agents, copies };
+  if (!lp) return { keys, ...base, initial, ...(Object.keys(retry).length ? { retry } : {}) };
+  const blocks = graphBlocksFor(laneGraphInput(v, lp), o.d ?? { history: { pipelines: {}, jobs: {}, trains: {} } }, o.open ?? [], now);
+  const g = graphKeys(blocks);
+  const refs = laneGraphRefs(v, lp);
+  Object.assign(jobs, refs.jobs);
+  Object.assign(urls, refs.urls);
+  Object.assign(retry, refs.retry);
+  // a manual gate in the columns copies its play command like its row below does (switchboard never plays it)
+  const profile = releaseProfile(v.project);
+  for (const j of refs.live) {
+    if (j.status === 'manual' && j.id !== null && (j.name === profile?.stagingGate || j.name === profile?.productionGate)) copies['job:' + j.name] = { text: playCommand(v.project, j.id), label: 'the play command of ' + j.name };
+  }
+  const firstBad = blocks.flatMap((b) => b.columns.flatMap((c) => c.cells)).find((x) => x.tone === 'bad' && !x.member)?.key;
+  initial = firstBad ?? initial;
+  const grid = graphGrid(blocks);
+  if (keys.length) grid.push([keys]);
+  return { keys: [...g.keys, ...keys], ...base, shards: g.shards, parent: g.parent, initial, grid, ...(Object.keys(retry).length ? { retry } : {}) };
 }
 
 type Paint = (code: string, s: string) => string;
@@ -297,10 +329,10 @@ export function paintSpans(spans: Array<[string, string]>, c: Paint, w: number):
 }
 
 /** The lane as detail lines (cursor ▸ when focused), and the key of each line for the mouse. */
-export function laneDetail(v: LaneView, o: { w: number; h: number; cursor: string | null; c: Paint; now: number; stale: boolean; hint?: string }): { lines: string[]; keys: Array<string | null> } {
+export function laneDetail(v: LaneView, o: { w: number; h: number; cursor: string | null; c: Paint; now: number; stale: boolean; hint?: string; graph?: boolean }): { lines: string[]; keys: Array<string | null> } {
   const { c } = o;
   const tw = Math.max(10, o.w - 3);
-  const rows = laneRows(v, o.now, tw);
+  const rows = laneRows(v, o.now, tw, o.graph);
   if (o.hint) rows.push({ key: null, text: '' }, { key: null, text: o.hint, dim: true });
   const clip = (s: string, raw?: boolean) => (!raw ? clipW(s, tw) : visibleWidth(s) <= tw ? s : truncateVisible(s, tw - 1).replace(/\x1b\[0m$/, '') + '…');
   const paint = (r: LaneRow, t: string) => {
@@ -319,6 +351,52 @@ export function laneDetail(v: LaneView, o: { w: number; h: number; cursor: strin
     keys.push(r.key);
   }
   return { lines, keys };
+}
+
+const STATE_WORDS: Record<string, string> = { success: '✓ passed', failed: '✗ failed', canceled: '⊘ canceled', skipped: '⊘ skipped', running: '● running' };
+
+/** The pipeline the columns show, as the header of the lane detail: "lokki-caisse · master f0caaff3 #1395 · ● running · 4m ago". */
+export function laneGraphHead(v: LaneView, lp: LanePipe, now: number): LaneRow {
+  const s = lp.snap;
+  const gates = [...new Set(latestJobs(s.jobs).filter((j) => j.status === 'manual' && !j.allowFailure).map((j) => j.name))];
+  const state = s.status === 'manual' ? PAUSE + ' waiting on ' + (gates.length ? gates.join(', ') : 'a manual job') + ' (manual · healthy)' : STATE_WORDS[s.status] ?? '○ ' + s.status;
+  const text = short(v.project) + ' · ' + (lp.side === 'tag' ? 'tag ' + s.ref : s.ref) + ' ' + sha8(s.sha) + (s.iid ?? s.id ? ' #' + (s.iid ?? s.id) : '') + ' · ' + state + (s.createdAt ? ' · ' + ago(now, s.createdAt) : '');
+  return { key: null, text, bold: true, tone: toneOf(s.status) };
+}
+
+/** The graph's rows in the pane: at most 60 % of it (the rest is the lane), at least 3 rows. */
+const graphRoom = (natural: number, room: number): number => Math.max(1, Math.min(natural, Math.max(3, Math.floor(room * 0.6)), room - 1));
+
+/**
+ * The lane detail when its pipeline is drawn as stage columns: the pipeline's header, the columns (glgraph.ts: cursor, shard
+ * folding, needs dimming, progress and test counts like the MR detail), then the lane's own lines below (summary, gates, the
+ * release chain folded to its head line, the RAIL, the positions). `cells` are the mouse's hit boxes of the columns.
+ */
+export function laneGraphDetail(v: LaneView, lp: LanePipe, d: Pick<GlTabData, 'history' | 'testProgress'>, o: { w: number; h: number; cursor: string | null; c: Paint; now: number; stale: boolean; open: readonly string[]; hint?: string }): { lines: string[]; keys: Array<string | null>; cells: Array<{ y: number; x0: number; x1: number; key: string }> } {
+  const { c } = o;
+  const tw = Math.max(10, o.w - 2);
+  const head = laneGraphHead(v, lp, o.now);
+  const code = o.stale ? '90' : [head.bold ? '1' : '', (head.tone && CODE[head.tone]) || ''].filter(Boolean).join(';');
+  const lines: string[] = [' ' + (code ? c(code, clipW(head.text, tw)) : clipW(head.text, tw)), ''];
+  const keys: Array<string | null> = [null, null];
+  const blocks: GBlock[] = graphBlocksFor(laneGraphInput(v, lp), d, o.open, o.now);
+  const gw = o.w - 1;
+  const natural = graphView(blocks, { w: gw, h: 1000, cursor: null, c, stale: o.stale }).lines.length;
+  const gh = graphRoom(natural, o.h - lines.length);
+  // with the cursor elsewhere, the columns open on where the action is: the last stage with a running or failed job, else the manual gate waiting
+  const profile = releaseProfile(v.project);
+  const cells = blocks.flatMap((b) => b.columns.flatMap((col) => col.cells));
+  const hot = [...cells].reverse().find((x) => !x.member && (x.tone === 'bad' || x.glyph === '●'))?.key ?? cells.find((x) => x.key === 'job:' + profile?.stagingGate || x.key === 'job:' + profile?.productionGate)?.key ?? null;
+  const g = graphView(blocks, { w: gw, h: gh, cursor: o.cursor, c, stale: o.stale, scrollTo: hot });
+  const y0 = lines.length;
+  for (const l of g.lines) { lines.push(' ' + l); keys.push(null); }
+  const hits = g.cells.map((x) => ({ ...x, y: x.y + y0, x0: x.x0 + 1, x1: x.x1 + 1 }));
+  lines.push('');
+  keys.push(null);
+  const rest = laneDetail(v, { w: o.w, h: Math.max(1, o.h - lines.length), cursor: o.cursor, c, now: o.now, stale: o.stale, hint: o.hint, graph: true });
+  lines.push(...rest.lines);
+  keys.push(...rest.keys);
+  return { lines: lines.slice(0, o.h), keys: keys.slice(0, o.h), cells: hits.filter((x) => x.y < o.h) };
 }
 
 /**

@@ -10,6 +10,7 @@ import { classifyJob, type RunCmd } from './classifier.ts';
 import type { ApiResult, GlabDeps } from './glab.ts';
 import { projectFor, type GitlabProject } from './projects.ts';
 import { failedJobs, isActive } from './session.ts';
+import { readReleaseState } from './release-watch.ts';
 import type { Fleet, FleetEvent, Mr } from './types.ts';
 
 /** What lot 2 adds to the poller: the project configs and how the classifier runs (replaced in tests). */
@@ -230,5 +231,24 @@ export async function afterFleet(o: { glab: GlabDeps; now: number; prev: Fleet |
     } else if (stop(r.result)) return r.result;
     else needsTried.set(w.id, now);
   }
+
+  // 8b. the same for a pinned project's release pipeline, the one its lane draws as stage columns (the tag pipeline while it runs, else the
+  //     default branch's): ONE read per pinned project per tick at most, once per pipeline id, only for a pipeline whose jobs the release
+  //     watcher already read; a failed read waits NEEDS_RETRY_MS. Nothing else is read for it: the jobs are release.json's.
+  try {
+    const rs = readReleaseState();
+    for (const p of projects.filter((x) => x.cfg.pinned === true)) {
+      const w = rs.watch[p.projectPath];
+      const tagActive = !!w?.tag && isActive(w.tag.status);
+      const pick = [tagActive ? w?.tag : null, w?.master].find((s) => !!s && !!s.jobs?.length && typeof s.iid === 'number' && !readNeeds(s.id) && now - (needsTried.get(s.id) ?? -Infinity) >= NEEDS_RETRY_MS);
+      if (!pick) continue;
+      const r = await fetchPipelineNeeds(p.projectPath, pick.id, pick.iid!, glab, now);
+      if (r.value) {
+        needsTried.delete(pick.id);
+        writeNeeds(r.value);
+      } else if (stop(r.result)) return r.result;
+      else needsTried.set(pick.id, now);
+    }
+  } catch (e) { logError('release-needs', e); }
   return null;
 }

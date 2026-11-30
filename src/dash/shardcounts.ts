@@ -2,6 +2,7 @@ import { glabRest, type ApiResult, type GlabDeps } from '../gitlab/glab.ts';
 import { claimTraceRead } from '../gitlab/trace-follow.ts';
 import type { Job } from '../gitlab/types.ts';
 import { DONE, shardOf, type GlTabData } from './gltab.ts';
+import { lanePipeline } from './lanegraph.ts';
 import { parseTestProgress, type TestProgress } from './testprogress.ts';
 
 /**
@@ -34,11 +35,19 @@ export function isTestJob(name: string): boolean {
 export interface CountJob { jobId: number; projectPath: string; running: boolean }
 
 /**
- * The test jobs of the pipeline the GitLab tab shows (head pipeline, then the child pipelines the watcher read), running or done:
- * the counter reads the running ones and gives a just-finished one its last read. Empty off the GitLab tab or with no MR selected.
+ * The test jobs of the pipeline the GitLab tab shows (an MR's head pipeline, then the child pipelines the watcher read; for a pinned
+ * project's default-branch line, the pipeline its columns draw: the release in flight, else the latest master one), running or done:
+ * the counter reads the running ones and gives a just-finished one its last read. Empty off the GitLab tab or with nothing selected.
  */
 export function shownTestJobs(d: GlTabData | null, tab: string, glSel: string | null): CountJob[] {
   if (!d || tab !== 'gitlab' || !glSel) return [];
+  const laneId = /^(?:master|project):(.+)$/.exec(glSel)?.[1];
+  const lane = laneId ? d.lanes?.[laneId] : undefined;
+  const lp = lane ? lanePipeline(lane) : null;
+  if (lane && lp) {
+    return lp.pipeline.stages.flatMap((s) => s.jobs).filter((j) => !j.retried && typeof j.id === 'number' && isTestJob(j.name) && (j.status === 'running' || DONE.has(j.status)))
+      .map((j) => ({ jobId: j.id as number, projectPath: lane.project, running: j.status === 'running' }));
+  }
   const m = d.mrs.find((x) => 'mr:' + x.mr.key === glSel);
   const p = m?.mr.pipeline;
   if (!m || !p) return [];

@@ -25,7 +25,8 @@ import { resumeLine, resumeRow, RESUME_FOLD, RESUME_PREFIX } from './resume-view
 import type { ResumeEntry } from '../history/resume.ts';
 import { groupByDay } from '../history/resume.ts';
 import { itemKey, RELEASE_PREFIX, selectableRows, type DashRow, type Item, type Tone } from './view.ts';
-import { laneDetail, type LaneView } from './lane.ts';
+import { laneDetail, laneGraphDetail, type LaneView } from './lane.ts';
+import { lanePipeline } from './lanegraph.ts';
 import { alignedRow, ccSplit, GLYPH_CODE as STATUS_CODE, headingLine, paintGlyphs, REF_W, ROW_FIXED } from './glrow.ts';
 import { jobGridLines } from './jobgrid.ts';
 import { boardLines } from './board.ts';
@@ -1159,9 +1160,20 @@ export function layoutFrame(inp: LayoutInput, ui: UiState, size: Size, color = t
     } else if (glItem?.kind === 'group' && glTab) up = glGroupDetail(glItem, glTab.data, w, upH, c);
     else if (glItem?.kind === 'line' && glTab && laneOf(glTab.data, glItem.line)) {
       const lv = laneOf(glTab.data, glItem.line)!;
-      const dd = laneDetail(lv, { w, h: upH, cursor: ui.focus === 'detail' && ctx.tree?.lane === lv.project ? treeCursor(ui, ctx) : null, c, now: inp.now, stale, hint: ui.focus === 'detail' ? undefined : '→ walks the lane · o opens the pipeline' });
-      detailKeys = dd.keys;
-      up = dd.lines;
+      const o = { w, h: upH, cursor: ui.focus === 'detail' && ctx.tree?.lane === lv.project ? treeCursor(ui, ctx) : null, c, now: inp.now, stale, hint: ui.focus === 'detail' ? undefined : '→ walks the lane · o opens the pipeline' };
+      // wide: the pipeline that matters (the release in flight, else the latest default-branch one) as stage columns, the lane under it
+      const lp = w >= GRAPH_MIN_W ? lanePipeline(lv) : null;
+      if (lp) {
+        const dd = laneGraphDetail(lv, lp, glTab.data, { ...o, open: ui.glOpen ?? [] });
+        detailKeys = dd.keys;
+        detailCells = dd.cells;
+        graph = true;
+        up = dd.lines;
+      } else {
+        const dd = laneDetail(lv, o);
+        detailKeys = dd.keys;
+        up = dd.lines;
+      }
     }
     else up = glDetail(inp.glPeek, w, upH, c);
     if (!logH || !ui.glLog) return up;

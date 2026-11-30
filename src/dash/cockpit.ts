@@ -241,7 +241,7 @@ export function keyContext(drawn: DashCtx | null, rebuild: () => DashCtx): DashC
  * Pure: what one frame shows and what its keys act on (the same object for both, so a key never acts on a line not drawn).
  * The "/" filter belongs to the Agents list: the GitLab tab's targets are all its lines.
  */
-export function buildFrame(rows: DashRow[], gitlab: SectionLine[] | undefined, ui: FrameState & { glOpen?: string[]; glSel?: string | null; resumeOpen?: boolean; showDismissed?: boolean; listRoom?: number }, now: number, prev: ListSnapshot | null, glData?: GlTabData | null, resume?: ResumeEntry[]): { av: AgentsView; ctx: DashCtx; glItems: GlItem[] | null } {
+export function buildFrame(rows: DashRow[], gitlab: SectionLine[] | undefined, ui: FrameState & { glOpen?: string[]; glSel?: string | null; glGraph?: boolean; resumeOpen?: boolean; showDismissed?: boolean; listRoom?: number }, now: number, prev: ListSnapshot | null, glData?: GlTabData | null, resume?: ResumeEntry[]): { av: AgentsView; ctx: DashCtx; glItems: GlItem[] | null } {
   let av = agentsView(rows, ui, now, prev);
   // the pinned projects' release lines close the Agents list (not while a filter narrows it)
   const lanes = glData?.lanes;
@@ -257,7 +257,7 @@ export function buildFrame(rows: DashRow[], gitlab: SectionLine[] | undefined, u
   const selLine = items && ui.glSel && !selMr ? items.find((it) => it.kind === 'line' && it.key === ui.glSel) : undefined;
   const laneRef = selLine?.kind === 'line' && (selLine.line.ref?.kind === 'master' || selLine.line.ref?.kind === 'project') ? selLine.line.ref.id : null;
   const lane = laneRef ? glData?.lanes?.[laneRef] : undefined;
-  const tree = selMr?.kind === 'mr' && glData ? { ...treeCtx(selMr.m, glData, ui.glOpen ?? [], now), grid: graphGrid(graphBlocks(selMr.m, glData, ui.glOpen ?? [], now)), retry: mrRetry(selMr.m, glData) } : lane ? laneTreeCtx(lane, now) : null;
+  const tree = selMr?.kind === 'mr' && glData ? { ...treeCtx(selMr.m, glData, ui.glOpen ?? [], now), grid: graphGrid(graphBlocks(selMr.m, glData, ui.glOpen ?? [], now)), retry: mrRetry(selMr.m, glData) } : lane ? laneTreeCtx(lane, now, { graph: !!ui.glGraph, d: glData ?? undefined, open: ui.glOpen ?? [] }) : null;
   // the TO RESUME group opens the list (after the frozen order is settled: its rows are not sessions); folded when the live list needs the room
   const res = shownEntries(resume, { showDismissed: ui.showDismissed, q: ui.filter?.q });
   const pending = (resume ?? []).filter((e) => !e.dismissed);
