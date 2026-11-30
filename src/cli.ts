@@ -15,6 +15,7 @@ import { ciEntries } from './gitlab/rows.ts';
 import { defaultSettingsPath, sbScriptPath } from './paths.ts';
 import { reconcile, nextTarget } from './reconcile.ts';
 import { runPicker } from './picker.ts';
+import { shippingTick } from './dash/shipping-watch.ts';
 import { formatList, formatRow } from './render.ts';
 import type { Session } from './state/model.ts';
 import { readRecent, readRuntime, writeLastList, writeRuntime } from './state/runtime.ts';
@@ -167,7 +168,7 @@ export async function main(cmd: string | undefined, args: string[]): Promise<num
       const cfg = loadConfig();
       const gl = cfg.gitlab ?? DEFAULT_GITLAB;
       const gitlab = gitlabEnabled(gl) ? new GitlabPoller(gl, {}, Date.now, { projects: () => gitlabProjects(loadConfig()) }) : null;
-      await watchLoop({ adapter, backend: chooseBackend(cfg.notifications.backend, cfg.notifications.icons !== false), gitlab }, { idleExit: args.includes('--idle-exit') });
+      await watchLoop({ adapter, backend: chooseBackend(cfg.notifications.backend, cfg.notifications.icons !== false), gitlab, shipping: () => { shippingTick(loadConfig()); } }, { idleExit: args.includes('--idle-exit') });
       return 0;
     }
 

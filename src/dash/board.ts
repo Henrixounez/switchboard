@@ -5,7 +5,7 @@
  * The pinned projects' release lines close it. Pure: built from the frame's rows (links, ship track) and the GitLab tab's data
  * (fleet, review todos, release lanes); no read of its own and no GitLab call.
  */
-import { formatAge, listGlyph } from '../render.ts';
+import { formatAge } from '../render.ts';
 import { linkKey, rowLinks, type RowLink } from '../gitlab/links.ts';
 import { sanitize } from '../gitlab/sanitize.ts';
 import type { CiTone } from '../gitlab/session.ts';
@@ -15,7 +15,7 @@ import { shipOf, type Ship } from './ship.ts';
 import type { GlTabData } from './gltab.ts';
 import { clipW, padW, strWidth } from './text.ts';
 import { ccSplit } from './glrow.ts';
-import type { DashRow } from './view.ts';
+import { rowGlyph, rowState, type DashRow } from './view.ts';
 import { groupByDay, type ResumeEntry } from '../history/resume.ts';
 import { BOARD_RES, BOARD_RESFOLD, resumeLine, RESUME_LABEL } from './resume-view.ts';
 
@@ -63,7 +63,7 @@ export const BOARD_LABEL = 'mr ci tr ma st pr';
 /** Six stations, one cell each, two connector cells between them. */
 export const BOARD_TRACK_W = 16;
 
-const ORDER: Record<string, number> = { 'needs-you': 0, failed: 1, stuck: 1, working: 2, done: 3, idle: 4 };
+const ORDER: Record<string, number> = { 'needs-you': 0, failed: 1, stuck: 1, working: 2, shipping: 3, done: 4, idle: 5 };
 const S = (g: string, tone: Station['tone']): Station => ({ g, tone });
 const NONE = S('○', 'none');
 const UNKNOWN = S('·', 'none');
@@ -101,6 +101,7 @@ export function wherePhrase(link: RowLink | null, ship: Ship | null, ciLine: str
 export function nowPhrase(r: DashRow): string {
   const s = r.s;
   const why = one(s.reason?.detail);
+  if (r.shipping) return 'shipping: ' + r.shipping.label.replace(/^⇡ /, '');
   if (s.state === 'needs-you') return s.reason?.kind === 'permission' ? 'allow? ' + why : s.reason?.kind === 'question' ? 'asks: ' + why : why || 'needs you';
   if (s.state === 'failed' || s.state === 'stuck') return why || s.state;
   if (s.state === 'working') return one(s.reason?.kind === 'background' ? s.reason.detail : s.summary ?? s.lastMessage) || 'working';
@@ -131,7 +132,7 @@ export function boardView(rows: DashRow[], gl: GlTabData | null | undefined, now
     const more = (r.links ?? []).filter((l) => l.open || r.ship?.some((s) => s.key === l.key)).length - (link ? 1 : 0);
     const ci = link && r.ci && linkKey(r.ci.mr.projectPath, r.ci.mr.iid) === link.key ? r.ci.view.line : null;
     out.push({
-      key: 'b:' + r.s.id, kind: 'session', sessionId: r.s.id, mrKey: link?.key ?? null, number: r.s.number, glyph: listGlyph(r.s), state: r.s.state,
+      key: 'b:' + r.s.id, kind: 'session', sessionId: r.s.id, mrKey: link?.key ?? null, number: r.s.number, glyph: rowGlyph(r), state: rowState(r),
       name: one(r.s.title), now: nowPhrase(r), mr: link ? '!' + link.iid + (more > 0 ? '+' + more : '') : '—', track: stationsOf(link, ship), where: wherePhrase(link, ship, ci),
       since: r.s.since, url: link?.url ?? null,
     });
@@ -214,7 +215,7 @@ export function trackText(t: Station[], c: Paint, o: { stale?: boolean; ascii?: 
   return s;
 }
 
-const GLYPH_CODE: Record<string, string> = { 'needs-you': '33', working: '32', failed: '31', stuck: '31', done: '90', idle: '90' };
+const GLYPH_CODE: Record<string, string> = { 'needs-you': '33', working: '32', shipping: '36', failed: '31', stuck: '31', done: '90', idle: '90' };
 
 export interface BoardCols { name: number; now: number; where: number }
 /** Column widths for a width: the name and "now" share what the fixed columns leave; "now" goes first when narrow. */

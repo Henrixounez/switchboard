@@ -9,6 +9,8 @@ import type { ChannelInfo } from '../channel/state.ts';
 import type { RowLink } from '../gitlab/links.ts';
 import type { Ship } from './ship.ts';
 import type { ResumeEntry } from '../history/resume.ts';
+import { SHIP_GLYPH, type Shipping } from './shipping.ts';
+import { listGlyph } from '../render.ts';
 
 export type Tone = 'ok' | 'bad' | 'wait' | 'none';
 
@@ -45,7 +47,15 @@ export interface DashRow {
   links?: RowLink[];
   /** The ship track of each owned MR (ship.ts), in the links' order; merged MRs leave it a day after reaching production. */
   ship?: Ship[];
+  /** The derived SHIPPING state (shipping.ts): the turn is over but an owned MR is still on its way out. Absent / null: the session's own state shows. */
+  shipping?: Shipping | null;
 }
+
+/** The state the list shows: the session's own, or the derived 'shipping' (display only: Session.state is never 'shipping'). */
+export type RowState = SessionState | 'shipping';
+export const rowState = (r: Pick<DashRow, 's' | 'shipping'>): RowState => (r.shipping ? 'shipping' : r.s.state);
+/** The list glyph of a row: ⇡ for a shipping session, else the state's. */
+export const rowGlyph = (r: Pick<DashRow, 's' | 'shipping'>): string => (r.shipping ? SHIP_GLYPH : listGlyph(r.s));
 
 export interface RowInputs {
   sl: Statusline | null;
@@ -151,15 +161,16 @@ export function itemKey(it: Item): string {
   return it.kind === 'row' ? it.row.s.id : it.kind === 'fold' ? 'fold:' + it.label : it.kind === 'release' ? RELEASE_PREFIX + it.project : it.kind === 'resume' ? RESUME_PREFIX + it.entry.id : 'h:' + it.label;
 }
 
-const STATE_GROUPS: Array<{ states: SessionState[]; label: string }> = [
+const STATE_GROUPS: Array<{ states: RowState[]; label: string }> = [
   { states: ['needs-you'], label: 'NEEDS YOU' },
   { states: ['failed'], label: 'FAILED' },
   { states: ['stuck'], label: 'STUCK' },
   { states: ['working'], label: 'WORKING' },
+  { states: ['shipping'], label: 'SHIPPING' },
   { states: ['done'], label: 'DONE' },
   { states: ['idle'], label: 'IDLE' },
 ];
-const URGENCY: Record<SessionState, number> = { 'needs-you': 0, failed: 1, stuck: 2, working: 3, done: 4, idle: 5, ended: 6 };
+const URGENCY: Record<RowState, number> = { 'needs-you': 0, failed: 1, stuck: 2, working: 3, shipping: 4, done: 5, idle: 6, ended: 7 };
 
 /**
  * Visible rows in display order, with group headers. Ended sessions never show. Archived rows are hidden unless
@@ -182,7 +193,7 @@ export function layoutItems(rows: DashRow[], grouping: 'state' | 'project', show
   add('PINNED', visible.filter((r) => r.pinned));
   const rest = visible.filter((r) => !r.pinned);
   if (grouping === 'state') {
-    for (const g of STATE_GROUPS) add(g.label, rest.filter((r) => g.states.includes(r.s.state)));
+    for (const g of STATE_GROUPS) add(g.label, rest.filter((r) => g.states.includes(rowState(r))));
   } else {
     const groups = new Map<string, DashRow[]>();
     for (const r of rest) {
@@ -190,7 +201,7 @@ export function layoutItems(rows: DashRow[], grouping: 'state' | 'project', show
       g.push(r);
       groups.set(r.groupKey, g);
     }
-    const ordered = [...groups.values()].sort((a, b) => Math.min(...a.map((r) => URGENCY[r.s.state])) - Math.min(...b.map((r) => URGENCY[r.s.state])) || a[0].groupLabel.localeCompare(b[0].groupLabel));
+    const ordered = [...groups.values()].sort((a, b) => Math.min(...a.map((r) => URGENCY[rowState(r)])) - Math.min(...b.map((r) => URGENCY[r.s.state])) || a[0].groupLabel.localeCompare(b[0].groupLabel));
     for (const g of ordered) add(g[0].groupLabel, g);
   }
   return items;

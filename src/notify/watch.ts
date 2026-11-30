@@ -56,16 +56,24 @@ export function dropDeadAlerts(isAlive: (pid: number) => boolean = pidAlive, now
   return dead;
 }
 
+/** The shipping state is derived at most this often by the loop (it reads the fleet cache and the link ledger). */
+const SHIP_TICK_MS = 10_000;
+
 /**
  * The GitLab poller rides the watcher: one process already claimed by watch.pid, so two pollers can never run.
  * Its glab calls run beside the sweep, never awaited by it, so a slow glab never delays clearing an alert.
  */
-export async function watchLoop(deps: { adapter: TerminalAdapter; backend: NotifyBackend | null; gitlab?: GitlabPoller | null }, opts: { idleExit: boolean; intervalMs?: number; idleExitAfterMs?: number; maxIterations?: number }): Promise<void> {
+export async function watchLoop(deps: { adapter: TerminalAdapter; backend: NotifyBackend | null; gitlab?: GitlabPoller | null; /** Records the derived shipping state (src/dash/shipping-watch.ts); throttled here, and run once more before the watcher exits. */ shipping?: (() => void) | null }, opts: { idleExit: boolean; intervalMs?: number; idleExitAfterMs?: number; maxIterations?: number }): Promise<void> {
   if (!claimWatcher(process.pid, { parent: process.ppid })) return; // another watcher runs
   const interval = opts.intervalMs ?? 1500;
   const idleAfter = opts.idleExitAfterMs ?? 120_000;
   let lastBusy = Date.now();
   let inflight: Promise<unknown> | null = null;
+  let lastShipAt = 0;
+  const recordShips = () => {
+    lastShipAt = Date.now();
+    try { deps.shipping?.(); } catch (e) { logError('shipping', e); }
+  };
   for (let i = 0; opts.maxIterations === undefined || i < opts.maxIterations; i++) {
     if (deps.gitlab && !inflight) {
       inflight = deps.gitlab.tick().catch((e) => logError('gitlab-tick', e)).finally(() => { inflight = null; });
@@ -103,13 +111,16 @@ export async function watchLoop(deps: { adapter: TerminalAdapter; backend: Notif
       /* keep watching */
     }
     if (Object.keys(readShown()).length > 0) lastBusy = Date.now();
+    if (deps.shipping && Date.now() - lastShipAt >= SHIP_TICK_MS) recordShips();
     if (opts.idleExit && Date.now() - lastBusy > idleAfter) {
       await inflight;
+      recordShips();
       releaseWatcher(process.pid);
       return;
     }
     await new Promise((r) => setTimeout(r, interval));
   }
   await inflight;
+  recordShips();
   releaseWatcher(process.pid);
 }

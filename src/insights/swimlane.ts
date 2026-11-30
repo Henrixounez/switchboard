@@ -10,6 +10,7 @@ import { findTranscript } from '../cost/index.ts';
 import { padW, clipW } from '../dash/text.ts';
 import { dayLabel, fmtSpan, hhmm, notEnough, shade, heading } from './charts.ts';
 import { readEventsCached, recordedDays, spansOfSession } from './events.ts';
+import { readShips, shipSpans, type ShipRecord } from '../dash/shipping-store.ts';
 import type { ReadDeps, ViewOpts, ViewOut } from './types.ts';
 
 export type Iv = [number, number];
@@ -24,6 +25,8 @@ export interface SessionLanes {
   /** Tool kind -> the spans its calls ran. */
   tools: Map<string, Iv[]>;
   waiting: Iv[];
+  /** Done or idle with an MR still in CI, review or on the train (ships.jsonl; empty before it was first recorded). */
+  shipping: Iv[];
   agents: Iv[];
   /** Permission prompts, other prompts (questions, plans), the longest number of sub-agents at once. */
   permission: number;
@@ -135,7 +138,7 @@ function readTr(path: string): Tr {
 const clip = (iv: Iv[], from: number, to: number): Iv[] => iv.filter(([a, b]) => b > from && a < to).map(([a, b]) => [Math.max(a, from), Math.min(b, to)]);
 
 /** Pure: one session's lanes from its events and its transcript's spans. */
-export function sessionLanes(list: ReportEvent[], tr: Tr | null, now: number, live = false): SessionLanes {
+export function sessionLanes(list: ReportEvent[], tr: Tr | null, now: number, live = false, ships: readonly ShipRecord[] = []): SessionLanes {
   const ev = [...list].sort((a, b) => a.t - b.t);
   const last = ev[ev.length - 1];
   const to = live && last.state !== 'ended' ? now : last.t + 1000;
@@ -153,6 +156,7 @@ export function sessionLanes(list: ReportEvent[], tr: Tr | null, now: number, li
     from, to, trimmedFrom: full < from ? full : null,
     think: clip(tr?.think ?? [], from, to), tools,
     waiting: clip(spans.filter((s) => s.state === 'waiting').map((s): Iv => [s.from, s.to]), from, to),
+    shipping: clip(shipSpans(ships, ev, ev[0].session, now).map((s): Iv => [s.from, s.to]), from, to),
     agents: clip(ag.spans, from, to), permission: pr.permission, other: pr.other, maxAgents: ag.max, hasTranscript: tr !== null,
   };
 }
@@ -163,6 +167,7 @@ export function readSwimlane(d: ReadDeps): SwimlaneData {
   const live = new Set(d.sessions.map((s) => s.id));
   const sessions = swimSessions(events, d.now, d.days, titles, live);
   const memo = new Map<string, SessionLanes>();
+  const ships = readShips();
   return {
     sessions,
     recorded: recordedDays(events),
@@ -172,7 +177,7 @@ export function readSwimlane(d: ReadDeps): SwimlaneData {
       if (!memo.has(id)) {
         const list = events.filter((e) => e.session === id);
         const path = findTranscript(id, { cwd: s.cwd });
-        memo.set(id, sessionLanes(list, path ? readTr(path) : null, d.now, s.live));
+        memo.set(id, sessionLanes(list, path ? readTr(path) : null, d.now, s.live, ships));
       }
       return memo.get(id)!;
     },
@@ -197,7 +202,7 @@ export function busyCells(iv: Iv[], from: number, to: number, n: number): number
 const PALETTE = ['33', '32', '34', '35', '36', '31'];
 
 export function swimlaneView(d: SwimlaneData, o: ViewOpts): ViewOut {
-  const legend = 'lanes: thinking · tools by kind · waiting on you · sub-agents; shade = share of the cell busy · ↑↓ pick a session';
+  const legend = 'lanes: thinking · tools · waiting on you · shipping · sub-agents; shade = share of the cell busy · ↑↓ pick a session';
   if (!d.sessions.length) return { lines: [' ' + o.c('90', notEnough(d.recorded, 'swimlanes'))], legend, count: 0 };
   const sel = Math.max(0, Math.min(d.sessions.length - 1, o.sel));
   const lines: string[] = [];
@@ -237,6 +242,7 @@ export function swimlaneView(d: SwimlaneData, o: ViewOpts): ViewOut {
   if (kinds.length > 6) lane('other tools', '90', kinds.slice(6).flatMap(([, iv]) => iv), kinds.slice(6).reduce((a, [, iv]) => a + iv.length, 0) + ' calls');
   if (!kinds.length && L.hasTranscript) lane('tools', '90', [], 'none');
   lane('waiting', '38;5;214', L.waiting, L.waiting.length ? fmtSpan(total(L.waiting)) : '–');
+  lane('shipping', '36', L.shipping, L.shipping.length ? fmtSpan(total(L.shipping)) : '–');
   lane('sub-agents', '1;35', L.agents, L.maxAgents ? 'up to ' + L.maxAgents + ' at once' : '–');
   const avg = L.waiting.length ? total(L.waiting) / L.waiting.length : null;
   lines.push('');

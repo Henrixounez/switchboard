@@ -9,6 +9,7 @@ import type { LinkIndex } from '../gitlab/links.ts';
 import type { MergedEntry } from '../gitlab/lot3-cache.ts';
 import type { FleetEvent, Mr, Todo } from '../gitlab/types.ts';
 import { dayLabel, type ResumeEntry } from '../history/resume.ts';
+import { lastShips, type ShipRecord } from './shipping-store.ts';
 import { stretches, timelineLines, type Paint, type TimelineData, type TlTotals, type Zoom } from './timeline.ts';
 import { clipW, padW, truncateVisible } from './text.ts';
 
@@ -30,6 +31,8 @@ export interface RecapInput {
   reviewsForMe: Todo[];
   /** TO RESUME entries (history/resume.ts): sessions that ended with work left. */
   resume: ResumeEntry[];
+  /** The derived shipping transitions (ships.jsonl): what each session was waiting to ship at the end of the window. Absent: none. */
+  ships?: ShipRecord[];
   /** Sessions still open now: they are there tomorrow (next: their handoff's next step). */
   live: Array<{ id: string; title: string; state: string; next?: string | null }>;
   /** The day's cost (transcripts, list prices): the total and each session's share. */
@@ -51,6 +54,8 @@ export interface Recap {
   mineWaiting: Array<RecapMr & { why: string }>;
   forMe: Array<{ ref: string; title: string; author: string; url: string }>;
   resume: Array<{ title: string; why: string; live: boolean }>;
+  /** Sessions whose turn is over with an MR still on its way out (CI, review, train, master) at the end of the window: "!235 CI · Tests Refactor". */
+  waitingToShip: Array<{ title: string; ref: string; label: string; at: number }>;
   costUsd: number | null;
 }
 
@@ -140,7 +145,19 @@ export function buildRecap(i: RecapInput): Recap {
   }
   for (const s of i.live) resume.push({ title: oneLine(s.title), why: 'still open · ' + s.state + (s.next ? ' · next: ' + oneLine(s.next) : ''), live: true });
 
-  return { dayStart: i.dayStart, until: i.until, merged: mergedToday, releases, opened, sessions, activeMs: sessions.reduce((a, s) => a + s.activeMs, 0), mineWaiting, forMe, resume, costUsd: i.cost.totalUsd };
+  // waiting to ship: each session's last shipping record before the end of the window, when it says shipping and the session did not start working again since
+  const lastEv = new Map<string, { t: number; state: string }>();
+  for (const e of sorted) lastEv.set(e.session, e);
+  const waitingToShip: Recap['waitingToShip'] = [];
+  for (const r of lastShips((i.ships ?? []).filter((x) => x.at < i.until)).values()) {
+    if (r.state !== 'shipping') continue;
+    const ev = lastEv.get(r.session);
+    if (ev && ev.t > r.at && ['working', 'needs-you', 'failed', 'stuck', 'ended'].includes(ev.state)) continue;
+    const stage = (r.label || '').replace(/^⇡ /, '').replace(/ · bg watcher$/, '');
+    waitingToShip.push({ title: oneLine(i.titleOf(r.session) ?? '') || r.session.slice(0, 8) + ' (unnamed)', ref: r.iid ? '!' + r.iid : '', label: stage, at: r.at });
+  }
+  waitingToShip.sort((a, b) => a.at - b.at);
+  return { dayStart: i.dayStart, until: i.until, merged: mergedToday, releases, opened, sessions, activeMs: sessions.reduce((a, s) => a + s.activeMs, 0), mineWaiting, forMe, resume, waitingToShip, costUsd: i.cost.totalUsd };
 }
 
 const usd = (n: number) => '$' + (n >= 100 ? String(Math.round(n)) : n.toFixed(2));
@@ -162,6 +179,7 @@ export function recapMarkdown(r: Recap, now: number): string {
     ...r.mineWaiting.map((m) => '- mine: ' + m.ref + (m.title ? ' ' + m.title : '') + ' · ' + m.why),
     ...r.forMe.map((t) => '- asked of me: ' + t.ref + (t.title ? ' ' + t.title : '') + (t.author ? ' (by ' + t.author + ')' : '')),
   ]);
+  sec('Waiting to ship', r.waitingToShip.map((x) => '- ' + (x.ref ? x.ref + ' ' : '') + x.label + ' · ' + x.title));
   sec('To resume tomorrow', r.resume.map((x) => '- ' + x.title + ' · ' + x.why));
   if (r.costUsd !== null) out.push('**Cost**: ' + usd(r.costUsd), '');
   return out.join('\n').replace(/\n+$/, '\n');
@@ -193,6 +211,10 @@ export function recapLines(r: Recap, w: number, c: Paint, now: number): string[]
   if (!r.mineWaiting.length && !r.forMe.length) line(c('90', '   nothing waits on a review'));
   for (const m of r.mineWaiting) item('⧗', '33', 'mine: ' + m.ref + ' ' + m.title, m.why);
   for (const t of r.forMe) item('!', '1;33', 'asked of me: ' + t.ref + ' ' + t.title, t.author ? 'by ' + t.author : '');
+  if (r.waitingToShip.length) {
+    head('WAITING TO SHIP', r.waitingToShip.length);
+    for (const x of r.waitingToShip) item('⇡', '36', (x.ref ? x.ref + ' ' : '') + x.label + ' · ' + x.title);
+  }
   head('TO RESUME TOMORROW', r.resume.length);
   if (!r.resume.length) line(c('90', '   nothing left open'));
   for (const x of r.resume) item(x.live ? '●' : '↻', x.live ? '32' : '36', x.title, x.why);
@@ -232,9 +254,12 @@ export function recapBoxes(r: Recap, w: number, c: Paint): string[] {
     ...r.mineWaiting.map((m): BoxItem => ({ g: '⧗', code: '33', text: 'mine: ' + m.ref + ' ' + m.title, sub: m.why })),
     ...r.forMe.map((t): BoxItem => ({ g: '!', code: '1;33', text: 'asked of me: ' + t.ref + ' ' + t.title, sub: t.author ? 'by ' + t.author : undefined })),
   ], 'nothing', r.mineWaiting.length + r.forMe.length);
+  const shipping = box('WAITING TO SHIP', r.waitingToShip.map((x): BoxItem => ({ g: '⇡', code: '36', text: (x.ref ? x.ref + ' ' : '') + x.label + ' · ' + x.title })), 'nothing in CI, review or on the train');
   const resume = box('TO RESUME TOMORROW', r.resume.map((x): BoxItem => ({ g: x.live ? '●' : '↻', code: x.live ? '32' : '36', text: x.title, sub: x.why })), 'nothing left open');
   const stack = (...bs: string[][]) => bs.flatMap((b, i) => (i ? ['', ...b] : b));
-  const columns = cols === 3 ? [stack(shipped, opened), waiting, resume] : cols === 2 ? [stack(shipped, opened), stack(waiting, resume)] : [stack(shipped, opened, waiting, resume)];
+  // the box only shows when something waits to ship (the recap has enough boxes that say "nothing")
+  const ship = r.waitingToShip.length ? [shipping] : [];
+  const columns = cols === 3 ? [stack(shipped, opened), stack(waiting, ...ship), resume] : cols === 2 ? [stack(shipped, opened), stack(waiting, ...ship, resume)] : [stack(shipped, opened, waiting, ...ship, resume)];
   const h = Math.max(...columns.map((b) => b.length));
   const out: string[] = [];
   for (let i = 0; i < h; i++) out.push(' ' + columns.map((b) => padW(b[i] ?? '', colW)).join(c('90', ' │ ')));

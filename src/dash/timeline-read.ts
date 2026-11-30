@@ -6,6 +6,7 @@ import type { LinkIndex } from '../gitlab/links.ts';
 import { readBeyond, readMerged } from '../gitlab/lot3-cache.ts';
 import { eventsFile } from '../paths.ts';
 import { timelineData, type TimelineData } from './timeline.ts';
+import { readShips } from './shipping-store.ts';
 
 let evCache: { key: string; events: ReportEvent[] } | null = null;
 let dataCache: { key: string; data: TimelineData } | null = null;
@@ -15,7 +16,8 @@ export function readTimeline(i: { now: number; seq: number; sessions: Array<{ id
   let key = 'none';
   try { const st = statSync(eventsFile()); key = st.mtimeMs + ':' + st.size; } catch { /* no events yet */ }
   if (evCache?.key !== key) evCache = { key, events: key === 'none' ? [] : readEvents() };
-  const dk = key + '|' + i.seq + '|' + Math.floor(i.now / 60_000);
+  const ships = readShips();
+  const dk = key + '|' + i.seq + '|' + Math.floor(i.now / 60_000) + '|' + ships.length + ':' + (ships[ships.length - 1]?.at ?? 0);
   if (dataCache?.key === dk) return dataCache.data;
   let fleet: ReturnType<typeof readFleetCache> = null;
   let merged: ReturnType<typeof readMerged> = {};
@@ -24,7 +26,7 @@ export function readTimeline(i: { now: number; seq: number; sessions: Array<{ id
   try { merged = readMerged(); } catch { /* none */ }
   try { beyond = readBeyond(); } catch { /* none */ }
   const master = Object.fromEntries(Object.entries(beyond).flatMap(([p, b]) => (b.master?.pipelines?.length ? [[p, b.master.pipelines] as const] : [])));
-  const data = timelineData({ events: evCache.events, now: i.now, sessions: i.sessions, links: i.links, fleet: fleet?.fleet?.mrs ?? [], merged, master });
+  const data = timelineData({ events: evCache.events, now: i.now, sessions: i.sessions, links: i.links, fleet: fleet?.fleet?.mrs ?? [], merged, master, ships });
   dataCache = { key: dk, data };
   return data;
 }

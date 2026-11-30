@@ -15,6 +15,7 @@ import { reviewRequests, visibleTodos } from '../gitlab/rules.ts';
 import { titleFromTail, transcriptFor } from '../history/restore.ts';
 import { mrStatus, type ResumeEntry } from '../history/resume.ts';
 import { buildRecap, type Recap } from './recap.ts';
+import { readShips } from './shipping-store.ts';
 import { ResumeReader } from './resume-read.ts';
 
 const safe = <T>(f: () => T, d: T): T => { try { return f(); } catch { return d; } };
@@ -82,6 +83,7 @@ export function readRecap(o: RecapReadOpts): Recap {
     fleetEvents: safe(() => readFleetEvents(), []),
     reviewsForMe,
     resume,
+    ships: safe(() => readShips(), []),
     live: today ? o.sessions.filter((s) => s.state !== 'ended' && (!s.cwd || existsSync(s.cwd))).map((s) => ({ id: s.id, title: s.title, state: s.state, next: o.nextOf?.(s.id) ?? null })) : [],
     cost: { totalUsd: board ? Object.values(bySession).reduce((a, b) => a + b, 0) : null, bySession },
   });

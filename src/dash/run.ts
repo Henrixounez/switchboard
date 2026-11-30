@@ -60,6 +60,8 @@ import { refreshDue, refreshInsights } from '../insights/refresh.ts';
 import { INSIGHTS_DEFAULT, type InsightsUi } from '../insights/types.ts';
 import { recapMarkdown, type Recap } from './recap.ts';
 import type { DashRow } from './view.ts';
+import { indexFleet, indexMerged, shippingOf, type Shipping } from './shipping.ts';
+import { recordShipping } from './shipping-store.ts';
 import { ciEntries, logTail, threadsOf, type CiEntry } from '../gitlab/rows.ts';
 import { ciAction } from '../gitlab/actions.ts';
 import { gitlabSection, type SectionLine } from '../gitlab/lot3.ts';
@@ -243,13 +245,28 @@ export class Collector {
   /** false (--once, tests of the whole path): the first-seen-on-production dates are not written. */
   writesShipped = true;
 
+  /** false (--once, tests of the whole path): the derived shipping transitions are not appended to ships.jsonl. */
+  recordsShips = true;
+
   enrich(now = Date.now()): void {
     this.rows = enrichSessions(this.sessions, { idx: this.withCost ? this.idx : null, paths: this.paths, info: (id) => this.info.get(id), cfg: this.cfg, now, ci: (id) => this.ci.get(id) ?? null, eta: (id) => this.eta.get(id) ?? null, channel: (s) => channelFor(s, this.channels), links: (id) => this.rowLinks.get(id) ?? [] });
     // the ship track of each row's MRs: only rows that own one, and none whose MRs all left it (a day on production)
-    if (!this.rows.some((r) => r.links?.length)) return;
+    if (!this.rows.some((r) => r.links?.length)) { this.recordShips(); return; }
     let src: Parameters<Collector['shipsOf']>[2];
     try { src = { fleet: readFleetCache()?.fleet?.mrs ?? [], merged: readMerged(), beyond: readBeyond() }; } catch { return; }
-    this.rows = this.rows.map((r) => (r.links?.length ? { ...r, ship: this.shipsOf(r.links, now, src) } : r));
+    // the derived SHIPPING state (shipping.ts): a done or idle row whose MR is still on its way out (dashboard.shippingState)
+    const on = dashSettings(this.cfg).shippingState;
+    const fleet = indexFleet(src.fleet);
+    const merged = indexMerged(src.merged);
+    const shippingFor = (r: DashRow): Shipping | null => shippingOf({ state: r.s.state, reasonKind: r.s.reason?.kind ?? null, workers: r.s.workers, backgroundTasks: r.s.backgroundTasks, links: r.links ?? [], fleet, merged, master: (p) => src.beyond[p]?.master?.pipelines ?? null, now });
+    this.rows = this.rows.map((r) => (r.links?.length ? { ...r, ship: this.shipsOf(r.links, now, src), ...(on ? { shipping: shippingFor(r) } : {}) } : r));
+    this.recordShips(now);
+  }
+
+  /** Appends the shipping transitions of this frame (shipping-store.ts). Never throws; nothing without a read fleet (every MR would look gone). */
+  recordShips(now = Date.now(), fleetKnown = !!readFleetCache()?.fleet): void {
+    if (!this.recordsShips || !fleetKnown || !this.rows.length || !dashSettings(this.cfg).shippingState) return;
+    recordShipping(new Map(this.rows.map((r) => [r.s.id, r.shipping ?? null] as const)), now);
   }
 
   /** The channel of a session proven live (Claude Code delivered a request to it), read now (not from the last refresh): a channel an org policy blocks is never used. */
@@ -437,6 +454,7 @@ export async function renderOnce(adapter: TerminalAdapter, opts: { cols: number;
   const col = new Collector();
   col.withCost = true;
   col.writesShipped = false;
+  col.recordsShips = false;
   await col.refresh(adapter, { tint: false, sweep: false, writeList: false });
   // let background project lookups settle for one tick so --once shows what the live view shows after a second
   await new Promise((r) => setTimeout(r, 30));

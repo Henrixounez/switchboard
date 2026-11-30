@@ -24,7 +24,8 @@ import { triageLines } from './gltab.ts';
 import { resumeLine, resumeRow, RESUME_FOLD, RESUME_PREFIX } from './resume-view.ts';
 import type { ResumeEntry } from '../history/resume.ts';
 import { groupByDay } from '../history/resume.ts';
-import { itemKey, RELEASE_PREFIX, selectableRows, type DashRow, type Item, type Tone } from './view.ts';
+import { itemKey, RELEASE_PREFIX, rowGlyph, rowState, selectableRows, type DashRow, type Item, type Tone } from './view.ts';
+import { SHIP_GLYPH } from './shipping.ts';
 import { laneDetail, laneGraphDetail, type LaneView } from './lane.ts';
 import { lanePipeline } from './lanegraph.ts';
 import { alignedRow, ccSplit, GLYPH_CODE as STATUS_CODE, headingLine, paintGlyphs, REF_W, ROW_FIXED } from './glrow.ts';
@@ -194,7 +195,7 @@ export interface HeaderInput {
  * working/done counts, then the GitLab data age (a lone red "!" when stale). Needs-you, ⎵ and master are never dropped.
  */
 export function headerLine(h: HeaderInput, cols: number, c: Paint): string {
-  const n = (st: string) => h.rows.filter((r) => r.s.state === st).length;
+  const n = (st: string) => h.rows.filter((r) => rowState(r) === st).length;
   const need = n('needs-you');
   const pctCol = (p: number) => (p >= 80 ? '31' : p >= 50 ? '33' : '32');
   const g = h.health;
@@ -207,7 +208,7 @@ export function headerLine(h: HeaderInput, cols: number, c: Paint): string {
     else if (g?.master) parts.push('master ' + paintGlyphs(g.master.glyphs.replace(/\s+/g, ''), c, notFresh));
     if (drop < 6) {
       const bad = n('failed') + n('stuck');
-      parts.push(c('32', '●') + n('working') + ' working ' + '✓' + n('done') + ' done' + (bad ? ' ' + c('31', '!' + bad) : ''));
+      parts.push(c('32', '●') + n('working') + ' working ' + (n('shipping') ? c('36', SHIP_GLYPH) + n('shipping') + ' shipping ' : '') + '✓' + n('done') + ' done' + (bad ? ' ' + c('31', '!' + bad) : ''));
     }
     if (g && drop < 3) parts.push('reviews ' + g.reviews);
     if (g) {
@@ -268,7 +269,7 @@ export function rowCols(rows: DashRow[], now?: number): RowCols {
   const cols: RowCols = { numW: 1, glyphW: 1, phaseW: 0, ageW: 0, mr: false, mrW: 1 };
   for (const r of rows) {
     cols.numW = Math.max(cols.numW, String(r.s.number).length);
-    cols.glyphW = Math.max(cols.glyphW, Math.min(2, strWidth(listGlyph(r.s))));
+    cols.glyphW = Math.max(cols.glyphW, Math.min(2, strWidth(rowGlyph(r))));
     cols.phaseW = Math.max(cols.phaseW, Math.min(2, strWidth(r.s.phase?.emoji ?? '')));
     cols.ageW = Math.max(cols.ageW, visibleWidth(ageCell(r, plainPaint, { now })));
     if ((r.ci ? r.ci.view.tone : r.pr ? r.pr.tone : null) || r.links?.length) cols.mr = true;
@@ -319,8 +320,7 @@ function ageCell(r: DashRow, c: Paint, o: RowOpts): string {
   return t;
 }
 
-const GLYPH_CODE: Record<string, string> = { 'needs-you': '33', working: '32', failed: '31', stuck: '31', done: '90', idle: '90' };
-
+const GLYPH_CODE: Record<string, string> = { 'needs-you': '33', working: '32', shipping: '36', failed: '31', stuck: '31', done: '90', idle: '90' };
 /** A glyph cell of 2 columns: the glyph is measured, and one wider than its cell becomes "?". */
 export function glyphCell(g: string): string {
   return cell(g, 2);
@@ -344,7 +344,7 @@ export function rowLine(r: DashRow, selected: boolean, width: number, c: Paint, 
   const marker = selected ? c('1;36', '▸') : ' ';
   const k = o.cols ?? rowCols([r], o.now);
   const num = String(s.number).padStart(k.numW);
-  const glyph = c(GLYPH_CODE[s.state] ?? '', cell(listGlyph(s), k.glyphW));
+  const glyph = c(GLYPH_CODE[rowState(r)] ?? '', cell(rowGlyph(r), k.glyphW));
   // the lifecycle phase emoji, measured into its cell (no cell at all when phases are off)
   const phase = k.phaseW ? cell(s.phase?.emoji ?? '', k.phaseW) + ' ' : '';
   const right = ' ' + padW(ageCell(r, c, o), k.ageW, true) + (k.mr ? ' ' + padW(mrCell(r, c, !!o.stale), k.mrW ?? 1) : '') + (k.track ? ' ' + trackCell(r, c, !!o.stale) : '') + (k.cost ? ' ' + padW(r.costUsd != null ? c('90', fmtUsd(r.costUsd)) : '', k.costW ?? 0, true) : '') + ' ';
@@ -368,7 +368,8 @@ export function rowLine(r: DashRow, selected: boolean, width: number, c: Paint, 
 
 /** The row's detail text: what the session waits on first, then its merge request's CI line (or the other way round when nothing waits). */
 export function rowDetail(r: DashRow): string {
-  return sanitize(detailWithCi(r.s, r.ci?.view.line));
+  const d = detailWithCi(r.s, r.ci?.view.line);
+  return sanitize(r.shipping ? r.shipping.label + (d ? ' · ' + d : '') : d);
 }
 
 function listLines(items: Item[], ui: UiState, width: number, c: Paint, o: { known: Record<string, string>; queue: Set<string>; stale: boolean; now: number; beside?: boolean }): { lines: string[]; sel: number; keys: Array<string | null> } {
@@ -554,7 +555,7 @@ export function detailPane(r: DashRow | null, peek: PeekItem[], w: number, h: nu
   const L = (t: string) => ' ' + t;
   const head: string[] = [];
   const phase = s.phase ? s.phase.emoji + ' ' + s.phase.id : null;
-  const stateBits = [c(GLYPH_CODE[s.state] ?? '', listGlyph(s) + ' ' + s.state), phase, formatAge(s.ageMs), s.project, r.channel ? (channelLive(r) ? c('36', CHANNEL_MARK + ' channel') : c('90', CHANNEL_UNCONFIRMED)) : null].filter(Boolean).join(c('90', ' · '));
+  const stateBits = [r.shipping ? c('36', SHIP_GLYPH + ' shipping') : c(GLYPH_CODE[s.state] ?? '', listGlyph(s) + ' ' + s.state), r.shipping ? c('36', r.shipping.detail) : null, phase, formatAge(s.ageMs), s.project, r.channel ? (channelLive(r) ? c('36', CHANNEL_MARK + ' channel') : c('90', CHANNEL_UNCONFIRMED)) : null].filter(Boolean).join(c('90', ' · '));
   head.push(L(c('1', clipW((s.state === 'ended' ? '' : s.number + ' ') + displayTitle(s), tw))));
   head.push(L(truncateVisible(stateBits, tw)));
   const rs = o.resume;

@@ -22,6 +22,8 @@ export interface DashSettings {
   actionsPanel: boolean;
   /** The TO RESUME group on top of the Agents list and the Board: sessions of the last working day left unfinished. */
   resumeSection: boolean;
+  /** The derived SHIPPING state: a done or idle session whose MR is still in CI, in review, on the merge train or on master's pipeline (list group, ⇡ glyph, header count, Day timeline, recap). */
+  shippingState: boolean;
 }
 
 export const DASH_DEFAULTS: DashSettings = {
@@ -36,6 +38,7 @@ export const DASH_DEFAULTS: DashSettings = {
   landingTab: 'agents',
   actionsPanel: true,
   resumeSection: true,
+  shippingState: true,
 };
 
 export function dashSettings(cfg: Config | (Config & { dashboard?: Partial<DashSettings> }) | undefined): DashSettings {

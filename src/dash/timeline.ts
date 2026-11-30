@@ -12,6 +12,7 @@ import type { LinkIndex } from '../gitlab/links.ts';
 import type { MergedEntry } from '../gitlab/lot3-cache.ts';
 import type { Mr, PipelineRef } from '../gitlab/types.ts';
 import { clipW, padW, strWidth, truncateVisible, visibleWidth } from './text.ts';
+import { shipSpans, type ShipRecord, type ShipSpan } from './shipping-store.ts';
 
 export type Paint = (code: string, s: string) => string;
 export type Zoom = 'day' | '4h' | '1h';
@@ -30,6 +31,8 @@ export interface TimelineData {
   mrs: TlMr[];
   master: TlPipe[];
   dayStart: number;
+  /** The derived shipping transitions (ships.jsonl) of the lanes' sessions: drawn ▞ over their done / idle stretches. Absent: none recorded. */
+  ships?: ShipRecord[];
 }
 
 /** A "working" stretch counts at most this long without a new event (Esc fires no Stop hook), as the day report does. */
@@ -82,10 +85,10 @@ export function panEnd(zoom: Zoom, endAt: number | null, now: number, dir: -1 | 
 }
 
 const RANK: Record<string, number> = { 'needs-you': 5, failed: 4, stuck: 4, working: 3, done: 2, idle: 1 };
-const GLYPH: Record<string, string> = { 'needs-you': '▒', failed: '!', stuck: '!', working: '▓', done: '░', idle: '·' };
+const GLYPH: Record<string, string> = { 'needs-you': '▒', failed: '!', stuck: '!', working: '▓', done: '░', idle: '·', shipping: '▞' };
 /** Working is green, waiting for you amber (256-colour orange, not the yellow of the master marks), so the two cannot be mistaken. */
-export const CODE: Record<string, string> = { 'needs-you': '38;5;214', failed: '31', stuck: '31', working: '32', done: '37', idle: '90' };
-const ASCII: Record<string, string> = { '▓': '#', '▒': '=', '░': '-', '·': '.', '═': '=', '⇡': '^', '◆': '*', '✓': 'v', '✗': 'x', '‖': '|', '●': 'o', '▼': 'v', '✋': '!' };
+export const CODE: Record<string, string> = { 'needs-you': '38;5;214', failed: '31', stuck: '31', working: '32', done: '37', idle: '90', shipping: '36' };
+const ASCII: Record<string, string> = { '▞': '/', '▓': '#', '▒': '=', '░': '-', '·': '.', '═': '=', '⇡': '^', '◆': '*', '✓': 'v', '✗': 'x', '‖': '|', '●': 'o', '▼': 'v', '✋': '!' };
 const g1 = (g: string, ascii: boolean, w = 1) => (!ascii && strWidth(g) === w ? g : ASCII[g] ?? '?');
 
 /** Stretches of one session: [from, to) in a state, the working ones capped, nothing after "ended". */
@@ -108,7 +111,7 @@ export function stretches(events: TimelineData['events'], id: string, now: numbe
 }
 
 /** Pure: one session lane's cells over [start, end) in `n` cells: the most urgent state each cell saw, ✋ where a wait began. */
-export function laneCells(events: TimelineData['events'], id: string, win: { start: number; end: number }, n: number, now: number): Array<{ g: string; code: string }> {
+export function laneCells(events: TimelineData['events'], id: string, win: { start: number; end: number }, n: number, now: number, ships: readonly ShipSpan[] = []): Array<{ g: string; code: string }> {
   const per = (win.end - win.start) / n;
   const cells = Array.from({ length: n }, () => ({ g: ' ', code: '0', rank: 0 }));
   for (const s of stretches(events, id, now)) {
@@ -118,6 +121,13 @@ export function laneCells(events: TimelineData['events'], id: string, win: { sta
     const r = RANK[s.state] ?? 0;
     for (let i = a; i <= Math.max(a, b); i++) if (i < n && r > cells[i].rank) cells[i] = { g: GLYPH[s.state] ?? '?', code: CODE[s.state] ?? '0', rank: r };
     if (s.state === 'needs-you' && s.from >= win.start) cells[a] = { g: '✋', code: '1;33', rank: 9 };
+  }
+  // shipping (an MR in CI, review or on the train) is drawn over the done and idle parts only: a turn, a wait or a failure outranks it
+  for (const sp of ships) {
+    if (sp.to <= win.start || sp.from >= win.end) continue;
+    const a = Math.max(0, Math.floor((sp.from - win.start) / per));
+    const b = Math.min(n - 1, Math.ceil((Math.min(sp.to, win.end) - win.start) / per) - 1);
+    for (let i = a; i <= Math.max(a, b); i++) if (i < n && (cells[i].rank === 1 || cells[i].rank === 2)) cells[i] = { g: GLYPH.shipping, code: CODE.shipping, rank: 2 };
   }
   return cells;
 }
@@ -210,6 +220,7 @@ const LEGEND: Array<{ g: string; state: string; word: string }> = [
   { g: '░', state: 'done', word: 'done' },
   { g: '·', state: 'idle', word: 'idle' },
   { g: '!', state: 'failed', word: 'failed' },
+  { g: '▞', state: 'shipping', word: 'shipping (MR in CI/review/train)' },
 ];
 const MARKS: Array<{ g: string; code: string; word: string }> = [
   { g: '◆', code: '32', word: 'merged' },
@@ -277,7 +288,7 @@ export function timelineLines(d: TimelineData, o: TimelineOpts): string[] {
   const body: string[] = [];
   const seen = new Set<string>();
   for (const l of d.lanes) {
-    const cells = laneCells(d.events, l.id, win, n, o.now);
+    const cells = laneCells(d.events, l.id, win, n, o.now, shipSpans(d.ships ?? [], d.events.filter((e) => e.session === l.id), l.id, o.now));
     for (const x of cells) if (x.g !== ' ') seen.add(x.g);
     body.push(laneName(l) + paintCells(cells, c, ascii) + totalsOf(l.id));
     // one labelled line per MR of the session, under it
@@ -329,7 +340,7 @@ export function timelineLines(d: TimelineData, o: TimelineOpts): string[] {
 }
 
 /** Pure: the timeline's data from the caches: today's events, the link ledger, the fleet's trains, merged.json, the default-branch pipelines. */
-export function timelineData(i: { events: ReportEvent[]; now: number; sessions: Array<{ id: string; number: number; title: string; name?: string | null }>; links: LinkIndex; fleet: Mr[]; merged: Record<string, MergedEntry>; master: Record<string, PipelineRef[]> }): TimelineData {
+export function timelineData(i: { events: ReportEvent[]; now: number; sessions: Array<{ id: string; number: number; title: string; name?: string | null }>; links: LinkIndex; fleet: Mr[]; merged: Record<string, MergedEntry>; master: Record<string, PipelineRef[]>; ships?: ShipRecord[] }): TimelineData {
   const dayStart = dayStartOf(i.now);
   const today = new Set(i.events.filter((e) => e.t >= dayStart && e.t <= i.now).map((e) => e.session));
   const byId = new Map(i.sessions.map((s) => [s.id, s] as const));
@@ -360,5 +371,5 @@ export function timelineData(i: { events: ReportEvent[]; now: number; sessions: 
   }
   const master: TlPipe[] = [];
   for (const [p, list] of Object.entries(i.master)) for (const x of list) if (x.createdAt !== null && x.createdAt >= dayStart) master.push({ project: p, at: x.createdAt, status: x.status });
-  return { lanes, events: keep.map((e) => ({ t: e.t, session: e.session, state: e.state })), mrs, master, dayStart };
+  return { lanes, events: keep.map((e) => ({ t: e.t, session: e.session, state: e.state })), mrs, master, dayStart, ...(i.ships?.length ? { ships: i.ships.filter((r) => today.has(r.session) && r.at <= i.now) } : {}) };
 }

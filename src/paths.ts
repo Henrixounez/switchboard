@@ -20,6 +20,8 @@ export function stateDir(): string {
 export function sessionsDir(): string { return join(stateDir(), 'sessions'); }
 export function statuslineDir(): string { return join(stateDir(), 'statusline'); }
 export function eventsFile(): string { return join(stateDir(), 'events.jsonl'); }
+/** The derived "shipping" transitions (src/dash/shipping-store.ts): kept apart from events.jsonl, whose every line is a hook state change. */
+export function shipsFile(): string { return join(stateDir(), 'ships.jsonl'); }
 export function runtimeFile(): string { return join(stateDir(), 'runtime.json'); }
 export function notificationsFile(): string { return join(stateDir(), 'notifications.json'); }
 export function lastListFile(): string { return join(stateDir(), 'last-list.json'); }
