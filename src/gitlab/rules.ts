@@ -252,7 +252,18 @@ export function reviewNudges(todos: Todo[], hours: number, weekdaysOnly: boolean
   return out.sort((a, b) => b.waitedMs - a.waitedMs);
 }
 
-/** Which todos the user sees: 'own' = those on merge requests they wrote (an unknown user or target author matches nothing), 'all', or 'off'. */
+/**
+ * The todo lists the header, the GitLab tab and the recap show. `reviews` are the review requests addressed to the user, whoever wrote
+ * the merge request and whatever `gitlab.todos` says: the very set the review nudges use (reviewRequests over the whole cache), so the
+ * header's "reviews N", the "Reviews for me" group and the nudges always agree. `others` are the remaining todos `gitlab.todos` lets through.
+ */
+export function todoGroups(all: Todo[], mode: 'own' | 'all' | 'off', username: string): { reviews: Todo[]; others: Todo[] } {
+  const reviews = reviewRequests(all);
+  const ids = new Set(reviews.map((t) => t.id));
+  return { reviews, others: visibleTodos(all, mode, username).filter((t) => !ids.has(t.id)) };
+}
+
+/** Which todos the user sees besides their review requests (todoGroups): 'own' = those on merge requests they wrote (an unknown user or target author matches nothing), 'all', or 'off'. */
 export function visibleTodos(todos: Todo[], mode: 'own' | 'all' | 'off', username: string): Todo[] {
   if (mode === 'off') return [];
   if (mode === 'all') return todos;

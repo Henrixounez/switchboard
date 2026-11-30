@@ -11,7 +11,7 @@ import { localDay } from '../cost/transcript.ts';
 import { readFleetCache, readFleetEvents } from '../gitlab/cache.ts';
 import { foldLinks, readLinks, rowLinks, type LinkIndex } from '../gitlab/links.ts';
 import { readMerged, readTodos } from '../gitlab/lot3-cache.ts';
-import { reviewRequests, visibleTodos } from '../gitlab/rules.ts';
+import { reviewRequests } from '../gitlab/rules.ts';
 import { titleFromTail, transcriptFor } from '../history/restore.ts';
 import { mrStatus, type ResumeEntry } from '../history/resume.ts';
 import { buildRecap, type Recap } from './recap.ts';
@@ -71,7 +71,7 @@ export function readRecap(o: RecapReadOpts): Recap {
   const board = safe(() => leaderboard(o.idx, { now: until, onlyToday: today }), null);
   const bySession: Record<string, number> = {};
   for (const r of board?.rows ?? []) if (r.byDay[day]) bySession[r.id] = r.byDay[day];
-  const reviewsForMe = safe(() => reviewRequests(visibleTodos(readTodos()?.todos ?? [], o.cfg.gitlab?.todos ?? 'own', fc?.fleet?.username ?? '')), []);
+  const reviewsForMe = safe(() => reviewRequests(readTodos()?.todos ?? []), []);
   return buildRecap({
     dayStart: start,
     until,

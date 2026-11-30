@@ -10,7 +10,7 @@ import { patchBeyond, readDropped, readMerged, setSnooze, updateMerged, writeTod
 import { parseBranchHead, parseDeployments, parseFleet, parseJobHistory, parseJobs, parseMasterPipelines, parseMrState, parseCommitBranches, parseProofText, parseTodos, parseTrainDurations, parseTrains } from '../src/gitlab/parse.ts';
 import {
   greenAfterRetry, inQuietHours, inUtcWindow, isSnoozed, lastDeploys, masterHealth, masterMovedBanner, mergeCommandArgv, mergeConfirmed, newTodos, visibleTodos,
-  nightPushText, overdueFlakes, proofTokenDays, reviewRequests, shardSpread, stateSig, trainEtaSeconds, trainText,
+  nightPushText, overdueFlakes, proofTokenDays, reviewNudges, reviewRequests, shardSpread, stateSig, todoGroups, trainEtaSeconds, trainText,
 } from '../src/gitlab/rules.ts';
 import { refreshTabTitle } from '../src/gitlab/title-refresh.ts';
 import { ciAction } from '../src/gitlab/actions.ts';
@@ -234,6 +234,23 @@ test('visibleTodos: own keeps todos on the current user\'s MRs; all keeps everyt
   assert.deepEqual(visibleTodos([withAuthor(todos[0], 'me')], 'own', 'me').map((t) => t.id), [todos[0].id]);
 });
 
+test('todoGroups: reviews are the nudges\' set (every review request, whoever wrote the MR, whatever gitlab.todos says); others are the rest that the mode lets through', () => {
+  const todos = REAL();
+  const reviewIds = reviewRequests(todos).map((t) => t.id);
+  assert.deepEqual(reviewIds.length, 1, 'the fixture has one review request, on jordi42\'s MR');
+  for (const mode of ['own', 'all', 'off'] as const) {
+    assert.deepEqual(todoGroups(todos, mode, 'Henrixounez').reviews.map((t) => t.id), reviewIds, mode);
+    assert.deepEqual(todoGroups(todos, mode, '').reviews.map((t) => t.id), reviewIds, mode + ', unknown user');
+  }
+  assert.deepEqual(todoGroups(todos, 'own', 'Henrixounez').others.map((t) => t.action), ['build_failed', 'unmergeable', 'review_submitted']);
+  assert.equal(todoGroups(todos, 'all', 'Henrixounez').others.length, 4, 'all: everything but the review request');
+  assert.deepEqual(todoGroups(todos, 'off', 'Henrixounez').others, []);
+  // the header count, the tab group and the nudges read one set
+  const old = new Date(T - 3 * 86_400_000).getTime();
+  const aged = todos.map((t) => ({ ...t, createdAt: old }));
+  assert.equal(reviewNudges(aged, 24, false, T).length, todoGroups(aged, 'own', 'Henrixounez').reviews.length);
+});
+
 function sectionTodos(todos: Todo[], mode: 'own' | 'all' | 'off' | undefined, username: string | null): string[] {
   writeTodos({ fetchedAt: T, todos });
   const cfg = { ...DEFAULT_GITLAB, ...(mode ? { todos: mode } : {}) };
@@ -241,16 +258,19 @@ function sectionTodos(todos: Todo[], mode: 'own' | 'all' | 'off' | undefined, us
   return gitlabSection({ projects: {}, gitlab: cfg }, T, { projects: [], fleet: f }).map((l) => l.text).filter((l) => /^todo/.test(l));
 }
 
-test('section: todo lines follow gitlab.todos (default own); "todo:" lines are short and the rest is counted', () => {
+test('section: other todo lines follow gitlab.todos (default own), review requests always show; "todo:" lines are short and the rest is counted', () => {
   const real = REAL();
-  assert.deepEqual(sectionTodos(real, undefined, 'someone-else'), [], 'nothing of the real fixture is on this user\'s MRs');
-  assert.deepEqual(sectionTodos(real, undefined, null), [], 'no fleet read yet: none');
-  assert.deepEqual(sectionTodos(real, 'off', 'Henrixounez'), []);
+  const review = (l: string[]) => { assert.equal(l.length, 1); assert.ok(l[0].startsWith('todo: !9661 '), l[0]); };
+  review(sectionTodos(real, undefined, 'someone-else')); // nothing else of the real fixture is on this user's MRs; the review request on a colleague's MR still shows
+  review(sectionTodos(real, undefined, null)); // no fleet read yet: no other todo, the review request still shows
+  review(sectionTodos(real, 'off', 'Henrixounez')); // "off" hides the other todos, not the reviews the nudges are about
   assert.equal(sectionTodos(real, 'all', 'Henrixounez')[0].startsWith('todo: !9661 '), true);
   assert.deepEqual(sectionTodos(real, 'all', 'Henrixounez').slice(1), ['todos: 4 other pending']);
   const own = { ...real[0], targetAuthor: 'me', title: 'feat: mine', projectPath: 'g/proj', targetIid: 12, author: 'bob', action: 'directly_addressed' };
   const lines = sectionTodos([...real, own], undefined, 'me');
-  assert.deepEqual(lines, ['todo: !12 proj feat: mine — directly addressed by @bob']);
+  assert.equal(lines.length, 2);
+  assert.ok(lines[0].startsWith('todo: !9661 '), 'the review request on a colleague\'s MR');
+  assert.equal(lines[1], 'todo: !12 proj feat: mine — directly addressed by @bob');
 });
 
 /* ---------- night window, flakes, token, health ---------- */

@@ -41,7 +41,7 @@ export function notifyTest(): Check {
   const bin = notifierBin(loadConfig().notifications.icons !== false);
   if (!bin) return { name: 'notification test', level: 'warn', detail: 'no terminal-notifier: osascript banners cannot be verified from here' };
   const who = isBrandedBin(bin) ? NOTIFIER_DISPLAY_NAME : 'terminal-notifier';
-  const fix = isBrandedBin(bin) ? notifyFix(NOTIFIER_DISPLAY_NAME, NOTIFIER_BUNDLE_ID) : notifyFix();
+  const fix = isBrandedBin(bin) ? notifyFix(NOTIFIER_DISPLAY_NAME, NOTIFIER_BUNDLE_ID, true) : notifyFix();
   try {
     execFileSync(bin, ['-title', 'switchboard', '-message', 'notification test', '-group', 'switchboard-doctor'], { stdio: 'ignore', timeout: 8000 });
     execFileSync(bin, ['-remove', 'switchboard-doctor'], { stdio: 'ignore', timeout: 8000 });
@@ -65,7 +65,7 @@ export function runDiagnose(bin: string): Diagnose | null {
 /** Pure: what the silent diagnose says, as a doctor line. `persistent` is the config's persistentNeedsYou. */
 export function notificationsCheck(diag: Diagnose | null, persistent: boolean, sender: { app: string; bundleId: string } | null = null): Check {
   const name = sender ? 'notifications (' + sender.app + ')' : 'notifications';
-  const fix = sender ? notifyFix(sender.app, sender.bundleId) : notifyFix();
+  const fix = sender ? notifyFix(sender.app, sender.bundleId, true) : notifyFix();
   if (!diag || diag.authorized === null) return { name, level: 'warn', detail: 'cannot tell (' + (sender ? sender.app + ' notifier' : 'terminal-notifier') + ' -diagnose gave no answer): "sb doctor --notify-test" posts a real one' };
   if (!diag.authorized) return { name, level: 'fail', detail: 'blocked (' + (diag.authorization ?? 'not authorized') + '): ' + fix + (sender ? ' (sb doctor --notify-test posts one and macOS asks)' : '') };
   if (diag.alertStyle && diag.alertStyle !== 'alerts' && persistent) return { name, level: 'warn', detail: 'allowed, but ' + alertsAdvice(sender?.app) };

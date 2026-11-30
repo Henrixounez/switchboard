@@ -4,6 +4,7 @@ import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { assetsDir } from '../paths.ts';
 import { findTerminalNotifier } from './backend.ts';
+import { FALLBACK_BRANDED } from './health.ts';
 import { NOTIFIER_APP_NAME, NOTIFIER_BUNDLE_ID, NOTIFIER_DISPLAY_NAME, notifierAppPath, notifierBinOf } from './branded.ts';
 
 /**
@@ -80,7 +81,7 @@ export const PERMISSION_STEP = [
   'One step left, once: macOS asks Switchboard for notification permission the first time it posts.',
   '  run: sb doctor --notify-test     (posts one banner; click Allow)',
   '  then: System Settings > Notifications > Switchboard (alert style Persistent keeps a needs-you on screen).',
-  '  Until it is allowed, banners fall back to plain terminal-notifier. notifications.icons: false turns all of this off.',
+  '  Until it is allowed, banners fall back to ' + FALLBACK_BRANDED + '. notifications.icons: false turns all of this off.',
 ].join('\n');
 
 export interface NotifierInstallDeps {

@@ -9,7 +9,7 @@ import type { CliResult } from '../src/project/forge.ts';
 import type { Job } from '../src/gitlab/types.ts';
 
 // Test counts for every running test job of the shown pipeline: the predicate, the jobs picked from the shown MR, the scheduler
-// (one read per tick, 20 s per job, least recently read first, one last read after a job finished, rate-limit hold) and the read
+// (one read per tick, 20 s per job, least recently read first, running jobs only: a finished one is never read, rate-limit hold) and the read
 // itself (whole log, GET, throttled with the log pane). Clock and fetch injected: no glab, no network.
 
 const KEY = 'mr:' + CAISSE + '!227';
@@ -77,17 +77,18 @@ test('ShardCounter: one read per pump, none while one is in flight, then the nex
   assert.equal(c.reads, 4);
 });
 
-test('ShardCounter: a finished job never read is not read; one that finished since its last read gets one last read, then never', async () => {
+test('ShardCounter: a finished job is never read, not even the one that finished since its last read (its cell shows ✓/✗, a count is drawn on running jobs only)', async () => {
   const { c, sent, clock } = counter();
   assert.equal(c.pump([fin(5)]), false, 'finished, never read: no read');
   c.pump([run(6)]); sent[0].answer(got(50)); await flush();
   clock.now += 1000;
-  assert.equal(c.pump([fin(6)]), true, 'finished since: its last read, without waiting the 20 s');
-  sent[1].answer(got(100)); await flush();
-  assert.deepEqual(c.progress(6), { done: 100, total: 100, failed: 0 });
+  assert.equal(c.pump([fin(6)]), false, 'finished since its last read: no last read either');
   clock.now += 10 * SHARD_READ_MS;
-  assert.equal(c.pump([fin(6)]), false, 'never again');
+  assert.equal(c.pump([fin(6)]), false, 'never');
+  assert.equal(c.pump([fin(6), run(7)]), true, 'a running job beside it is still read');
   assert.equal(sent.length, 2);
+  assert.equal(sent[1].job.jobId, 7);
+  assert.deepEqual(c.progress(6), { done: 50, total: 100, failed: 0 }, 'the last count stays cached, undisplayed');
 });
 
 test('ShardCounter: a throttled answer retries once the throttle allows; a rate-limited one holds every read until holdUntil', async () => {
@@ -127,16 +128,13 @@ test('ShardCounter: a failed read keeps the last count; an unchanged count does 
   assert.equal(c.progress(1), null, 'the oldest went');
 });
 
-test('ShardCounter: a throttled last read (the job just finished) is still owed and sent again', async () => {
+test('ShardCounter: a job that finishes while its throttled read waits is not read again', async () => {
   const { c, sent, clock } = counter();
-  c.pump([run(4)]); sent[0].answer(got(40)); await flush();
-  clock.now += 1000;
-  assert.equal(c.pump([fin(4)]), true);
-  sent[1].answer({ throttled: true, retryInMs: 500, result: null, value: null }); await flush();
+  c.pump([run(4)]);
+  sent[0].answer({ throttled: true, retryInMs: 500, result: null, value: null }); await flush();
   clock.now += 500;
-  assert.equal(c.pump([fin(4)]), true, 'still owed');
-  sent[2].answer(got(100)); await flush();
-  assert.equal(c.pump([fin(4)]), false, 'then never again');
+  assert.equal(c.pump([fin(4)]), false, 'finished meanwhile: nothing owed');
+  assert.equal(sent.length, 1);
 });
 
 // --- fetchTestCount ----------------------------------------------------------------------------------------------------------

@@ -66,7 +66,7 @@ import { ciEntries, logTail, threadsOf, type CiEntry } from '../gitlab/rows.ts';
 import { ciAction } from '../gitlab/actions.ts';
 import { gitlabSection, type SectionLine } from '../gitlab/lot3.ts';
 import { readBeyond, readDropped, readSnoozes, readTodos, setSnooze, type Snooze } from '../gitlab/lot3-cache.ts';
-import { isSnoozed, masterHealth, reviewRequests, stateSig, trainEtaSeconds, visibleTodos } from '../gitlab/rules.ts';
+import { isSnoozed, masterHealth, stateSig, todoGroups, trainEtaSeconds } from '../gitlab/rules.ts';
 import { gitlabProjects, knownProjects } from '../gitlab/projects.ts';
 import { openOrCopy, writeAction, WRITES_OFF } from '../gitlab/write.ts';
 import type { Thread } from '../gitlab/cache.ts';
@@ -333,7 +333,8 @@ export function glHealth(cfg: Config, now: number): GlHealth | null {
       master ??= { glyphs: h.glyphs, tone: h.tone };
       masters.push({ project: p.projectPath.split('/').pop() || p.projectPath, glyphs: h.glyphs.replace(/\s+/g, ''), tone: h.tone });
     }
-    const reviews = reviewRequests(visibleTodos(readTodos()?.todos ?? [], cfg.gitlab?.todos ?? 'own', fc?.fleet?.username ?? '')).length;
+    // the review requests addressed to me: the set the review nudges use (rules.ts todoGroups), not narrowed by gitlab.todos
+    const reviews = todoGroups(readTodos()?.todos ?? [], cfg.gitlab?.todos ?? 'own', fc?.fleet?.username ?? '').reviews.length;
     return { master, masters, reviews, ageMs, stale: staleness(ageMs, interval, auth), auth };
   } catch {
     return null;
@@ -391,8 +392,8 @@ export function glTabData(cfg: Config, sessions: Session[], ci: Map<string, CiEn
     const masterReports: Record<string, boolean> = {};
     for (const [pp, h] of Object.entries(readMasterHistory())) masterReports[pp] = (h.pipelineIds?.length ?? 0) > 0;
     const fc = readFleetCache();
-    const todos = visibleTodos(readTodos()?.todos ?? [], cfg.gitlab?.todos ?? 'own', fc?.fleet?.username ?? '');
-    const reviews = health?.reviews ?? reviewRequests(todos).length;
+    const groups = todoGroups(readTodos()?.todos ?? [], cfg.gitlab?.todos ?? 'own', fc?.fleet?.username ?? '');
+    const reviews = health?.reviews ?? groups.reviews.length;
     const pinned = gitlabProjects(cfg).filter((p) => p.cfg.pinned === true).map((p) => p.projectPath);
     // the release lanes of the pinned projects (the watcher's release.json); a commit's MR names its owning session
     let lanes: GlTabData['lanes'] = {};
@@ -421,7 +422,7 @@ export function glTabData(cfg: Config, sessions: Session[], ci: Map<string, CiEn
     const carJobs: NonNullable<GlTabData['carJobs']> = {};
     for (const cars of Object.values(fc?.fleet?.trains ?? {})) for (const car of cars) if (car.pipelineId !== null) { const j = readJobs(car.pipelineId)?.jobs; if (j) carJobs[car.pipelineId] = j; }
     for (const h of Object.values(trainHist)) for (const l of h.left) if (l.pipelineId !== null && !carJobs[l.pipelineId]) { const j = readJobs(l.pipelineId)?.jobs; if (j) carJobs[l.pipelineId] = j; }
-    return { mrs, lines, counts: { reviews, todos: Math.max(0, todos.length - reviewRequests(todos).length) }, history, masterReports, pinned, lanes, trains: fc?.fleet?.trains ?? {}, grids, trainHist, carJobs };
+    return { mrs, lines, counts: { reviews, todos: groups.others.length }, history, masterReports, pinned, lanes, trains: fc?.fleet?.trains ?? {}, grids, trainHist, carJobs };
   } catch {
     return null;
   }

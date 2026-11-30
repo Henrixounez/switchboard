@@ -11,7 +11,7 @@ import {
 import { gitlabProjects, projectFor, readKnownFlakes, type GitlabProject } from './projects.ts';
 import {
   failedJobNames, greenAfterRetry, isSnoozed, lastDeploys, PAUSE, latestFinishedMaster, masterHealth, masterMovedBanner, mergeCommandArgv, mergeConfirmed, newTodos, nightPushText, overdueFlakes,
-  proofLines, proofTokenDays, reviewRequests, shardSpread, staleMrs, trainEtaSeconds, trainText, visibleTodos,
+  proofLines, proofTokenDays, shardSpread, staleMrs, todoGroups, trainEtaSeconds, trainText, visibleTodos,
 } from './rules.ts';
 import { commandLine, failedJobs, fmtDuration, type CiLine, type CiTone } from './session.ts';
 import { sanitize } from './sanitize.ts';
@@ -432,14 +432,12 @@ export function gitlabSection(cfg: Pick<Config, 'projects' | 'gitlab'>, now: num
       for (const f of overdueFlakes(readKnownFlakes(p), now)) out.push({ text: '  ⚠ known flake past its deadline ' + f.deadline + ': ' + f.spec + ' › ' + f.case + ' — it licenses no retry', tone: 'bad' });
       for (let i = first; i < out.length; i++) out[i].project = p.projectPath;
     }
-    const todos = visibleTodos(readTodos()?.todos ?? [], cfg.gitlab?.todos ?? 'own', fleet?.username ?? '');
-    const reviews = reviewRequests(todos);
+    const { reviews, others: otherTodos } = todoGroups(readTodos()?.todos ?? [], cfg.gitlab?.todos ?? 'own', fleet?.username ?? '');
     for (const t of reviews.slice(0, 5)) out.push({ text: 'todo: !' + (t.targetIid ?? '?') + ' ' + shortPath(t.projectPath) + ' ' + t.title + ' — ' + t.action.replace(/_/g, ' ') + (t.author ? ' by @' + t.author : ''), tone: 'wait', url: t.url || undefined, ref: { kind: 'todo', id: String(t.id) } });
-    const others = todos.length - reviews.length;
-    if (others > 0) {
+    if (otherTodos.length > 0) {
       let url: string | undefined;
-      try { url = new URL(todos[0].url).origin + '/dashboard/todos'; } catch { /* no link */ }
-      out.push({ text: 'todos: ' + others + ' other pending', dim: true, url, ref: { kind: 'todos', id: 'other' } });
+      try { url = new URL(otherTodos[0].url).origin + '/dashboard/todos'; } catch { /* no link */ }
+      out.push({ text: 'todos: ' + otherTodos.length + ' other pending', dim: true, url, ref: { kind: 'todos', id: 'other' } });
     }
     for (const s of staleMrs(fleet?.mrs ?? [], cfg.gitlab?.staleDays ?? 3, now)) out.push({ text: 'stale: !' + s.mr.iid + ' ' + s.mr.title + ' — no activity for ' + s.days + 'd', tone: 'wait', url: s.mr.webUrl, ref: { kind: 'mr', id: s.mr.key } });
     const snoozes = readSnoozes();

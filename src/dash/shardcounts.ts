@@ -12,8 +12,9 @@ import { parseTestProgress, type TestProgress } from './testprogress.ts';
  * CALL COST. One GET projects/:id/jobs/:id/trace per dashboard tick at most, and only while the GitLab tab shows an MR. Each running
  * test job is read at most once every SHARD_READ_MS (20 s), least recently read first, never two reads in flight. A running job's
  * trace ignores Range and answers the WHOLE log (the Playwright header "Running N tests" sits near its start anyway), so a read
- * is MBs: N running shards cost about N log-sizes per 20 s, spread one per tick. A job that finished since its last read gets
- * one last read, then never again; a finished job never read before is never read (its cell shows ✓/✗, not a count). Reads go
+ * is MBs: N running shards cost about N log-sizes per 20 s, spread one per tick. Only running jobs are read: a count is drawn
+ * only on a running job's cell (progressCell; a finished one shows ✓/✗ and its duration, and the folded shard cell shows done/total
+ * from the job statuses, not from counts), so a job that just finished gets no last read. Reads go
  * through glabRest (GET only) and the per-job throttle of trace-follow.ts (claimTraceRead), shared with the log pane, so a job the
  * pane follows is not read twice; a rate-limited answer (or any Retry-After / spent RateLimit budget) holds every read until
  * holdUntil. PERMANENT: never cancel, retry, play, merge or any other GitLab write from here.
@@ -37,7 +38,7 @@ export interface CountJob { jobId: number; projectPath: string; running: boolean
 /**
  * The test jobs of the pipeline the GitLab tab shows (an MR's head pipeline, then the child pipelines the watcher read; for a pinned
  * project's default-branch line, the pipeline its columns draw: the release in flight, else the latest master one), running or done:
- * the counter reads the running ones and gives a just-finished one its last read. Empty off the GitLab tab or with nothing selected.
+ * the counter reads the running ones only. Empty off the GitLab tab or with nothing selected.
  */
 export function shownTestJobs(d: GlTabData | null, tab: string, glSel: string | null): CountJob[] {
   if (!d || tab !== 'gitlab' || !glSel) return [];
@@ -99,8 +100,6 @@ interface Entry {
   tp: TestProgress | null;
   /** When the last read was sent (rewound after a throttled answer, so the next one waits out the throttle only). */
   readAt: number;
-  /** The job was running when that read was sent: once it is seen finished it gets one last read (sent with live false: never again). */
-  live: boolean;
 }
 
 /** Schedules the count reads (see the call-cost note above). Never awaits; `changed` asks for a redraw when a count moved. */
@@ -131,15 +130,14 @@ export class ShardCounter {
     let pickAt = Infinity;
     for (const j of jobs) {
       const e = this.cache.get(j.jobId);
-      const due = j.running ? !e || now - e.readAt >= SHARD_READ_MS : !!e && e.live;
-      if (!due) continue;
+      if (!j.running || (e && now - e.readAt < SHARD_READ_MS)) continue; // a finished job's cell shows ✓/✗: never read
       const at = e ? e.readAt : -Infinity;
       if (at < pickAt) { pick = j; pickAt = at; }
     }
     if (!pick) return false;
     const job = pick;
     const prev = this.cache.get(job.jobId);
-    const entry: Entry = { tp: prev?.tp ?? null, readAt: now, live: job.running };
+    const entry: Entry = { tp: prev?.tp ?? null, readAt: now };
     this.cache.delete(job.jobId);
     this.cache.set(job.jobId, entry); // most recently read last
     for (const k of this.cache.keys()) { if (this.cache.size <= SHARD_CACHE_MAX) break; this.cache.delete(k); }
@@ -150,9 +148,8 @@ export class ShardCounter {
       this.inflight = false;
       if (!r) return;
       if (r.throttled) {
-        // someone read it a moment ago: try again once the throttle lets us, and keep its "finished" read owed
+        // someone read it a moment ago: try again once the throttle lets us
         entry.readAt = this.deps.now() - SHARD_READ_MS + r.retryInMs;
-        entry.live = prev ? prev.live : job.running;
         return;
       }
       const res = r.result;

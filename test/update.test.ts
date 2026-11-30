@@ -278,6 +278,16 @@ test('version stamp: written when something changed or none exists, never for a 
   assert.equal(stampChanged(null, null), false, 'a checkout has none: no reload offered');
 });
 
+test('typecheck on a fresh checkout: dev-only tooling, zero runtime deps, node_modules ignored and never copied to the installed copy', () => {
+  const pkg = JSON.parse(readFileSync(join(import.meta.dirname, '..', 'package.json'), 'utf8'));
+  assert.equal(pkg.dependencies, undefined, 'zero runtime dependencies');
+  assert.deepEqual(Object.keys(pkg.devDependencies ?? {}).sort(), ['@types/node', 'typescript']);
+  assert.match(pkg.scripts.typecheck, /tsc/);
+  assert.match(readFileSync(join(import.meta.dirname, '..', '.gitignore'), 'utf8'), /^node_modules\/$/m);
+  assert.ok(RSYNC_EXCLUDES.includes('/node_modules'), 'self-update never copies (or deletes in the installed copy) node_modules');
+  assert.ok(existsSync(join(import.meta.dirname, '..', 'package-lock.json')), 'npm ci needs the lockfile');
+});
+
 test('self-update stamps the installed copy and keeps the stamp through rsync --delete', () => {
   assert.ok(RSYNC_EXCLUDES.includes(VERSION_STAMP));
   const out: string[] = [];

@@ -51,9 +51,17 @@ export function parseDiagnose(text: string): Diagnose {
   return { authorized: auth === null ? null : /^(authorized|provisional|ephemeral)$/i.test(auth), authorization: auth, alertStyle: style };
 }
 
+/**
+ * What a blocked sender falls back to (see TerminalNotifierBackend / chooseBackend): the branded Switchboard copy hands over to plain
+ * terminal-notifier, which posts if it is allowed and itself hands over to osascript when it is blocked too; plain terminal-notifier
+ * hands over to osascript directly. Shared by the doctor, the setup checklist and `sb notifier install`.
+ */
+export const FALLBACK_BRANDED = 'plain terminal-notifier (and osascript when that is blocked too)';
+export const FALLBACK_PLAIN = 'osascript';
+
 /** How to get notifications back for one sender (plain terminal-notifier, or the branded Switchboard copy). Shared by doctor, setup and the notification test. */
-export function notifyFix(app: string = 'terminal-notifier', bundleId: string = 'fr.julienxx.oss.terminal-notifier'): string {
-  return 'System Settings > Notifications > ' + app + ' > Allow Notifications (if it is not listed, run: tccutil reset UserNotification ' + bundleId + ', then post once). Alerts fall back to osascript until then';
+export function notifyFix(app: string = 'terminal-notifier', bundleId: string = 'fr.julienxx.oss.terminal-notifier', branded: boolean = false): string {
+  return 'System Settings > Notifications > ' + app + ' > Allow Notifications (if it is not listed, run: tccutil reset UserNotification ' + bundleId + ', then post once). Alerts fall back to ' + (branded ? FALLBACK_BRANDED : FALLBACK_PLAIN) + ' until then';
 }
 export const NOTIFY_FIX = notifyFix();
 

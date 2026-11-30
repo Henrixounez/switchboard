@@ -10,7 +10,8 @@ import { AlerterBackend, alerterArgs, chooseBackend, TerminalNotifierBackend, ty
 import { findBrandedNotifier, isBrandedBin, NOTIFIER_BUNDLE_ID, notifierBinOf } from '../src/notify/branded.ts';
 import { deliver } from '../src/notify/deliver.ts';
 import { ICON_NAMES, iconForKind, iconPath, iconsDir, imageFor } from '../src/notify/icons.ts';
-import { destRefusal, findSourceApp, planNotifier, runNotifier } from '../src/notify/notifier-app.ts';
+import { notifyFix } from '../src/notify/health.ts';
+import { PERMISSION_STEP, destRefusal, findSourceApp, planNotifier, runNotifier } from '../src/notify/notifier-app.ts';
 import { assetsDir } from '../src/paths.ts';
 
 // ---- the picture per kind ----
@@ -221,4 +222,25 @@ test('doctor: the branded notifier line and its own permission line', () => {
   const plain = notificationsCheck({ authorized: false, authorization: 'denied', alertStyle: null }, false);
   assert.equal(plain.name, 'notifications');
   assert.match(plain.detail, /terminal-notifier/);
+});
+
+test('fallback wording tells what the backend does: branded -> plain terminal-notifier -> osascript; plain -> osascript', async () => {
+  // the chain as chooseBackend builds it: branded (exit 3) -> plain terminal-notifier -> osascript (only when plain is blocked too)
+  const hops: string[] = [];
+  const osa: NotifyBackend = { name: 'osascript', async post() { hops.push('osascript'); return {}; }, async remove() {} };
+  const plainTn = new TerminalNotifierBackend('/opt/homebrew/bin/terminal-notifier', () => { hops.push('plain'); return 0; }, osa);
+  await new TerminalNotifierBackend('/x/Switchboard Notifier.app/Contents/MacOS/terminal-notifier', () => { hops.push('branded'); return 3; }, plainTn).post({ group: 'g', title: 'T', message: 'M', persistent: false });
+  assert.deepEqual(hops, ['branded', 'plain'], 'a blocked branded copy hands over to plain terminal-notifier, which posts');
+  hops.length = 0;
+  const blockedPlain = new TerminalNotifierBackend('/opt/homebrew/bin/terminal-notifier', () => { hops.push('plain'); return 3; }, osa);
+  await new TerminalNotifierBackend('/x/Switchboard Notifier.app/Contents/MacOS/terminal-notifier', () => { hops.push('branded'); return 3; }, blockedPlain).post({ group: 'g', title: 'T', message: 'M', persistent: false });
+  assert.deepEqual(hops, ['branded', 'plain', 'osascript'], 'osascript only when plain is blocked too');
+  // the doctor, the notification test and the notifier install say the same
+  const sender = { app: 'Switchboard', bundleId: NOTIFIER_BUNDLE_ID };
+  const brandedMsg = notificationsCheck({ authorized: false, authorization: 'denied', alertStyle: null }, false, sender).detail;
+  assert.match(brandedMsg, /fall back to plain terminal-notifier \(and osascript when that is blocked too\)/);
+  assert.doesNotMatch(brandedMsg, /fall back to osascript/);
+  assert.match(notifyFix(), /fall back to osascript until then/, 'plain terminal-notifier hands over to osascript directly');
+  assert.match(notifyFix('Switchboard', NOTIFIER_BUNDLE_ID, true), /plain terminal-notifier \(and osascript/);
+  assert.match(PERMISSION_STEP, /fall back to plain terminal-notifier \(and osascript when that is blocked too\)/);
 });

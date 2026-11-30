@@ -49,7 +49,7 @@ export const SETTINGS: SettingDef[] = [
   def('dashboard.actionsPanel', 'bool', DASH_DEFAULTS.actionsPanel, 'the ACTIONS panel under the list: every action for the selection, clickable'),
   def('phases.enabled', 'bool', DEFAULT_PHASES.enabled, 'lifecycle phase emoji in session names and tab titles'),
   def('phases.parkedHours', 'number', DEFAULT_PHASES.parkedHours, 'hours without activity before an idle session shows as parked', { min: 0.5, max: 8760 }),
-  def('gitlab.todos', 'enum', DEFAULT_GITLAB.todos, 'which GitLab todos the tab and the alerts show', { options: ['own', 'all', 'off'], note: 'own = only those on your own merge requests' }),
+  def('gitlab.todos', 'enum', DEFAULT_GITLAB.todos, 'which GitLab todos the tab and the alerts show', { options: ['own', 'all', 'off'], note: 'own = only those on your own merge requests; review requests always show' }),
   def('gitlab.snoozeMinutes', 'int', DEFAULT_GITLAB.snoozeMinutes, 'how long z snoozes a merge request\'s alerts, in minutes', { min: 1, max: 10_080 }),
   def('gitlab.writeActions', 'bool', DEFAULT_GITLAB.writeActions, 'allow writes to GitLab (draft, reviewer, label, resolve)', {
     confirmOn: true,
