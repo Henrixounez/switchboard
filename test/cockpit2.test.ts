@@ -49,18 +49,18 @@ function draw(rows: DashRow[], ui: UiState, cols = 120, nrows = 30, gitlab: Sect
   return { ...f, ctx };
 }
 
-test('list width in the frame: a short list stays 34 wide at 251 columns and the detail takes the rest; a long title is capped at 56', () => {
+test('list width in the frame: the Agents list takes the GitLab list width (72) whatever its titles, 40% of the screen at most', () => {
   const short = [row(sess(1, 'Reprise', 'working')), row(sess(2, 'Fix cart', 'idle'))];
   const ui = { ...initialUi(), selectedId: 'id-1' };
   const a = draw(short, ui, 251);
-  assert.equal(a.geo.listW, 34);
-  assert.equal(a.geo.detailX, 35);
-  assert.equal(a.lines[a.geo.bodyY][34], '│');
+  assert.equal(a.geo.listW, 72);
+  assert.equal(a.geo.detailX, 73);
+  assert.equal(a.lines[a.geo.bodyY][72], '│');
   const long = [row(sess(1, 'Feat - Employee timeclock approval flow with the whole payroll export ' + 'y'.repeat(20), 'working'))];
-  assert.equal(draw(long, ui, 251).geo.listW, 56);
+  assert.equal(draw(long, ui, 251).geo.listW, 72);
   assert.equal(draw(long, ui, 100).geo.listW, 40, '40% at 100 columns');
   const mid = [row(sess(1, 'z'.repeat(30), 'working'))];
-  assert.equal(draw(mid, ui, 251).geo.listW, 41, 'no phase, no MR, a 2-char age: 11 fixed columns + the title');
+  assert.equal(draw(mid, ui, 251).geo.listW, 72, 'short titles too: same width as GitLab');
 });
 
 // ---------- mouse: parse ----------

@@ -232,7 +232,7 @@ test('actions panel: a box at the bottom of the left column, keyed entries in sh
   assert.ok(box.some((l) => /│ e +set phase +│/.test(l) || /│ e +set phase {2}/.test(l)), 'short words, no explanation');
   assert.ok(!box.some((l) => /\(|archive|link an MR/.test(l)), 'no parenthetical, no keyless entry (they stay in ?)');
   assert.match(box[box.length - 2], /│ .*\? all +│/, 'a narrow list keeps "? all" on the keys line');
-  const y = at(/│ n +rename/);
+  const y = at(/ n +rename/); // a wide list lays the entries out in two columns
   const spot = f.geo.panel!.find((e) => e.y === y - f.geo.bodyY && e.value === 'cmd:rename')!;
   assert.ok(spot, 'rename is a clickable spot');
   const click = (yy: number, x: number) => reduceMouse(ui, { t: 'mouse', kind: 'press', x, y: yy }, ctx, f.geo, NOW);

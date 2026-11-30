@@ -1136,7 +1136,8 @@ export function layoutFrame(inp: LayoutInput, ui: UiState, size: Size, color = t
   // the Board and the Day tab are full width
   const split = cols >= SPLIT_MIN_COLS && ui.tab !== 'board' && ui.tab !== 'day' && ui.tab !== 'insights';
   const glTab = inp.glTab ?? null;
-  const lw = split ? listWidth(cols, listNeed(ui.tab as 'agents' | 'gitlab', inp.items, inp.gitlab, glTab?.items), ui.tab === 'gitlab' && glTab ? GL_LIST_MAX : LIST_MAX) : cols;
+  // the Agents list takes the GitLab list's width (owner, 2026-11-30: names were cut at 56 while GitLab had 72); still 40% of the screen at most
+  const lw = split ? (ui.tab === 'agents' ? listWidth(cols, GL_LIST_MAX, GL_LIST_MAX) : listWidth(cols, listNeed(ui.tab as 'agents' | 'gitlab', inp.items, inp.gitlab, glTab?.items), ui.tab === 'gitlab' && glTab ? GL_LIST_MAX : LIST_MAX)) : cols;
   const dw = split ? cols - lw - 1 : cols;
 
   const qset = new Set(queue.filter((e) => e.tab === 'agents').map((e) => e.id));
