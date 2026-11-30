@@ -26,6 +26,8 @@ const THREADS_MAX_AGE = 10 * 60_000;
 /** A running child pipeline's jobs are read again at most this often; a failed read waits CHILD_RETRY_MS. */
 const CHILD_ACTIVE_MAX_AGE = 2 * 60_000;
 const CHILD_RETRY_MS = 5 * 60_000;
+/** A running train car's pipeline jobs are read again at most this often. */
+const CAR_ACTIVE_MAX_AGE = 60_000;
 const childTried = new Map<number, number>();
 /** Job dependencies (needs): one GraphQL read per pipeline id; a failed read waits NEEDS_RETRY_MS. */
 const NEEDS_RETRY_MS = 5 * 60_000;
@@ -250,5 +252,28 @@ export async function afterFleet(o: { glab: GlabDeps; now: number; prev: Fleet |
       else needsTried.set(pick.id, now);
     }
   } catch (e) { logError('release-needs', e); }
+
+  // 9. the jobs of the pipelines of the train cars that are not an MR of ours (the train detail draws each car's pipeline as stage columns):
+  //    jobs/<id>.json again every CAR_ACTIVE_MAX_AGE while the pipeline runs, once when it is over; at most two reads a tick, a failed read
+  //    waits CHILD_RETRY_MS. A car whose MR is in the fleet with that very pipeline needs none (its stages came with the fleet read).
+  let carReads = 0;
+  for (const [pp, cars] of Object.entries(next.trains ?? {})) {
+    for (const car of cars) {
+      const id = car.pipelineId;
+      if (id === null || carReads >= 2) continue;
+      if (next.mrs.some((m) => m.projectPath === pp && m.pipeline?.id === id)) continue;
+      const have = readJobs(id);
+      const active = isActive(car.pipelineStatus);
+      if (have && (!active || now - have.fetchedAt < CAR_ACTIVE_MAX_AGE) && (!have.status || have.status === car.pipelineStatus)) continue;
+      if (now - (childTried.get(id) ?? -Infinity) < CHILD_RETRY_MS) continue;
+      carReads++;
+      const r = await fetchPipelineJobs(pp, id, glab);
+      if (r.value) {
+        childTried.delete(id);
+        writeJobs({ fetchedAt: now, pipelineId: id, jobs: r.value, status: car.pipelineStatus });
+      } else if (stop(r.result)) return r.result;
+      else childTried.set(id, now);
+    }
+  }
   return null;
 }

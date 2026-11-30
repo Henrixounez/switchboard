@@ -6,7 +6,7 @@
 import type { CiEntry } from '../gitlab/rows.ts';
 import type { MasterFacts, SectionLine } from '../gitlab/lot3.ts';
 import type { JobRun } from '../gitlab/parse.ts';
-import { latestAttempts, trainEtaSeconds, trainText } from '../gitlab/rules.ts';
+import { latestAttempts } from '../gitlab/rules.ts';
 import { sanitize } from '../gitlab/sanitize.ts';
 import { failedJobs, fmtDuration, isActive, median, type CiTone } from '../gitlab/session.ts';
 import type { Job, Mr, Pipeline, PipelineNeeds, Stage } from '../gitlab/types.ts';
@@ -16,9 +16,9 @@ import type { TestProgress } from './testprogress.ts';
 import { whyText, type LinkSource } from '../gitlab/links.ts';
 import type { LaneView } from './lane.ts';
 import type { RetryTarget } from '../gitlab/retry.ts';
-import type { TrainCarInfo } from '../gitlab/types.ts';
+import type { TrainCarInfo, TrainDone, TrainLeft } from '../gitlab/types.ts';
 import type { GridInput } from './jobgrid.ts';
-import { trainDiagram } from './train.ts';
+import { mrTrainBlock, trainListLine, trainViewOf } from './trainview.ts';
 
 /** History needs this many samples before an ETA, a "vs usual" or a Δ is shown: fewer is noise. */
 export const MIN_SAMPLES = 5;
@@ -42,6 +42,8 @@ export interface GlMr {
   needs?: PipelineNeeds | null;
   /** The same, per child pipeline id. */
   childNeeds?: Record<number, PipelineNeeds>;
+  /** The merge-train car GitLab dropped from this MR's train while the MR stayed open (dropped.json), when it is still worth saying. */
+  dropped?: { carId: number; at: number } | null;
 }
 export interface GlHistory {
   /** durations.json: recent green MR pipeline durations (s), per project. */
@@ -69,6 +71,10 @@ export interface GlTabData {
   trains?: Record<string, TrainCarInfo[]>;
   /** The job history grid's inputs per project (H on a default-branch line). */
   grids?: Record<string, GridInput>;
+  /** Per project, the train history the watcher cached: the merged cars (beyond.json trainDurations.done) and the cars that left the active train (trainLeft). */
+  trainHist?: Record<string, { done: TrainDone[]; left: TrainLeft[] }>;
+  /** REST jobs of the pipelines of the train cars (jobs/<id>.json), by pipeline id: what the train detail draws as stage columns for a car that is not an MR of ours. */
+  carJobs?: Record<number, Job[]>;
 }
 
 export const emptyHistory = (): GlHistory => ({ pipelines: {}, jobs: {}, trains: {} });
@@ -186,10 +192,12 @@ export function glItems(d: GlTabData, open: readonly string[] = [], now: number 
       out.push({ kind: 'line', key: refKey(ref), line: { text: 'no open MR · default branch not read yet', dim: true, ref, project: p } });
     }
   }
-  // TRAINS: each pinned project's merge train, always listed (the diagram used to show only inside an MR's detail). No call: fleet.trains
-  if (d.pinned?.length) {
+  // TRAINS: each pinned project's merge train (always listed) and any other project with a car on its train, one entry each: → opens its detail
+  // (trainview.ts). No call: fleet.trains is the watcher's
+  const riding = Object.entries(d.trains ?? {}).filter(([, cars]) => cars.length > 0).map(([p]) => p).filter((p) => !(d.pinned ?? []).some((x) => x.toLowerCase() === p.toLowerCase()));
+  if (d.pinned?.length || riding.length) {
     out.push({ kind: 'header', label: 'TRAINS' });
-    for (const p of d.pinned) out.push(...trainItems(p, d, now));
+    for (const p of [...(d.pinned ?? []), ...riding]) out.push(...trainItems(p, d, now));
   }
   const loose = side.filter((l) => projectOf(l) === null);
   if (loose.length) {
@@ -209,23 +217,14 @@ export function glItems(d: GlTabData, open: readonly string[] = [], now: number 
 }
 
 /**
- * A pinned project's merge train as list lines (no cursor stop): "merge train: empty" dim when it has no car, else the diagram of
- * each target branch's cars (train.ts), the user's own cars highlighted. From fleet.trains, which the watcher reads every poll.
+ * A project's merge train as ONE selectable list entry ("lokki-caisse  ━[1 ●]━[2 ○]━▶ master  !235 (you) running 2m/~14m · ETA 11:41",
+ * dim "no car" when empty): → or enter opens its detail (trainview.ts). From fleet.trains, which the watcher reads every poll: no call.
  */
 export function trainItems(project: string, d: GlTabData, now: number): GlItem[] {
-  const p = project.toLowerCase();
-  const cars = Object.entries(d.trains ?? {}).find(([k]) => k.toLowerCase() === p)?.[1] ?? [];
-  const name = project.split('/').pop() || project;
-  if (!cars.length) return [{ kind: 'line', key: null, line: { text: name + ' · merge train: empty', dim: true, project } }];
-  const mine = d.mrs.filter((m) => m.mr.projectPath.toLowerCase() === p).map((m) => m.mr.iid);
-  const samples = Object.entries(d.history.trains).find(([k]) => k.toLowerCase() === p)?.[1] ?? null;
-  const out: GlItem[] = [];
-  for (const target of [...new Set(cars.map((c) => c.target))]) {
-    for (const l of trainDiagram(cars, { target, mine, shown: -1, samples, now })) {
-      out.push({ kind: 'line', key: null, line: { text: (l.bold ? name + ' · ' : '') + l.text, ...(l.tone ? { tone: l.tone } : {}), ...(l.dim ? { dim: true } : {}), project } });
-    }
-  }
-  return out;
+  const v = trainViewOf(project, d, now);
+  const l = trainListLine(v);
+  const ref = { kind: 'train' as const, id: project };
+  return [{ kind: 'line', key: refKey(ref), line: { text: l.text, short: l.short, ...(l.tone ? { tone: l.tone } : {}), ...(l.dim ? { dim: true } : {}), ref, project, ...(v.url ? { url: v.url } : {}) } }];
 }
 
 const CHAIN_GLYPH: Record<string, string> = { success: '✓', failed: '✗', running: '●', manual: '⏸', canceled: '⊘', skipped: '·' };
@@ -539,7 +538,7 @@ export function pipelineHeader(p: Pipeline | null, samples: number[] | null | un
   return { key: null, text: '○ ' + p.status + ago, tone: 'none' };
 }
 
-/** The lines above the tree: title, branch and review facts, the owning agent, the train strip, the pipeline header. */
+/** The lines above the tree: title, branch and review facts, the owning agent, the TRAIN block, the pipeline header. */
 export function mrHead(m: GlMr, d: GlTabData, now: number): TreeLine[] {
   const { mr } = m;
   const proj = mr.projectPath.split('/').pop() || mr.projectPath;
@@ -554,15 +553,8 @@ export function mrHead(m: GlMr, d: GlTabData, now: number): TreeLine[] {
     { key: null, text: facts.join(' · '), tone: mr.conflicts ? 'bad' : undefined, dim: !mr.conflicts },
     m.agent ? { key: null, text: 'agent: ' + m.agent.number + ' ' + m.agent.title + ' · ' + (m.why ? whyText(m.why.source, m.why.at) : 'same branch') + ' · m jumps there', tone: 'ok' } : { key: null, text: 'no agent (link one from its session: ? then link)', dim: true },
   ];
-  const trains = d.history.trains[mr.projectPath] ?? null;
-  const tt = trainText(mr, trains, now);
-  // every car of the train when the watcher kept them (train.ts), else the one-line strip of ours
-  const diagram = mr.train ? trainDiagram(d.trains?.[mr.projectPath] ?? [], { target: mr.targetBranch, mine: d.mrs.filter((x) => x.mr.projectPath === mr.projectPath).map((x) => x.mr.iid), shown: mr.iid, samples: trains, now }) : [];
-  if (diagram.length) out.push(...diagram);
-  else if (tt && mr.train) {
-    const s = trainEtaSeconds(mr.train, trains, now);
-    out.push({ key: null, text: mr.targetBranch + ' ◀ ' + tt + (s !== null ? ' · ETA ' + hhmm(now + s * 1000) : ''), tone: 'wait' });
-  }
+  // the TRAIN block: where its car stands, what it waits on, when it merges (or why the train dropped it); w opens the train
+  out.push(...mrTrainBlock(m, d, now));
   out.push(pipelineHeader(mr.pipeline, d.history.pipelines[mr.projectPath], d.history.jobs[mr.projectPath], now));
   if (m.ci?.snoozed) out.push({ key: null, text: 'alerts snoozed ' + m.ci.snoozed, dim: true });
   return out.map((l) => ({ ...l, text: sanitize(l.text).replace(/\n/g, ' ') }));
@@ -585,6 +577,16 @@ export interface TreeCtx {
   copies?: Record<string, { text: string; label: string }>;
   /** Failed jobs r may offer to retry (retry-key.ts), with the verdict the confirm line names. */
   retry?: Record<string, { target: RetryTarget; verdict: string }>;
+  /** A merge train's detail (trainview.ts; `lane` is then "train:<project>", so the lane's gates apply: m, o, y, v, r act on the key under the cursor). Its project. */
+  train?: string;
+  /** Train: a car's key → the key of the first cell of its pipeline's columns (→ goes in). */
+  into?: Record<string, string>;
+  /** Train: the key ← goes back to from the first column of the selected car's pipeline (that car's line). */
+  back?: string;
+  /** Train: a car's (or a ready MR's) key → the GitLab tab line key of its MR in the list (enter goes there). */
+  goto?: Record<string, string>;
+  /** Train: the name a flash gives a key ("!235"). */
+  labels?: Record<string, string>;
 }
 
 /** The newest attempt's REST id of each job name. */

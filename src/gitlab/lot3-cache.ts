@@ -3,7 +3,7 @@ import { readJson, writeJsonAtomic } from '../state/store.ts';
 import { withFileLock } from '../state/lock.ts';
 import { gitlabDir } from './cache.ts';
 import { isBranchHealthPipeline, type Deployment, type JobRun, type ProofReport } from './parse.ts';
-import type { PipelineRef, Todo } from './types.ts';
+import type { PipelineRef, Todo, TrainDone, TrainLeft } from './types.ts';
 
 /** Lot 3 caches, all under gitlab/: what the watcher read beyond the fleet, and the alert bookkeeping. */
 
@@ -26,7 +26,9 @@ export interface BeyondEntry {
   deploys?: { fetchedAt: number; list: Deployment[] };
   /** runs: green runs only (every median reads them); other: the failed / canceled runs of the same read (the job grid). */
   jobHistory?: { fetchedAt: number; runs: JobRun[]; other?: JobRun[] };
-  trainDurations?: { fetchedAt: number; secs: number[] };
+  /** secs: the merged cars' ride times (the ETA sample); done: those cars (the train history), newest first; left: cars that left the active train (a ledger, see trainview.ts), newest first. */
+  trainDurations?: { fetchedAt: number; secs: number[]; done?: TrainDone[] };
+  trainLeft?: TrainLeft[];
   /** Names of the jobs that failed (retried attempts and allowed failures left out) in the latest finished pipeline of `ref`: the "also red on master" job signal. */
   masterJobs?: { fetchedAt: number; pipelineId: number; ref: string; failed: string[] };
 }

@@ -27,6 +27,7 @@ import { groupByDay } from '../history/resume.ts';
 import { itemKey, RELEASE_PREFIX, rowGlyph, rowState, selectableRows, type DashRow, type Item, type Tone } from './view.ts';
 import { SHIP_GLYPH } from './shipping.ts';
 import { laneDetail, laneGraphDetail, type LaneView } from './lane.ts';
+import { trainDetail, trainViewOf } from './trainview.ts';
 import { lanePipeline } from './lanegraph.ts';
 import { alignedRow, ccSplit, GLYPH_CODE as STATUS_CODE, headingLine, paintGlyphs, REF_W, ROW_FIXED } from './glrow.ts';
 import { jobGridLines } from './jobgrid.ts';
@@ -703,7 +704,8 @@ function glTabLines(items: GlItem[], ui: UiState, width: number, c: Paint, o: { 
     else {
       const l = it.line;
       const code = l.dim || o.stale ? '90' : CI_TONE[l.tone ?? ''] ?? '';
-      const text = clipW(l.text, width - (it.parent ? 6 : 4));
+      const room = width - (it.parent ? 6 : 4);
+      const text = clipW(l.short && strWidth(l.text) > room ? l.short : l.text, room);
       lines.push(padW(truncateVisible((it.parent ? '    ' : '  ') + mark + ' ' + (code ? c(code, text) : text), width), width));
     }
   }
@@ -1170,6 +1172,15 @@ export function layoutFrame(inp: LayoutInput, ui: UiState, size: Size, color = t
       graph = dd.graph;
       up = dd.lines;
     } else if (glItem?.kind === 'group' && glTab) up = glGroupDetail(glItem, glTab.data, w, upH, c);
+    else if (glItem?.kind === 'line' && glTab && glItem.line.ref?.kind === 'train') {
+      // a project's merge train: the cars, the selected car's pipeline as stage columns, ready to board, history (trainview.ts)
+      const project = glItem.line.ref.id;
+      const dd = trainDetail(trainViewOf(project, glTab.data, inp.now), glTab.data, { w, h: upH, cursor: ctx.tree?.train === project ? treeCursor(ui, ctx) : null, c, now: inp.now, stale, open: ui.glOpen ?? [], focused: ui.focus === 'detail' });
+      detailKeys = dd.keys;
+      detailCells = dd.cells;
+      graph = dd.graph;
+      up = dd.lines;
+    }
     else if (glItem?.kind === 'line' && glTab && laneOf(glTab.data, glItem.line)) {
       const lv = laneOf(glTab.data, glItem.line)!;
       const o = { w, h: upH, cursor: ui.focus === 'detail' && ctx.tree?.lane === lv.project ? treeCursor(ui, ctx) : null, c, now: inp.now, stale, hint: ui.focus === 'detail' ? undefined : '→ walks the lane · o opens the pipeline' };

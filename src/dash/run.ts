@@ -65,7 +65,7 @@ import { recordShipping } from './shipping-store.ts';
 import { ciEntries, logTail, threadsOf, type CiEntry } from '../gitlab/rows.ts';
 import { ciAction } from '../gitlab/actions.ts';
 import { gitlabSection, type SectionLine } from '../gitlab/lot3.ts';
-import { readBeyond, readSnoozes, readTodos, setSnooze, type Snooze } from '../gitlab/lot3-cache.ts';
+import { readBeyond, readDropped, readSnoozes, readTodos, setSnooze, type Snooze } from '../gitlab/lot3-cache.ts';
 import { isSnoozed, masterHealth, reviewRequests, stateSig, trainEtaSeconds, visibleTodos } from '../gitlab/rules.ts';
 import { gitlabProjects, knownProjects } from '../gitlab/projects.ts';
 import { openOrCopy, writeAction, WRITES_OFF } from '../gitlab/write.ts';
@@ -325,6 +325,7 @@ export function glTabData(cfg: Config, sessions: Session[], ci: Map<string, CiEn
     const ctx = loadCiContext(cfg, now);
     const own = new Map<string, string>();
     for (const [id, e] of ci) own.set(e.mr.key, id);
+    const dropped = ctx.lot3?.dropped ?? readDropped();
     const mrs: GlMr[] = (ctx.fleet?.mrs ?? []).map((mr) => {
       // the ledger's owner first (when that session is listed), else the session on its branch
       const lk = links?.owner.get(linkKey(mr.projectPath, mr.iid));
@@ -352,7 +353,8 @@ export function glTabData(cfg: Config, sessions: Session[], ci: Map<string, CiEn
       }
       // needs/<pipeline id>.json: the stage columns dim what the selected job does not touch (none cached: nothing dims)
       const needs = pid !== null ? readNeeds(pid) : null;
-      return { mr, ci: entry, agent: s ? { id: s.id, number: s.number, title: s.title } : null, why: owned && owned.source !== 'branch' ? { source: owned.source, at: owned.at } : null, trace, jobs: pid !== null ? readJobs(pid)?.jobs ?? null : null, childJobs, needs, childNeeds };
+      const dr = dropped[mr.key];
+      return { mr, ci: entry, agent: s ? { id: s.id, number: s.number, title: s.title } : null, why: owned && owned.source !== 'branch' ? { source: owned.source, at: owned.at } : null, trace, jobs: pid !== null ? readJobs(pid)?.jobs ?? null : null, childJobs, needs, childNeeds, dropped: dr ? { carId: dr.carId, at: dr.at } : null };
     });
     const beyond = ctx.lot3?.beyond ?? readBeyond();
     const history = emptyHistory();
@@ -388,7 +390,13 @@ export function glTabData(cfg: Config, sessions: Session[], ci: Map<string, CiEn
     // the job history grid (H) and the train diagram read caches the watcher already wrote: no call
     let grids: GlTabData['grids'] = {};
     try { grids = gridInputs(beyond, readReleaseState()); } catch { grids = {}; }
-    return { mrs, lines, counts: { reviews, todos: Math.max(0, todos.length - reviewRequests(todos).length) }, history, masterReports, pinned, lanes, trains: fc?.fleet?.trains ?? {}, grids };
+    // the train detail: merged cars and departures per project, the jobs of every car's pipeline the watcher read (jobs/<id>.json)
+    const trainHist: NonNullable<GlTabData['trainHist']> = {};
+    for (const [pp, b] of Object.entries(beyond)) if (b.trainDurations?.done || b.trainLeft) trainHist[pp] = { done: b.trainDurations?.done ?? [], left: b.trainLeft ?? [] };
+    const carJobs: NonNullable<GlTabData['carJobs']> = {};
+    for (const cars of Object.values(fc?.fleet?.trains ?? {})) for (const car of cars) if (car.pipelineId !== null) { const j = readJobs(car.pipelineId)?.jobs; if (j) carJobs[car.pipelineId] = j; }
+    for (const h of Object.values(trainHist)) for (const l of h.left) if (l.pipelineId !== null && !carJobs[l.pipelineId]) { const j = readJobs(l.pipelineId)?.jobs; if (j) carJobs[l.pipelineId] = j; }
+    return { mrs, lines, counts: { reviews, todos: Math.max(0, todos.length - reviewRequests(todos).length) }, history, masterReports, pinned, lanes, trains: fc?.fleet?.trains ?? {}, grids, trainHist, carJobs };
   } catch {
     return null;
   }
@@ -441,7 +449,7 @@ export function threadChoice(threads: Thread[], buf: string): { id: string } | {
 
 /** What --once shows of the GitLab tab beyond its first line: a selection, a job under the cursor, the log pane. */
 export interface OnceGl {
-  /** The GitLab line to select: "!227", an MR key ("group/project!227") or a line key ("mr:…", "master:…"). */
+  /** The GitLab line to select: "!227", an MR key ("group/project!227") or a line key ("mr:…", "master:…", "train:<project>" or "train:<project>#<iid>" for a car of that merge train). */
   select?: string;
   /** A job of the selected MR to put the (focused) detail cursor on, by name ("test:e2e 3/6"). */
   job?: string;
@@ -465,10 +473,12 @@ export async function renderOnce(adapter: TerminalAdapter, opts: { cols: number;
   ui = ensureSelection({ ...ui, known: observeGl(observeRows(ui.known, first.av.visible), first.ctx.gl) }, first.av.order, 0, first.ctx.gl, 0, first.av.nav);
   const g = opts.gl;
   if (g?.select) {
-    const want = g.select;
-    const hit = first.ctx.gl.find((t) => t.key === want || t.key === 'mr:' + want || (want.startsWith('!') && t.ref.kind === 'mr' && t.ref.id.endsWith(want)));
+    // "train:<project>#<iid>": that project's merge train with the cursor on that car (focused)
+    const carSel = /^(train:.+?)#(\d+)$/.exec(g.select);
+    const want = carSel ? carSel[1] : g.select;
+    const hit = first.ctx.gl.find((t) => t.key === want || t.key === 'mr:' + want || (want.startsWith('!') && t.ref.kind === 'mr' && t.ref.id.endsWith(want)) || (want.startsWith('train:') && t.ref.kind === 'train' && t.ref.id.toLowerCase().endsWith(want.slice(6).toLowerCase())));
     // a default-branch line draws its pipeline as stage columns when the pane is wide: its keys are the columns' (the frame says below whether they are)
-    if (hit) ui = { ...ui, tab: 'gitlab', glSel: hit.key, ...(hit.ref.kind === 'master' || hit.ref.kind === 'project' ? { glGraph: true } : {}) };
+    if (hit) ui = { ...ui, tab: 'gitlab', glSel: hit.key, ...(hit.ref.kind === 'master' || hit.ref.kind === 'project' || hit.ref.kind === 'train' ? { glGraph: true } : {}), ...(carSel && hit.ref.kind === 'train' ? { focus: 'detail' as const, glTree: 'car:' + carSel[2] } : {}) };
     // an Agents line: a TO RESUME row ("res:<id prefix>"), its folded line or a session id
     const nav = first.av.nav.find((k) => k === want || (want.startsWith(RESUME_PREFIX) && k.startsWith(want)));
     if (!hit && nav) ui = { ...ui, tab: opts.tab === 'board' ? 'board' : 'agents', selectedId: nav, boardSel: nav.startsWith(RESUME_PREFIX) ? 'b:res:' + nav.slice(RESUME_PREFIX.length) : ui.boardSel };
@@ -522,6 +532,11 @@ function logJobStatus(gl: GlTabData | null, p: LogPane): string | null {
   for (const m of gl?.mrs ?? []) {
     const r = jobRefs(m)[p.key];
     if (r && r.id === p.jobId) return r.status;
+  }
+  // a job of a merge-train car's pipeline (the train detail)
+  for (const jobs of Object.values(gl?.carJobs ?? {})) {
+    const j = jobs.find((x) => x.id === p.jobId);
+    if (j) return j.status;
   }
   // a job of a release lane (its chain, its gates)
   return laneJobStatus(gl?.lanes, p.jobId);

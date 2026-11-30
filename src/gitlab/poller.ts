@@ -5,7 +5,8 @@ import { fetchFleet, fetchJob, fetchMrState, fetchPipelineJobs, fetchTestReport,
 import { appendFleetEvents, mergeReport, readDashAlive, readFleetCache, readFocus, readKick, setFocus, writeFleetCache, writeJobs, writeTrace, writeTraceLog, type FleetCache } from './cache.ts';
 import { afterFleet, type Lot2Deps } from './extras.ts';
 import { afterFleetLot3, readTrainHeads } from './lot3.ts';
-import { pendingMerge, readBeyond } from './lot3-cache.ts';
+import { patchBeyond, pendingMerge, readBeyond } from './lot3-cache.ts';
+import { mergeLeft, trainDepartures } from './train-ledger.ts';
 import { releaseBusy, releaseTick } from './release-watch.ts';
 import { carryForward, diffFleet } from './diff.ts';
 import type { ApiResult, GlabDeps } from './glab.ts';
@@ -132,6 +133,11 @@ export class GitlabPoller {
         for (const m of fleet.mrs) if (m.projectPath === path) m.train = t.value.get(m.iid) ?? null;
         if (t.cars?.length) trainCars[path] = t.cars;
         delete trainsSkip[path];
+        // a car on the previous poll's train and not on this one: noted for the train detail's HISTORY (merged, restarted or dropped is decided there)
+        const left = trainDepartures(c?.fleet?.trains?.[path], t.cars ?? [], now);
+        if (left.length) {
+          try { patchBeyond(path, { trainLeft: mergeLeft(readBeyond()[path]?.trainLeft, left, now) }); } catch (e) { logError('gitlab-train-left', e); }
+        }
       } else if (t.result.status === 'forbidden' || t.result.status === 'not-found') {
         trainsSkip[path] = now + TRAINS_SKIP_MS; // no merge trains on this project (or no access): stop asking for a while
       } else if (t.result.status === 'auth' || t.result.status === 'rate-limited') {

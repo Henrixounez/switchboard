@@ -23,6 +23,7 @@ export function glPeek(t: GlTarget, cfg: Pick<Config, 'projects' | 'gitlab'>, no
       case 'mr': return mrPeek(t.ref.id, cfg, now);
       case 'todo': return todoPeek(t.ref.id, cfg, now);
       case 'todos': return otherTodosPeek(cfg);
+      case 'train': return { title: clean(t.text), lines: [{ text: 'a merge train: → opens its cars, their pipelines, ready to board and the history', dim: true }] };
       default: return masterPeek(t.ref.id, now);
     }
   } catch {

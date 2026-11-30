@@ -1,4 +1,4 @@
-import type { BranchHead, CiStatus, Downstream, FailedCase, Fleet, Job, Mr, MrState, Pipeline, PipelineRef, Stage, TestReport, Todo, TrainCar, TrainCarInfo } from './types.ts';
+import type { BranchHead, CiStatus, Downstream, FailedCase, Fleet, Job, Mr, MrState, Pipeline, PipelineRef, Stage, TestReport, Todo, TrainCar, TrainCarInfo, TrainDone } from './types.ts';
 import type { Thread } from './cache.ts';
 import { sanitize } from './sanitize.ts';
 
@@ -293,7 +293,7 @@ export function parseTrainCars(body: unknown): TrainCarInfo[] {
     const id = intOf(c?.id);
     if (!c || iid === null || id === null || INACTIVE_CAR.has(str(c.status))) continue;
     const p = obj(c.pipeline);
-    out.push({ carId: id, iid, title: sanitize(str(mr?.title)).replace(/\s+/g, ' ').trim().slice(0, 200), user: str(obj(c.user)?.username), target: str(c.target_branch), status: str(c.status), pipelineId: intOf(p?.id), pipelineStatus: ciStatus(p?.status), startedAt: time(p?.created_at) ?? time(c.created_at), createdAt: time(c.created_at) });
+    out.push({ carId: id, iid, title: sanitize(str(mr?.title)).replace(/\s+/g, ' ').trim().slice(0, 200), user: str(obj(c.user)?.username), target: str(c.target_branch), status: str(c.status), pipelineId: intOf(p?.id), pipelineStatus: ciStatus(p?.status), startedAt: time(p?.created_at) ?? time(c.created_at), createdAt: time(c.created_at), url: str(mr?.web_url) || null });
   }
   return out.sort((a, b) => a.carId - b.carId);
 }
@@ -400,6 +400,20 @@ export function parseCommitBranches(body: unknown): string[] {
 export function parseTrainDurations(body: unknown): number[] {
   return arr(body).map(obj).filter((c): c is Record<string, any> => !!c && c.status === 'merged')
     .map((c) => num(c.duration)).filter((d): d is number => d !== null && d > 0);
+}
+
+/** REST /merge_trains?scope=complete -> the merged cars (newest first as GitLab sends them), for the train history. */
+export function parseTrainDone(body: unknown): TrainDone[] {
+  const out: TrainDone[] = [];
+  for (const v of arr(body)) {
+    const c = obj(v);
+    const mr = obj(c?.merge_request);
+    const iid = intOf(mr?.iid);
+    const secs = num(c?.duration);
+    if (!c || c.status !== 'merged' || iid === null || secs === null || secs <= 0) continue;
+    out.push({ iid, title: sanitize(str(mr?.title)).replace(/\s+/g, ' ').trim().slice(0, 120), user: str(obj(c.user)?.username), target: str(c.target_branch), secs, mergedAt: time(c.merged_at) ?? time(c.updated_at), pipelineId: intOf(obj(c.pipeline)?.id) });
+  }
+  return out.sort((a, b) => (b.mergedAt ?? 0) - (a.mergedAt ?? 0));
 }
 
 /** REST /repository/branches/:branch -> its head commit. */

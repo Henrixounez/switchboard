@@ -279,7 +279,7 @@ export type Cmd =
   | 'snooze:time' | 'snooze:change' | 'open' | 'copy-url'
   | 'write:draft' | 'write:reviewer' | 'write:label-add' | 'write:label-remove' | 'write:resolve'
   | 'log' | 'log:auto'
-  | 'jump' | 'pin-project' | 'link-mr' | 'unlink-mr' | 'retry-job' | 'job-grid'
+  | 'jump' | 'pin-project' | 'link-mr' | 'unlink-mr' | 'retry-job' | 'job-grid' | 'train'
   | 'resume' | 'resume-all' | 'dismiss' | 'show-dismissed' | 'copy-recap' | 'inbox'
   | 'insights:go' | 'insights:view' | 'insights:period' | 'insights:mode';
 
@@ -287,7 +287,7 @@ export type Cmd =
 const DIRECT: Record<string, Cmd> = {
   s: 'ci:brief', C: 'ci:comments', c: 'ci:classifier', M: 'ci:merge', m: 'jump', P: 'pin-project',
   z: 'snooze:time', Z: 'snooze:change', o: 'open', y: 'copy-url',
-  p: 'pin', g: 'group', R: 'write:reviewer', t: 'write:resolve', e: 'phase', n: 'rename', v: 'log', V: 'log:auto', N: 'inbox',
+  p: 'pin', g: 'group', R: 'write:reviewer', t: 'write:resolve', w: 'train', e: 'phase', n: 'rename', v: 'log', V: 'log:auto', N: 'inbox',
 };
 /** Keys of the old footer whose action moved to the menu (a, d, r are kept free for allow / deny / reply). */
 const MOVED: Record<string, string> = { a: 'archive', A: 'show archived', d: 'draft', r: 'retry command', L: 'remove label' };
@@ -345,12 +345,14 @@ export function itemKeys(ui: UiState, ctx: DashCtx): Array<{ key: string; label:
       if (ctx.tree.retry?.[cur]) keys.push({ key: 'r', label: 'retry' });
       if (ctx.tree.jobs?.[cur]) keys.push({ key: 'v', label: 'log' });
       if (ctx.tree.agents?.[cur]) keys.push({ key: 'm', label: agentLabel(ctx, ctx.tree.agents[cur]) });
+      if (ctx.tree.goto?.[cur]) keys.push({ key: 'enter', label: 'MR in the list' });
       if (ctx.tree.urls[cur]) keys.push({ key: 'o', label: 'open' });
       return keys.slice(0, 3);
     }
     if (t?.mr && ui.focus === 'detail') return [...(t.mr.red ? [{ key: 's', label: t.mr.agentId ? 'brief → agent' : 'copy brief' }] : []), ...(ctx.tree?.retry?.[treeCursor(ui, ctx) ?? ''] ? [{ key: 'r', label: 'retry' }] : []), { key: 'v', label: ui.glLog ? 'log keys' : 'log' }, { key: 'o', label: ctx.tree?.jobs?.[treeCursor(ui, ctx) ?? ''] ? 'open job' : 'open' }].slice(0, 3);
     if (t?.mr) return [...(t.mr.red ? [{ key: 's', label: t.mr.agentId ? 'brief → agent' : 'copy brief' }] : []), ...(t.mr.agentId ? [{ key: 'm', label: agentLabel(ctx, t.mr.agentId) }] : []), { key: 'y', label: 'copy url' }, { key: 'o', label: 'open' }].slice(0, 3);
     if (t?.group) return [{ key: '→', label: 'open' }];
+    if (t?.ref.kind === 'train') return [{ key: '→', label: 'browse the cars' }, ...(t.url ? [{ key: 'o', label: 'open' }] : [])];
     return t?.url ? [{ key: 'o', label: 'open' }, { key: 'y', label: 'copy url' }] : [];
   }
   if (ui.selectedId?.startsWith(RELEASE_PREFIX)) return [{ key: 'm', label: 'release lane' }];
@@ -417,7 +419,19 @@ export function menuEntries(ui: UiState, ctx: DashCtx): MenuEntry[] {
       e('remove a label' + off, 'write:label-remove');
       e('resolve a thread' + off, 'write:resolve', 't');
       e('pin / unpin its project (stays listed with 0 open MRs)', 'pin-project', 'P');
+    } else if (t?.ref.kind === 'train') {
+      // the merge train of a project: on a car or a ready MR (detail focus) its MR; else the project's merge_trains page
+      const cur = ui.focus === 'detail' ? treeCursor(ui, ctx) : null;
+      const job = !!(cur && ctx.tree?.jobs?.[cur]);
+      const name = cur ? ctx.tree?.labels?.[cur] ?? 'the job under the cursor' : '';
+      if (cur && ctx.tree?.goto?.[cur]) e('go to ' + name + ' in the list (its detail, its tree)', 'focus', 'enter');
+      if (cur && ctx.tree?.agents?.[cur]) e('jump to the session that owns ' + (job ? 'this job\'s MR' : name) + ' (m again comes back)', 'jump', 'm');
+      if (cur && job) e('view the log of the job under the cursor (pane: f follow · / search · n/N · ← closes)', 'log', 'v');
+      const url = cur ? ctx.tree?.urls[cur] : t.url;
+      if (url) { e(job ? 'open the job under the cursor in the browser' : cur ? 'open ' + name + ' in the browser' : 'open the project\'s merge trains page', 'open', 'o'); e('copy the url of ' + (job ? 'the job under the cursor' : cur ? name : 'the merge trains page'), 'copy-url', 'y'); }
     } else if (t?.url) { e('open in the browser', 'open', 'o'); e('copy its url', 'copy-url', 'y'); }
+    const trainOf = t && t.ref.kind !== 'train' ? projectOfTarget(t) : null;
+    if (trainOf && trainTarget(ctx, trainOf)) e('open the merge train of ' + (trainOf.split('/').pop() ?? trainOf) + ': every car, its pipeline, ready to board, history (the cursor lands on this MR\'s car)', 'train', 'w');
     if (t && !t.mr && projectOfTarget(t)) e('pin / unpin ' + (projectOfTarget(t)!.split('/').pop() ?? '') + ' (stays listed with 0 open MRs)', 'pin-project', 'P');
   } else if (ui.tab !== 'day' && ui.tab !== 'insights') {
     const r = ctx.order.find((x) => x.s.id === ui.selectedId);
@@ -571,6 +585,8 @@ export function reduceDash(ui0: UiState, key: Key, ctxIn: DashCtx | DashRow[], n
       if (onGl) {
         const t = ctx.gl.find((x) => x.key === ui.glSel);
         if (t?.group) return { ui: { ...cleared, glOpen: toggle(ui.glOpen, t.group) }, action: null };
+        // a project's merge train: enter opens its detail, like → (enter inside it goes to the car's MR)
+        if (t?.ref.kind === 'train' && ui.focus === 'list') return glRight(cleared, ctx);
         return runCmd('focus', cleared, ctx, null);
       }
       if (ui.selectedId?.startsWith(RELEASE_PREFIX)) return toLane(cleared, ctx, ui.selectedId.slice(RELEASE_PREFIX.length));
@@ -666,6 +682,8 @@ function glRight(ui: UiState, ctx: DashCtx): Reduced {
       if (!(ui.glOpen ?? []).includes(k)) return { ui: { ...ui, glOpen: [...(ui.glOpen ?? []), k], glTree: cur }, action: null };
       if (!ui.glGraph) return { ui, action: null };
     }
+    // a merge train's car: → goes into its pipeline's columns
+    if (ui.glGraph && cur && ctx.tree?.into?.[cur]) return { ui: { ...ui, glTree: ctx.tree.into[cur] }, action: null };
     // stage columns: → moves to the next column once there is no shard to expand
     if (ui.glGraph && ctx.tree?.grid?.length) return { ui: { ...ui, glTree: gridMove(ctx.tree.grid, cur, 'right') ?? cur }, action: null };
     return { ui, action: null };
@@ -693,6 +711,8 @@ function glLeft(ui: UiState, ctx: DashCtx): Reduced {
     // stage columns: ← moves to the previous column; from the first one, back to the list
     const prev = ui.glGraph && ctx.tree?.grid?.length ? gridMove(ctx.tree.grid, cur, 'left') : null;
     if (prev) return { ui: { ...ui, glTree: prev }, action: null };
+    // a merge train's columns: ← from the first one goes back to the car they belong to
+    if (ctx.tree?.back && cur && cur !== ctx.tree.back && !cur.startsWith('car:') && !cur.startsWith('rdy:')) return { ui: { ...ui, glTree: ctx.tree.back }, action: null };
     return { ui: { ...ui, focus: 'list' }, action: null };
   }
   const t = ctx.gl.find((x) => x.key === ui.glSel);
@@ -745,7 +765,7 @@ function agentLabel(ctx: DashCtx, id: string): string {
 /** The GitLab project a line of the GitLab tab belongs to: an MR's, a default-branch / manual line's, a pinned project's. */
 export function projectOfTarget(t: GlTarget): string | null {
   if (t.ref.kind === 'mr') return t.ref.id.split('!')[0] || null;
-  return t.ref.kind === 'master' || t.ref.kind === 'manual' || t.ref.kind === 'project' ? t.ref.id : null;
+  return t.ref.kind === 'master' || t.ref.kind === 'manual' || t.ref.kind === 'project' || t.ref.kind === 'train' ? t.ref.id : null;
 }
 
 /** The GitLab line of an MR: the session's link key ("group/project!iid", lowercased) against the tab's MR rows. */
@@ -764,7 +784,7 @@ function jump(ui: UiState, ctx: DashCtx): Reduced {
   if (ui.tab === 'gitlab' && ui.focus === 'detail' && ctx.tree?.lane) {
     const cur = treeCursor(ui, ctx);
     const sid = cur ? ctx.tree.agents?.[cur] : undefined;
-    if (!sid) return { ui: { ...ui, flash: 'm: on a commit whose MR a session owns, jumps to that session' }, action: null };
+    if (!sid) return { ui: { ...ui, flash: ctx.tree.train ? 'm: this car\'s MR has no session (link one from its session: ? then link)' : 'm: on a commit whose MR a session owns, jumps to that session' }, action: null };
     if (!ctx.order.some((r) => r.s.id === sid) && !ctx.visible.some((r) => r.s.id === sid)) return { ui: { ...ui, flash: 'm: that session is not listed (archived? show archived from the ? menu)' }, action: null };
     return { ui: { ...reveal({ ...ui, glLog: null }, sid, ctx), flash: '→ ' + agentLabel(ctx, sid) }, action: null };
   }
@@ -834,6 +854,25 @@ function pinProject(ui: UiState, ctx: DashCtx): Reduced {
   return { ui: { ...ui, flash: null }, action: { t: 'setting', id: d.id, value: !now } };
 }
 
+/** The GitLab tab's TRAINS entry of a project, when it lists one. */
+const trainTarget = (ctx: DashCtx, project: string): GlTarget | undefined => ctx.gl.find((x) => x.ref.kind === 'train' && x.ref.id.toLowerCase() === project.toLowerCase());
+
+/**
+ * w: the merge train of the project of the line under the cursor, its detail focused with the cursor on this MR's car (when the MR rides
+ * it). On the train's own line it focuses the detail, like →.
+ */
+function toTrain(ui: UiState, ctx: DashCtx): Reduced {
+  if (ui.tab !== 'gitlab') return { ui: { ...ui, flash: 'w: the merge train of a project, from its MR or its line in the GitLab tab' }, action: null };
+  const t = ctx.gl.find((x) => x.key === ui.glSel);
+  if (t?.ref.kind === 'train') return { ui: { ...ui, focus: 'detail', glTree: null }, action: null };
+  const project = t ? projectOfTarget(t) : null;
+  if (!project) return { ui: { ...ui, flash: 'w: on an MR or a project line, opens its merge train' }, action: null };
+  const tt = trainTarget(ctx, project);
+  if (!tt) return { ui: { ...ui, flash: 'no merge train listed for ' + (project.split('/').pop() ?? project) + ' (TRAINS lists the pinned projects and any project with a car)' }, action: null };
+  const iid = t!.ref.kind === 'mr' ? Number(t!.ref.id.split('!').pop()) : null;
+  return { ui: { ...ui, glSel: tt.key, focus: 'detail', glTree: iid !== null && Number.isFinite(iid) ? 'car:' + iid : null, glLog: null, glGrid: null, known: landOnGl(ui.known, tt), flash: null }, action: null };
+}
+
 /** One command for the selection, from a direct key (`ch`) or the menu (`ch` null). */
 export function runCmd(cmd: Cmd, ui: UiState, ctx: DashCtx, ch: string | null): Reduced {
   if (cmd === 'insights:go') return ui.tab === 'insights' ? insightsKey(ui, { t: 'char', ch: 'I' }, ctx, 0, reduceDash)! : { ui: goTab(ui, 'insights', ui.tab), action: null };
@@ -846,12 +885,18 @@ export function runCmd(cmd: Cmd, ui: UiState, ctx: DashCtx, ch: string | null): 
   if (cmd === 'pin-project') return pinProject(ui, ctx);
   if (cmd === 'retry-job') return retryKey(ui, ctx, treeCursor(ui, ctx));
   if (cmd === 'job-grid') return gridToggle(ui, ctx);
+  if (cmd === 'train') return toTrain(ui, ctx);
   let mrId: string | null = null;
   if (ui.tab === 'gitlab') {
     const t = ctx.gl.find((x) => x.key === ui.glSel) ?? null;
     // in the job tree, o, y and enter act on the job under the cursor ("enter = go there": for a job, there is the job). A job
     // with no link yet says so rather than opening the MR; a shard line or the MR row (list focus) keeps the MR's behaviour.
     const cur = ui.focus === 'detail' && (cmd === 'open' || cmd === 'copy-url' || cmd === 'focus') ? treeCursor(ui, ctx) : null;
+    // a merge train's car or ready MR: enter goes to its MR in the list
+    if (cur && cmd === 'focus' && ctx.tree?.goto?.[cur]) {
+      const to = ctx.gl.find((x) => x.key === ctx.tree!.goto![cur]);
+      return to ? { ui: { ...ui, glSel: to.key, focus: 'list', glTree: null, glLog: null, known: landOnGl(ui.known, to), flash: '→ ' + glLabel(to) }, action: null } : { ui: { ...ui, flash: 'that MR left the GitLab tab' }, action: null };
+    }
     // a release lane's gate: y copies the play command (never runs it); its other lines open their commit, MR or job
     if (cur && cmd === 'copy-url' && ctx.tree?.copies?.[cur]) {
       const cp = ctx.tree.copies[cur];
@@ -859,7 +904,7 @@ export function runCmd(cmd: Cmd, ui: UiState, ctx: DashCtx, ch: string | null): 
     }
     if (cur && ctx.tree?.lane && !ctx.tree.jobs?.[cur]) {
       const url = ctx.tree.urls[cur];
-      return url ? { ui, action: { t: 'gl-link', kind: cmd === 'copy-url' ? 'copy-url' : 'open', url, label: cur.replace(/^(?:c:[sp]|r):(.{8}).*/, 'commit $1').replace(/^pos:/, '') } } : { ui: { ...ui, flash: 'no link on this line' }, action: null };
+      return url ? { ui, action: { t: 'gl-link', kind: cmd === 'copy-url' ? 'copy-url' : 'open', url, label: ctx.tree.labels?.[cur] ?? cur.replace(/^(?:c:[sp]|r):(.{8}).*/, 'commit $1').replace(/^pos:/, '') } } : { ui: { ...ui, flash: 'no link on this line' }, action: null };
     }
     if (cur && ctx.tree?.jobs?.[cur]) {
       const jobUrl = ctx.tree.urls[cur];

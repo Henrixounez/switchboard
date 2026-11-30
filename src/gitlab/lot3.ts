@@ -26,7 +26,8 @@ const TODOS_MAX_AGE = 2 * 60_000;
 const MASTER_MAX_AGE = 5 * 60_000;
 const DEPLOYS_MAX_AGE = 15 * 60_000;
 const JOB_HISTORY_MAX_AGE = 30 * 60_000;
-const TRAIN_HISTORY_MAX_AGE = 60 * 60_000;
+/** The train history (merged cars: ETA sample and the train detail's HISTORY) is read at most this often per project with cars on its train. */
+export const TRAIN_HISTORY_MAX_AGE = 15 * 60_000;
 const CONFIRM_WINDOW_MS = 30 * 60_000;
 const CONFIRM_MAX_CHECKS = 30;
 const PROOF_RETRY_MS = 10 * 60_000;
@@ -243,12 +244,13 @@ export async function afterFleetLot3(o: { glab: GlabDeps; now: number; prev: Fle
       const stopped = await refreshMasterJobs(t.projectPath, t.ref, e.master.pipelines, e.masterJobs, glab, now, budget);
       if (stopped) return stopped;
     }
-    for (const pp of riding) {
+    // a project with cars on its train (mine or anyone's) keeps its merged-car history: ONE read per project per TRAIN_HISTORY_MAX_AGE
+    for (const pp of new Set([...riding, ...Object.entries(next.trains ?? {}).filter(([, cars]) => cars.length > 0).map(([p]) => p)])) {
       const b = beyond[pp] ?? {};
-      if (budget.reads >= 5 || (b.trainDurations && now - b.trainDurations.fetchedAt < TRAIN_HISTORY_MAX_AGE)) continue;
+      if (budget.reads >= 5 || (b.trainDurations?.done && now - b.trainDurations.fetchedAt < TRAIN_HISTORY_MAX_AGE)) continue;
       budget.reads++;
       const r = await fetchTrainHistory(pp, glab);
-      if (r.value) patchBeyond(pp, { trainDurations: { fetchedAt: now, secs: r.value } });
+      if (r.value) patchBeyond(pp, { trainDurations: { fetchedAt: now, secs: r.value, done: r.done ?? [] } });
       else if (stop(r.result)) return r.result;
     }
 
@@ -378,7 +380,7 @@ export function loadLot3Context(): Lot3Context {
 /* ---------- the GitLab section (dashboard and menu bar) ---------- */
 
 /** The item behind a section line, for the dashboard's cursor: `kind:id` is unique per line. Information-only lines have none. */
-export interface SectionRef { kind: 'master' | 'manual' | 'mr' | 'todo' | 'todos' | 'project'; id: string }
+export interface SectionRef { kind: 'master' | 'manual' | 'mr' | 'todo' | 'todos' | 'project' | 'train'; id: string }
 /** project: the project a line belongs to (default branch, manual jobs, deploys, warnings), for the GitLab tab's per-project groups. */
 export interface SectionLine {
   text: string; tone?: CiTone; dim?: boolean; url?: string; ref?: SectionRef; project?: string;
@@ -388,6 +390,8 @@ export interface SectionLine {
   master?: MasterFacts;
   /** Not a row of the GitLab tab's list: the manual and deploy lines, which the project's release lane or peek shows instead. */
   detailOnly?: boolean;
+  /** A merge train's entry in a list too narrow for `text`: the same line, shorter. */
+  short?: string;
 }
 /** ref "master", glyphs "✓✓✗⏸⏸" (newest first, no spaces), the newest pipeline's status and creation time, the manual jobs it waits on (optional ones left out). */
 export interface MasterFacts { ref: string; glyphs: string; head: string | null; at: number | null; gates: string[] }

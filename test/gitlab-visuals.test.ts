@@ -11,7 +11,7 @@ import type { CliResult } from '../src/project/forge.ts';
 import { gridColumns, gridRows, groupName, jobGridLines, sparkline, type GridInput } from '../src/dash/jobgrid.ts';
 import { laneRows, laneTreeCtx, laneViews } from '../src/dash/lane.ts';
 import { masterVerdict } from '../src/dash/rail.ts';
-import { trainDiagram, trainStats } from '../src/dash/train.ts';
+import { trainStats } from '../src/dash/train.ts';
 import { initialUi, itemKeys, menuEntries, reduceDash, type DashCtx, type UiState } from '../src/dash/keys.ts';
 import { CAISSE, NOW, caisseWorld, failAs, masterRaw, ownerOf, settle } from './release-world.ts';
 import { cleanup, tempDir } from './helpers.ts';
@@ -194,24 +194,13 @@ test('train cars: every active car of the read we already make, in order; merged
   assert.equal(t.value?.get(218)?.position, 2);
 });
 
-test('train diagram: each car with owner, status and progress, ours highlighted, our ETA ± its spread (n), and what a drop ahead costs', () => {
-  const cars = parseTrainCars(activeCars());
+test('train stats: the median ride and its spread (half the interquartile range) of the merged cars, from 5 samples', () => {
   const samples = parseTrainDurations(json('trains-complete.real.json'));
   const st = trainStats(samples)!;
   assert.equal(st.n, samples.length);
-  const lines = trainDiagram(cars, { target: 'master', mine: [218, 219], shown: 218, samples, now: NOW });
-  assert.equal(lines[0].text, 'TRAIN master ◀━[ !217 ● amelie ]◀━[ !218 ● you ]◀━[ !219 ○ you ]');
-  assert.match(lines[1].text, /^ {2}1 !217 ● running 1m \/ ~\S+ · amelie · /);
-  assert.equal(lines[1].dim, true);
-  assert.match(lines[2].text, /^ {2}2 !218 ● running 2m \/ ~\S+ · you · .*◀ this MR$/);
-  assert.equal(lines[2].bold, true);
-  assert.match(lines[3].text, /^ {2}3 !219 ○ queued .*· you · /);
-  assert.match(lines[4].text, new RegExp('^  you merge ~\\d\\d:\\d\\d ±\\S+ \\(n=' + samples.length + '\\)$'));
-  assert.match(lines[5].text, /^ {2}if !217 drops: your car restarts, ETA \d\d:\d\d \(it re-runs by itself: nothing to do\)$/);
-  assert.ok(!lines.some((l) => /rebase/i.test(l.text)), 'never a rebase suggestion');
-  const last = trainDiagram(cars, { target: 'master', mine: [219], shown: 219, samples, now: NOW });
-  assert.match(last[last.length - 1].text, /^ {2}if !218 drops: your car restarts/, 'the car just ahead of ours, not the first');
-  assert.deepEqual(trainDiagram(cars, { target: 'release', mine: [218], shown: 218, samples, now: NOW }), [], 'another target branch: no diagram');
+  assert.ok(st.median > 0 && st.spread >= 0);
+  assert.equal(trainStats([100, 200, 300, 400]), null, 'under 5 samples: no estimate');
+  assert.equal(trainStats(null), null);
 });
 
 /* ---------- 4. manual retry ---------- */

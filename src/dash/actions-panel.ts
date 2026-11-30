@@ -22,7 +22,7 @@ const GROUP: Record<Cmd, Exclude<PanelGroup, 'Keys'>> = {
   'ci:brief': 'MR / CI', 'ci:comments': 'MR / CI', 'ci:classifier': 'MR / CI', 'ci:retry': 'MR / CI', 'ci:merge': 'MR / CI', 'retry-job': 'MR / CI',
   'snooze:time': 'MR / CI', 'snooze:change': 'MR / CI', 'write:draft': 'MR / CI', 'write:reviewer': 'MR / CI', 'write:label-add': 'MR / CI',
   'write:label-remove': 'MR / CI', 'write:resolve': 'MR / CI', 'pin-project': 'MR / CI',
-  'job-grid': 'View', 'insights:go': 'View', 'insights:view': 'View', 'insights:period': 'View', 'insights:mode': 'View', 'copy-recap': 'Go', 'show-archived': 'View', group: 'View', quiet: 'View', settings: 'View', inbox: 'View',
+  'job-grid': 'View', train: 'Go', 'insights:go': 'View', 'insights:view': 'View', 'insights:period': 'View', 'insights:mode': 'View', 'copy-recap': 'Go', 'show-archived': 'View', group: 'View', quiet: 'View', settings: 'View', inbox: 'View',
 };
 const ORDER: Array<Exclude<PanelGroup, 'Keys'>> = ['Go', 'Session', 'MR / CI', 'View'];
 const OFF = /\s*\(gitlab\.writeActions off\)\s*$/;
@@ -56,7 +56,7 @@ export function panelEntries(ui: UiState, ctx: DashCtx): PanelEntry[] {
 export function shortLabel(cmd: Cmd, label: string): string {
   const bang = label.match(/![0-9]+/)?.[0] ?? '';
   switch (cmd) {
-    case 'focus': return /^open/.test(label) ? 'open in browser' : /agent/.test(label) ? 'go to its agent' : 'go to its tab';
+    case 'focus': return / in the list/.test(label) ? 'go to its MR in the list' : /^open/.test(label) ? 'open in browser' : /agent/.test(label) ? 'go to its agent' : 'go to its tab';
     case 'jump': return /session/.test(label) ? 'jump to its session' : 'jump to ' + (/pick one/.test(label) ? 'an MR' : bang || 'its MR');
     case 'phase': return 'set phase';
     case 'rename': return 'rename';
@@ -75,6 +75,7 @@ export function shortLabel(cmd: Cmd, label: string): string {
     case 'write:resolve': return 'resolve thread';
     case 'retry-job': return 'retry ' + (label.match(/^retry (\S+)/)?.[1] ?? 'job');
     case 'pin-project': return 'pin project';
+    case 'train': return 'open its merge train';
     case 'job-grid': return /close/.test(label) ? 'close job grid' : 'job history grid';
     case 'settings': return 'settings';
     case 'insights:view': return 'next view';

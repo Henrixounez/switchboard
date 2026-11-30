@@ -99,6 +99,36 @@ export interface TrainCarInfo {
   /** When the car's pipeline was created (its progress counts from it), else when the car joined. */
   startedAt: number | null;
   createdAt: number | null;
+  /** The car's MR page (REST merge_request.web_url); absent in caches written before the train detail. */
+  url?: string | null;
+}
+
+/** A merged car of a project's train (REST merge_trains?scope=complete): the train history. secs: joined → merged. */
+export interface TrainDone {
+  iid: number;
+  title: string;
+  user: string;
+  target: string;
+  secs: number;
+  mergedAt: number | null;
+  /** The car's pipeline status when it merged (always success in practice). */
+  pipelineId: number | null;
+}
+
+/**
+ * A car seen on the active train on one poll and gone on the next: merged, restarted under a new car id (a car ahead dropped) or dropped.
+ * Which one is decided when it is shown (trainview.ts), from the merged cars and the cars riding then. lastPipeline: its pipeline's
+ * status when last seen ("failed" is the telltale of a drop); the failing job's name comes from the car pipeline's cached jobs, when held.
+ */
+export interface TrainLeft {
+  carId: number;
+  iid: number;
+  title: string;
+  user: string;
+  target: string;
+  at: number;
+  lastPipeline: CiStatus;
+  pipelineId: number | null;
 }
 
 /** The head commit of a target branch, read while one of our MRs rides a train or just merged. */

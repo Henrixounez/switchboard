@@ -1,8 +1,8 @@
 import { glabGraphql, glabRest, type ApiResult, type GlabDeps } from './glab.ts';
-import { parseBranchHead, parseCommitBranches, parseDeployments, parseJobHistory, parseProofText, parseTrainCars, parseTrainDurations, type Deployment, type JobRun, type ProofReport } from './parse.ts';
+import { parseBranchHead, parseCommitBranches, parseDeployments, parseJobHistory, parseProofText, parseTrainCars, parseTrainDone, parseTrainDurations, type Deployment, type JobRun, type ProofReport } from './parse.ts';
 import { graphqlErrors, parseDurations, parseFleet, parseJobs, parseMasterPipelines, splitBranchPipelines, parseMrState, parseTestReport, parseThreads, parseTodos, parseTrains, traceTail, type TraceTail } from './parse.ts';
 import type { Thread } from './cache.ts';
-import type { BranchHead, Fleet, Job, MrState, PipelineRef, TestReport, Todo, TrainCar, TrainCarInfo } from './types.ts';
+import type { BranchHead, Fleet, Job, MrState, PipelineRef, TestReport, Todo, TrainCar, TrainCarInfo, TrainDone } from './types.ts';
 
 /** One request for every open MR the user authored, with the head pipeline down to its jobs. Verified against gitlab.com 2026-11-26; job id and webPath added (verified 2026-11-27: the id is "gid://gitlab/Ci::Build/N", webPath "/group/project/-/jobs/N"). */
 export const FLEET_QUERY = 'query { currentUser { username authoredMergeRequests(state: opened, first: 20) { nodes { iid title webUrl draft sourceBranch targetBranch diffHeadSha detailedMergeStatus conflicts shouldBeRebased approved approvedBy { nodes { username } } approvalsRequired approvalsLeft userDiscussionsCount resolvableDiscussionsCount resolvedDiscussionsCount updatedAt project { fullPath } reviewers { nodes { username } } labels { nodes { title } } headPipeline { iid id status sha mergeRequestEventType createdAt startedAt finishedAt duration queuedDuration stages { nodes { name status jobs { nodes { id webPath name status startedAt finishedAt queuedDuration duration retried allowFailure manualJob } } } } downstream { nodes { iid id status project { fullPath } } } } } } } }';
@@ -113,10 +113,11 @@ export async function fetchMrState(projectPath: string, iid: number, deps: GlabD
 
 /* ---------- lot 3 ---------- */
 
-/** Merged cars of the project's trains: the sample of the train ETA. */
-export async function fetchTrainHistory(projectPath: string, deps: GlabDeps): Promise<Fetched<number[]>> {
+/** Merged cars of the project's trains: the sample of the train ETA (value), and the same cars for the train history (done), from one read. */
+export async function fetchTrainHistory(projectPath: string, deps: GlabDeps): Promise<Fetched<number[]> & { done: TrainDone[] | null }> {
   const result = await glabRest('projects/' + proj(projectPath) + '/merge_trains?scope=complete&per_page=20', deps);
-  return { result: { ...result, body: null }, value: result.status === 'ok' ? parseTrainDurations(result.body) : null };
+  const ok = result.status === 'ok';
+  return { result: { ...result, body: null }, value: ok ? parseTrainDurations(result.body) : null, done: ok ? parseTrainDone(result.body) : null };
 }
 
 export async function fetchBranchHead(projectPath: string, branch: string, deps: GlabDeps, now: number): Promise<Fetched<BranchHead>> {

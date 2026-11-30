@@ -120,6 +120,8 @@ export interface GraphInput {
   /** REST jobs of the downstream (child) pipelines the watcher read, by pipeline id. */
   childJobs?: Record<number, Job[]>;
   childNeeds?: Record<number, PipelineNeeds>;
+  /** Appended to every cell key ("#235" for a merge-train car), so two pipelines drawn under one owner never share a key. Default "". */
+  sfx?: string;
 }
 
 /** An MR's head pipeline as the graph's input. */
@@ -135,13 +137,14 @@ export function graphBlocksFor(m: GraphInput, d: Pick<GlTabData, 'history' | 'te
   const p = m.pipeline;
   if (!p) return [];
   const runs = d.history.jobs[m.projectPath] ?? null;
-  const blocks: GBlock[] = [{ title: null, columns: columns(p.stages, '', m.key, open, runs, now, d.testProgress), needs: m.needs && m.needs.pipelineId === p.id ? m.needs : null }];
+  const sfx = m.sfx ?? '';
+  const blocks: GBlock[] = [{ title: null, columns: columns(p.stages, sfx, m.key, open, runs, now, d.testProgress), needs: m.needs && m.needs.pipelineId === p.id ? m.needs : null }];
   p.downstream.forEach((c, i) => {
     const jobs = typeof c.id === 'number' ? m.childJobs?.[c.id] ?? null : null;
     const text = clean('↳ child ' + (c.projectPath.split('/').pop() || c.projectPath) + (c.iid ? ' #' + c.iid : '') + ': ' + c.status + (jobs ? '' : ' (jobs not fetched)'));
     const tone: CiTone = c.status === 'failed' ? 'bad' : c.status === 'success' ? 'ok' : 'wait';
     const needs = typeof c.id === 'number' ? m.childNeeds?.[c.id] ?? null : null;
-    blocks.push({ title: { key: jobs ? null : 'child:' + i, text, tone }, columns: jobs ? columns(childStages(jobs), '@' + c.id, m.key, open, d.history.jobs[c.projectPath] ?? runs, now, d.testProgress) : [], needs: needs && needs.pipelineId === c.id ? needs : null });
+    blocks.push({ title: { key: jobs ? null : 'child:' + i + sfx, text, tone }, columns: jobs ? columns(childStages(jobs), sfx + '@' + c.id, m.key, open, d.history.jobs[c.projectPath] ?? runs, now, d.testProgress) : [], needs: needs && needs.pipelineId === c.id ? needs : null });
   });
   return blocks;
 }

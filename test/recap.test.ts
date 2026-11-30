@@ -195,19 +195,21 @@ test('cost column: right-aligned "$4.12" closing each row (blank while unread), 
   assert.match(l[2], / {7}$/, 'no cost read yet: blank');
 });
 
-test('trains: a TRAINS section on the GitLab tab per pinned project ("empty" dim, else the diagram with my car); the Board points at it', () => {
+test('trains: a TRAINS entry on the GitLab tab per pinned project or project with a car (selectable, "no car" dim, else the chain with my car); the Board points at it', () => {
   const car = (iid: number, carId: number, user: string): TrainCarInfo => ({ carId, iid, title: 'car ' + iid, user, target: 'master', status: 'fresh', pipelineId: carId, pipelineStatus: 'running', startedAt: NOW - 600_000, createdAt: NOW - 700_000 });
   const empty = glItems(glData([caisseGl()], { pinned: [CAISSE] }), [], NOW);
   const h = empty.findIndex((it) => it.kind === 'header' && it.label === 'TRAINS');
   assert.ok(h > 0);
-  assert.deepEqual(empty[h + 1], { kind: 'line', key: null, line: { text: 'lokki-caisse · merge train: empty', dim: true, project: CAISSE } });
+  const e = empty[h + 1];
+  assert.ok(e.kind === 'line' && e.key === 'train:' + CAISSE && e.line.ref?.kind === 'train' && e.line.dim === true, 'one selectable entry per project, dim when empty');
+  assert.equal(e.kind === 'line' && e.line.text, 'lokki-caisse  ━▶ master  no car');
   const d = glData([caisseGl()], { pinned: [CAISSE], trains: { [CAISSE]: [car(301, 1, 'bob'), car(227, 2, 'me')] } });
-  const busy = glItems(d, [], NOW).filter((it) => it.kind === 'line' && it.line.project === CAISSE && it.key === null).map((it) => (it.kind === 'line' ? it.line.text : ''));
-  assert.match(busy[0], /^lokki-caisse · TRAIN master ◀━\[ !301 ● bob \]◀━\[ !227 ● you \]$/);
-  assert.ok(busy.some((t) => /2 !227 ● running .* · you · car 227/.test(t)), busy.join('\n'));
-  assert.ok(busy.some((t) => /if !301 drops: your car restarts/.test(t)));
-  assert.equal(glItems(glData([caisseGl()]), [], NOW).some((it) => it.kind === 'header' && it.label === 'TRAINS'), false, 'no pinned project: no section');
+  const busy = glItems(d, [], NOW).filter((it) => it.kind === 'line' && it.line.project === CAISSE && it.line.ref?.kind === 'train').map((it) => (it.kind === 'line' ? it.line.text : ''));
+  assert.equal(busy.length, 1, 'the cars are the detail\'s, not list lines');
+  assert.match(busy[0], /^lokki-caisse {2}━\[1 ●\]━\[2 ●\]━▶ master {2}!227 \(you\) running 10m/);
+  assert.equal(glItems(glData([caisseGl()]), [], NOW).some((it) => it.kind === 'header' && it.label === 'TRAINS'), false, 'no pinned project and no car: no section');
   assert.equal(glItems(glData([caisseGl()], { pinned: [] }), [], NOW).some((it) => it.kind === 'header' && it.label === 'TRAINS'), false, 'an empty pin list: none either');
+  assert.ok(glItems(glData([caisseGl()], { pinned: [], trains: { [CAISSE]: [car(227, 1, 'me')] } }), [], NOW).some((it) => it.kind === 'line' && it.key === 'train:' + CAISSE), 'a project with a car is listed even when not pinned');
   assert.deepEqual(trainsHint(d), { text: '⇡ merge train: lokki-caisse 2 cars (yours: !227, #2) — the diagram: GitLab tab → TRAINS', busy: true });
   assert.equal(trainsHint(glData([], { pinned: [CAISSE] }))?.busy, false);
   assert.equal(trainsHint(glData([])), null);
