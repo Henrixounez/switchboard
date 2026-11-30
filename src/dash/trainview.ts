@@ -11,6 +11,8 @@ import { failedJobs, fmtDuration, type CiTone } from '../gitlab/session.ts';
 import { sanitize } from '../gitlab/sanitize.ts';
 import type { Job, Pipeline, TrainCarInfo, TrainDone, TrainLeft } from '../gitlab/types.ts';
 import { trainEtaSeconds } from '../gitlab/rules.ts';
+import { DEFAULT_TRAIN_HEALTH } from '../config.ts';
+import { carElapsed, jamJobUrl, jamText, MERGE_READ_LAG_MS, projectUrlOf, slowOfCar, trainJam, type SlowCar, type TrainJam } from '../gitlab/train-health.ts';
 import { childStages, collapseShards, DONE, shardOf, type GlMr, type GlTabData, type JobRef, type TreeCtx, type TreeLine } from './gltab.ts';
 import { graphBlocksFor, graphGrid, graphKeys, graphView, GRAPH_MIN_W, type GBlock, type GraphInput } from './glgraph.ts';
 import { paintSpans } from './lane.ts';
@@ -59,6 +61,8 @@ export interface CarView {
   /** The REST jobs of its pipeline (ids, urls), when cached. */
   rest: Job[] | null;
   url: string | null;
+  /** Running longer than gitlab.train.slowFactor times the median car time: "slow: 31m vs ~14m". */
+  slow: SlowCar | null;
 }
 export interface TrainSection { target: string; cars: CarView[] }
 export type EndKind = 'merged' | 'dropped';
@@ -80,10 +84,11 @@ export interface TrainView {
   ready: GlMr[];
   url: string | null;
   mineCount: number;
+  /** The same job dropping car after car (train-health.ts trainJam); cleared by a car merging. */
+  jam: TrainJam | null;
+  /** The page of the last failing job of the jam (o opens it), when known. */
+  jamUrl: string | null;
 }
-
-/** How long after it left a car is judged dropped rather than merged-but-not-read-yet (the merged cars are read this often). */
-const MERGE_READ_LAG_MS = 20 * 60_000;
 
 /** The project's merge train as the detail and the list entry draw it. */
 export function trainViewOf(project: string, d: GlTabData, now: number): TrainView {
@@ -91,6 +96,7 @@ export function trainViewOf(project: string, d: GlTabData, now: number): TrainVi
   const samples = pick(d.history.trains, project) ?? null;
   const hist = pick(d.trainHist, project);
   const st = trainStats(samples);
+  const cfg = d.trainCfg ?? DEFAULT_TRAIN_HEALTH;
   const own = d.mrs.filter((m) => same(m.mr.projectPath, project));
   const byIid = new Map(own.map((m) => [m.mr.iid, m]));
   const merged = hist?.done ?? [];
@@ -106,12 +112,14 @@ export function trainViewOf(project: string, d: GlTabData, now: number): TrainVi
         const etaAt = base === null ? null : Math.max(prev, now + base * 1000);
         if (etaAt !== null) prev = etaAt;
         const p = carPipeline(car, gm, d);
+        const elapsed = carElapsed(car, now);
+        const over = slowOfCar(car, st?.median, cfg.slowFactor, now);
         return {
           key: 'car:' + car.iid, car, index: i, n: list.length, mine: !!gm, gm,
           word: car.pipelineId === null ? 'queued' : car.pipelineStatus === 'unknown' ? car.status : car.pipelineStatus,
           glyph: glyphOf(car.pipelineStatus), tone: car.pipelineStatus === 'failed' ? 'bad' : car.pipelineId === null || car.pipelineStatus === 'unknown' ? 'none' : toneOfStatus(car.pipelineStatus),
-          elapsed: car.pipelineId !== null && car.startedAt !== null ? Math.max(0, (now - car.startedAt) / 1000) : null, etaAt,
-          ahead: list.slice(0, i), behind: list.slice(i + 1), pipeline: p.pipeline, graph: p.graph, rest: p.rest, url: car.url ?? gm?.mr.webUrl ?? null,
+          elapsed, etaAt,
+          ahead: list.slice(0, i), behind: list.slice(i + 1), pipeline: p.pipeline, graph: p.graph, rest: p.rest, url: car.url ?? gm?.mr.webUrl ?? null, slow: over,
         };
       }),
     };
@@ -122,6 +130,8 @@ export function trainViewOf(project: string, d: GlTabData, now: number): TrainVi
   day.setHours(0, 0, 0, 0);
   const target = sections[0]?.target ?? merged[0]?.target ?? 'master';
   const anyUrl = flat.find((c) => c.url)?.url ?? own[0]?.mr.webUrl ?? null;
+  const jam = trainJam({ left: hist?.left ?? [], merged, riding: new Set(flat.map((c) => c.car.iid)), jamCount: cfg.jamCount, now, jobsOf: (id) => d.carJobs?.[id] });
+  const jamUrl = jam ? jamJobUrl(jam, projectUrlOf(anyUrl)) : null;
   return {
     project, name: short(project), target, sections, cars: flat, stats: st, ends, merged,
     mergedToday: merged.filter((m) => (m.mergedAt ?? 0) >= day.getTime()).length,
@@ -130,6 +140,7 @@ export function trainViewOf(project: string, d: GlTabData, now: number): TrainVi
     ready: own.filter((m) => readyToBoard(m)),
     url: anyUrl ? anyUrl.replace(/\/-\/merge_requests\/\d+.*$/, '') + '/-/merge_trains' : null,
     mineCount: flat.filter((c) => c.mine).length,
+    jam, jamUrl,
   };
 }
 
@@ -162,7 +173,8 @@ export function trainEnds(project: string, d: GlTabData, left: TrainLeft[], merg
     const failed = l.lastPipeline === 'failed' || l.lastPipeline === 'canceled';
     if (!(gm && !gm.mr.train) && !failed && now - l.at < MERGE_READ_LAG_MS) continue;
     const jobs = l.pipelineId !== null ? d.carJobs?.[l.pipelineId] : undefined;
-    const bad = jobs ? [...new Set(jobs.filter((j) => j.status === 'failed' && !j.allowFailure && !j.retried).map((j) => j.name))] : [];
+    const held = jobs ? [...new Set(jobs.filter((j) => j.status === 'failed' && !j.allowFailure && !j.retried).map((j) => j.name))] : [];
+    const bad = held.length ? held : l.failedJob ? [l.failedJob.name] : [];
     const reason = bad.length ? bad.slice(0, 2).join(', ') + (bad.length > 2 ? ' +' + (bad.length - 2) : '') + ' failed' : l.lastPipeline === 'failed' ? 'pipeline failed' : l.lastPipeline === 'canceled' ? 'pipeline canceled' : 'left the train';
     out.push({ kind: 'dropped', at: l.at, iid: l.iid, title: l.title, user: l.user, mine: !!gm, secs: null, reason });
   }
@@ -185,17 +197,23 @@ const etaText = (c: CarView, v: TrainView) => (c.etaAt !== null ? 'ETA ' + hhmm(
 /** The list entry: "lokki-caisse  ━[1 ●]━[2 ○]━▶ master  !235 (you) running 2m/~14m · ETA 11:41". */
 export function trainListLine(v: TrainView): { text: string; short: string; tone: CiTone | undefined; dim: boolean } {
   const head = v.name + '  ';
-  if (!v.cars.length) return { text: head + '━▶ ' + v.target + '  no car' + (v.lastMerge !== null ? ' · last merge ' + hhmm(v.lastMerge) : ''), short: v.name + ' ━▶ ' + v.target + ' · no car', tone: undefined, dim: true };
+  // the health flags close the line: a jam (red) and the slowest car (amber), each in a short form for a narrow list
+  const slows = v.cars.filter((c) => c.slow).sort((a, b) => (b.slow!.elapsed / b.slow!.median) - (a.slow!.elapsed / a.slow!.median));
+  const jamPart = v.jam ? '  ' + jamText(v.jam) : '';
+  const slowPart = slows.length ? '  ' + slows[0].slow!.text + (slows.length > 1 || !slows[0].mine ? ' (!' + slows[0].car.iid + (slows.length > 1 ? ' +' + (slows.length - 1) : '') + ')' : '') : '';
+  const jamShort = v.jam ? ' JAM ' + v.jam.job + ' x' + v.jam.count : '';
+  const slowShort = slows.length ? ' slow ' + dur(slows[0].slow!.elapsed) : '';
+  if (!v.cars.length) return { text: head + '━▶ ' + v.target + '  no car' + (v.lastMerge !== null ? ' · last merge ' + hhmm(v.lastMerge) : '') + jamPart, short: v.name + ' ━▶ ' + v.target + ' · no car' + jamShort, tone: v.jam ? 'bad' : undefined, dim: !v.jam };
   const first = v.sections[0];
   const list = first.cars;
   const chain = list.slice(0, 6).map((c) => '[' + (c.index + 1) + ' ' + c.glyph + ']').join('━') + (list.length > 6 ? '━+' + (list.length - 6) : '');
   const lead = list.find((c) => c.mine) ?? list[0];
   const prog = progressText(lead, v).replace(' / ', '/');
-  const text = head + '━' + chain + '━▶ ' + first.target + '  !' + lead.car.iid + (lead.mine ? ' (you)' : '') + ' ' + lead.word + (prog ? ' ' + prog : '') + (lead.etaAt !== null ? ' · ETA ' + hhmm(lead.etaAt) : '');
+  const text = head + '━' + chain + '━▶ ' + first.target + '  !' + lead.car.iid + (lead.mine ? ' (you)' : '') + ' ' + lead.word + (prog ? ' ' + prog : '') + (lead.etaAt !== null ? ' · ETA ' + hhmm(lead.etaAt) : '') + jamPart + slowPart;
   // for a narrow list: the chain without its gaps, the lead car's progress in a few characters
   const shortLead = '!' + lead.car.iid + (lead.mine ? ' you' : '') + ' ' + (prog || lead.word) + (lead.etaAt !== null ? ' ~' + hhmm(lead.etaAt) : '');
-  const short = v.name + ' ' + list.slice(0, 6).map((c) => '[' + (c.index + 1) + c.glyph + ']').join('') + (list.length > 6 ? '+' + (list.length - 6) : '') + '▶ ' + shortLead;
-  return { text, short, tone: v.cars.some((c) => c.tone === 'bad') ? 'bad' : 'wait', dim: false };
+  const short = v.name + ' ' + list.slice(0, 6).map((c) => '[' + (c.index + 1) + c.glyph + ']').join('') + (list.length > 6 ? '+' + (list.length - 6) : '') + '▶ ' + shortLead + jamShort + slowShort;
+  return { text, short, tone: v.cars.some((c) => c.tone === 'bad') || v.jam ? 'bad' : 'wait', dim: false };
 }
 
 /**
@@ -226,6 +244,7 @@ export function mrTrainBlock(gm: GlMr, d: GlTabData, now: number): TreeLine[] {
     const prog = progressText(c, v);
     parts.push(c.pipeline === null && c.car.pipelineId === null ? 'no pipeline yet' : 'pipeline ' + (prog ? prog.replace(' / ', ' of ') : c.word));
     if (c.etaAt !== null) parts.push('merges ~' + hhmm(c.etaAt) + (v.stats ? ' (±' + dur(Math.max(1, v.stats.spread)) + ')' : ''));
+    if (c.slow) parts.push(c.slow.text);
   }
   return [{ key: null, text: 'TRAIN  ' + parts.join(' · ') + (hasTrain ? '   → w opens the train' : ''), tone: c.word === 'failed' ? 'bad' : 'wait', bold: true }];
 }
@@ -280,6 +299,8 @@ export function selectedCar(v: TrainView, cursor: string | null | undefined): Ca
 }
 
 export const trainGraphKey = (project: string): string => 'train:' + project;
+/** The cursor's key for the JAM banner (o opens the last failing job); only a jam with a known job page is selectable. */
+export const jamKey = (project: string): string => 'jam:' + project;
 
 /** The selected car's pipeline as the graph's input, its cell keys suffixed "#<iid>". */
 function carGraphInput(v: TrainView, c: CarView): GraphInput | null {
@@ -354,6 +375,13 @@ export function trainTreeCtx(v: TrainView, d: Pick<GlTabData, 'history' | 'testP
     labels[k] = '!' + m.mr.iid;
     if (m.agent) agents[k] = m.agent.id;
   }
+  if (v.jam && v.jamUrl) {
+    const jk = jamKey(v.project);
+    keys.unshift(jk);
+    before.unshift(jk);
+    urls[jk] = v.jamUrl;
+    labels[jk] = 'the last failing job (' + v.jam.failed.name + ')';
+  }
   const grid: string[][][] = [];
   if (before.length) grid.push([before]);
   grid.push(...graphGrid(blocks));
@@ -364,8 +392,16 @@ export function trainTreeCtx(v: TrainView, d: Pick<GlTabData, 'history' | 'testP
   };
 }
 
-const track = (v: TrainView, s: TrainSection, tw: number): Span[][] => {
+/** The cars that restart if the one under the cursor drops: every car behind it on its track ("↻"). */
+const restarting = (v: TrainView, s: TrainSection, cursor: string | null | undefined): Set<number> => {
+  const iid = carOfKey(cursor);
+  const at = iid === null ? undefined : s.cars.find((c) => c.car.iid === iid);
+  return new Set(at ? at.behind.map((c) => c.iid) : []);
+};
+
+const track = (v: TrainView, s: TrainSection, tw: number, cursor: string | null | undefined): Span[][] => {
   const pre = s.target + ' ◀';
+  const restart = restarting(v, s, cursor);
   const cols = s.cars.map((c) => {
     const rows: Span[] = [
       ['!' + c.car.iid + (c.mine ? ' you' : c.car.user ? ' ' + c.car.user : ''), c.mine ? '1;32' : ''],
@@ -373,21 +409,23 @@ const track = (v: TrainView, s: TrainSection, tw: number): Span[][] => {
       [progressText(c, v), ''],
       [c.index === 0 ? 'next to merge' : 'waits on ' + idList(c.ahead), c.index === 0 ? '90' : ''],
       [etaText(c, v), '33'],
+      [c.slow ? c.slow.text : '', '1;33'],
+      [restart.has(c.car.iid) ? '↻ restarts' : '', '1;33'],
     ];
     const w = Math.max(...rows.map((r) => strWidth(r[0]))) + 3;
     return { c, rows, w: Math.max(12, w) };
   });
   const total = strWidth(pre) + cols.reduce((a, x) => a + x.w, 0);
-  if (total > tw) return [[[pre + '━', '90'], ...s.cars.flatMap((c, i): Span[] => [[(i ? '━' : '') + '[' + (c.index + 1) + ' ', '90'], [c.glyph, TONE[c.tone] ?? ''], [']', '90']])]];
+  if (total > tw) return [[[pre + '━', '90'], ...s.cars.flatMap((c, i): Span[] => [[(i ? '━' : '') + (restart.has(c.car.iid) ? '[↻' : '[') + (c.index + 1) + ' ', restart.has(c.car.iid) ? '1;33' : '90'], [c.glyph, TONE[c.tone] ?? ''], [']', restart.has(c.car.iid) ? '1;33' : '90']])]];
   const out: Span[][] = [];
   const head: Span[] = [[pre, '90']];
   for (const x of cols) {
     const lab = '[ ' + (x.c.index + 1) + ' ]';
     const last = x === cols[cols.length - 1];
-    head.push(['━', '90'], [lab, x.c.mine ? '1;32' : '1'], ['━'.repeat(last ? 2 : Math.max(1, x.w - 1 - strWidth(lab))), '90']);
+    head.push(['━', '90'], [lab, restart.has(x.c.car.iid) ? '1;33' : x.c.mine ? '1;32' : '1'], ['━'.repeat(last ? 2 : Math.max(1, x.w - 1 - strWidth(lab))), '90']);
   }
   out.push(head);
-  for (let r = 0; r < 5; r++) {
+  for (let r = 0; r < 7; r++) {
     if (cols.every((x) => !x.rows[r][0])) continue;
     const line: Span[] = [[' '.repeat(strWidth(pre) + 1), '']];
     for (const x of cols) line.push([padW(x.rows[r][0], x.w - 1), x.rows[r][1]]);
@@ -437,9 +475,14 @@ export function trainDetail(v: TrainView, d: Pick<GlTabData, 'history' | 'testPr
     line += (line ? ' · ' : '') + f;
   }
   if (line) sp(null, [line, '90']);
+  if (v.jam) {
+    const jk = v.jamUrl ? jamKey(v.project) : null;
+    const on = jk !== null && jk === o.cursor;
+    sp(jk, [on && o.focused ? '▸' : ' ', '1;36'], [jamText(v.jam), '1;31'], ['  since ' + hhmm(v.jam.since) + ' · last !' + v.jam.last.iid + ' ' + hhmm(v.jam.lastAt) + (v.jam.rule === 'window' ? ' · ' + v.jam.count + ' of the last 5 drops' : ''), '31'], [jk ? '  ↑ here, o opens the last failing job' : '', '90']);
+  }
   blank();
   for (const s of v.sections) {
-    for (const line of track(v, s, tw)) sp(null, ...line);
+    for (const line of track(v, s, tw, o.cursor)) sp(null, ...line);
     blank();
   }
   if (!v.cars.length) { sp(null, ['no car on the train: an approved, green MR you merge from GitLab shows here as car 1', '90']); blank(); }
@@ -462,6 +505,7 @@ export function trainDetail(v: TrainView, d: Pick<GlTabData, 'history' | 'testPr
       else {
         l2.push([(car.car.pipelineStatus === 'unknown' ? car.word : 'pipeline #' + car.car.pipelineId) + ' ', '90'], [car.glyph + ' ' + car.word + (prog ? ' ' + prog : ''), TONE[car.tone] ?? '']);
         if (pct !== null) l2.push([' ' + bar6(pct) + ' ' + pct + '%', '33']);
+        if (car.slow) l2.push(['  ' + car.slow.text, '1;33']);
         const strip = stageSpans(car.pipeline);
         const used = l2.reduce((a, x) => a + strWidth(x[0]), 0);
         const stripW = strip.reduce((a, x) => a + strWidth(x[0]), 0);

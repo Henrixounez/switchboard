@@ -99,6 +99,8 @@ export interface NotifySounds {
   releasedProduction: string | null;
   /** A needs-you still unanswered (notifications.escalateMinutes). */
   escalation: string | null;
+  /** A merge-train car running past gitlab.train.slowFactor times the median car time (silent by default). */
+  trainSlow: string | null;
 }
 
 export interface GitlabConfig {
@@ -131,6 +133,28 @@ export interface GitlabConfig {
   snoozeMinutes: number;
   /** Which GitLab todos the section and the todo alerts show: 'own' = only those on your own merge requests, 'all', or 'off'. */
   todos: 'own' | 'all' | 'off';
+  /** The merge train's health flags (src/gitlab/train-health.ts). */
+  train: TrainHealthConfig;
+}
+
+export interface TrainHealthConfig {
+  /** A car running longer than this many times the project's median car time (5 merged cars read) is flagged slow. */
+  slowFactor: number;
+  /** The same job dropping this many cars in a row (or this many + 1 of the last 5 drops) is a JAM. */
+  jamCount: number;
+}
+
+export const DEFAULT_TRAIN_HEALTH: TrainHealthConfig = { slowFactor: 2, jamCount: 2 };
+
+/** The train thresholds in effect: a value of the wrong type or range falls back to the default. */
+export function trainHealthConfig(cfg: { gitlab?: { train?: Partial<TrainHealthConfig> } } | undefined): TrainHealthConfig {
+  const t = cfg?.gitlab?.train;
+  const slow = t?.slowFactor;
+  const jam = t?.jamCount;
+  return {
+    slowFactor: typeof slow === 'number' && Number.isFinite(slow) && slow >= 1.1 && slow <= 20 ? slow : DEFAULT_TRAIN_HEALTH.slowFactor,
+    jamCount: typeof jam === 'number' && Number.isInteger(jam) && jam >= 2 && jam <= 10 ? jam : DEFAULT_TRAIN_HEALTH.jamCount,
+  };
 }
 
 export const DEFAULT_GITLAB: GitlabConfig = {
@@ -149,6 +173,7 @@ export const DEFAULT_GITLAB: GitlabConfig = {
   staleDays: 3,
   snoozeMinutes: 60,
   todos: 'own',
+  train: DEFAULT_TRAIN_HEALTH,
 };
 
 export type PhaseId = 'exploring' | 'building' | 'harden' | 'accept' | 'shipping' | 'pipeline-red' | 'conflicts' | 'merged' | 'parked';
@@ -248,7 +273,7 @@ export const DEFAULT_CONFIG: Config = {
     enabled: true,
     backend: 'auto',
     persistentNeedsYou: false,
-    sounds: { done: 'Glass', needsYou: 'Sosumi', failed: 'Basso', pipelineFailed: 'Basso', mrMerged: 'Purr', deployedStaging: 'Pop', releasedProduction: 'Hero', escalation: 'Funk' },
+    sounds: { done: 'Glass', needsYou: 'Sosumi', failed: 'Basso', pipelineFailed: 'Basso', mrMerged: 'Purr', deployedStaging: 'Pop', releasedProduction: 'Hero', escalation: 'Funk', trainSlow: null },
     settleSeconds: 1.5,
     volume: 1,
     speak: false,

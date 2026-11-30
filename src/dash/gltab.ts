@@ -17,7 +17,9 @@ import { whyText, type LinkSource } from '../gitlab/links.ts';
 import type { LaneView } from './lane.ts';
 import type { RetryTarget } from '../gitlab/retry.ts';
 import type { TrainCarInfo, TrainDone, TrainLeft } from '../gitlab/types.ts';
+import type { TrainHealthConfig } from '../config.ts';
 import type { GridInput } from './jobgrid.ts';
+import { restartHint } from './train.ts';
 import { mrTrainBlock, trainListLine, trainViewOf } from './trainview.ts';
 
 /** History needs this many samples before an ETA, a "vs usual" or a Δ is shown: fewer is noise. */
@@ -73,6 +75,8 @@ export interface GlTabData {
   grids?: Record<string, GridInput>;
   /** Per project, the train history the watcher cached: the merged cars (beyond.json trainDurations.done) and the cars that left the active train (trainLeft). */
   trainHist?: Record<string, { done: TrainDone[]; left: TrainLeft[] }>;
+  /** gitlab.train: when a car is slow and how many same-job drops make a jam (default: DEFAULT_TRAIN_HEALTH). */
+  trainCfg?: TrainHealthConfig;
   /** REST jobs of the pipelines of the train cars (jobs/<id>.json), by pipeline id: what the train detail draws as stage columns for a car that is not an MR of ours. */
   carJobs?: Record<number, Job[]>;
 }
@@ -147,7 +151,7 @@ export function pipelineAge(p: Pipeline | null, now: number): string {
 
 export type GlItem =
   | { kind: 'header'; label: string; project?: string; pinned?: boolean }
-  | { kind: 'mr'; key: string; m: GlMr }
+  | { kind: 'mr'; key: string; m: GlMr; /** Its car rides behind a running one: "↻ if !301 drops" (train.ts restartHint). */ restart?: string }
   | { kind: 'line'; key: string | null; line: SectionLine; parent?: string; /** A default-branch row's state phrase (masterPhrase). */ phrase?: string }
   | { kind: 'group'; key: string; label: string; count: number; open: boolean };
 
@@ -186,7 +190,11 @@ export function glItems(d: GlTabData, open: readonly string[] = [], now: number 
     const lines = side.filter((l) => projectOf(l) === p);
     const own = mrs.filter((m) => m.mr.projectPath === p);
     for (const l of lines) out.push(lineItem(l));
-    for (const m of own) out.push({ kind: 'mr', key: 'mr:' + m.mr.key, m });
+    const cars = Object.entries(d.trains ?? {}).find(([k]) => k.toLowerCase() === p.toLowerCase())?.[1] ?? [];
+    for (const m of own) {
+      const restart = restartHint(cars, m.mr.iid);
+      out.push({ kind: 'mr', key: 'mr:' + m.mr.key, m, ...(restart ? { restart } : {}) });
+    }
     if (isPinned && lines.length === 0 && own.length === 0) {
       const ref = { kind: 'project' as const, id: p };
       out.push({ kind: 'line', key: refKey(ref), line: { text: 'no open MR · default branch not read yet', dim: true, ref, project: p } });

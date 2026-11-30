@@ -1,6 +1,6 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { DEFAULT_CONFIG, DEFAULT_GITLAB, DEFAULT_PHASES, DEFAULT_UPDATE } from '../config.ts';
+import { DEFAULT_CONFIG, DEFAULT_GITLAB, DEFAULT_PHASES, DEFAULT_TRAIN_HEALTH, DEFAULT_UPDATE } from '../config.ts';
 import { configFile, home } from '../paths.ts';
 import { DASH_DEFAULTS } from './settings.ts';
 
@@ -55,6 +55,8 @@ export const SETTINGS: SettingDef[] = [
     confirmOn: true,
     confirm: 'turn ON gitlab.writeActions? the dashboard may then change merge requests on GitLab (draft, reviewer, label, resolve)',
   }),
+  def('gitlab.train.slowFactor', 'number', DEFAULT_TRAIN_HEALTH.slowFactor, 'a merge-train car running this many times the median car time is flagged slow', { min: 1.1, max: 20, note: 'needs 5 merged cars read; the car\'s card, the track and the TRAINS line say "slow: 31m vs ~14m", the inbox gets one line per car (notifications.sounds.trainSlow: silent unless you name a sound)' }),
+  def('gitlab.train.jamCount', 'int', DEFAULT_TRAIN_HEALTH.jamCount, 'the same job dropping this many cars in a row (or this many + 1 of the last 5 drops) is a train JAM', { min: 2, max: 10, note: 'a red JAM line in the train detail and the TRAINS list, one notification per jam (pipelineFailed sound), o opens the last failing job; a car merging clears it' }),
   def('update.mode', 'enum', DEFAULT_UPDATE.mode, 'look for new switchboard commits on origin/main: notify (header ⬆ + inbox), auto (apply when safe) or off', {
     options: ['notify', 'auto', 'off'], section: 'Updates',
     note: 'auto = git pull --ff-only in the checkout, the test suite, then the copy to the installed copy; only on main with a clean tree and no local commits (else it falls back to notify, saying why). U in the dashboard, sb update by hand',

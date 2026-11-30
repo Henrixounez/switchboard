@@ -129,6 +129,11 @@ export interface TrainLeft {
   at: number;
   lastPipeline: CiStatus;
   pipelineId: number | null;
+  /**
+   * The job that failed on the car's pipeline (first failure, retried attempts and allowed failures left out), recorded from the jobs the
+   * watcher had read when the car left; null: read after it left, nothing had failed; absent: not attributed (yet, or older ledger). Feeds the JAM alert.
+   */
+  failedJob?: { name: string; id: number | null; url: string | null } | null;
 }
 
 /** The head commit of a target branch, read while one of our MRs rides a train or just merged. */

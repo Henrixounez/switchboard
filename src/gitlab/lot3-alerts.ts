@@ -1,4 +1,4 @@
-import { loadConfig, type Config } from '../config.ts';
+import { loadConfig, trainHealthConfig, type Config } from '../config.ts';
 import type { NotifyBackend } from '../notify/backend.ts';
 import { deliver } from '../notify/deliver.ts';
 import type { IconName } from '../notify/icons.ts';
@@ -9,12 +9,13 @@ import { listRecords, logError } from '../state/store.ts';
 import type { HookRecord } from '../state/model.ts';
 import type { TerminalAdapter } from '../terminal/adapter.ts';
 import { eventsAfter, ownerOf, type Owner } from './alerts.ts';
-import { readFleetCache, readFleetEvents } from './cache.ts';
+import { readFleetCache, readFleetEvents, readJobs } from './cache.ts';
 import { readBeyond, readLot3Cursor, readSnoozes, readTodos, takeOnce, updateDropped, writeLot3Cursor } from './lot3-cache.ts';
 import { gitlabProjects, projectFor, type GitlabProject } from './projects.ts';
 import { inQuietHours, inUtcWindow, isSnoozed, mergeCommandArgv, proofTokenDays, reviewNudges, staleMrs, trainEtaSeconds, waitedText } from './rules.ts';
 import { commandLine, fmtDuration, heuristicVerdict } from './session.ts';
 import { refreshTabTitle } from './title-refresh.ts';
+import { jamJobUrl, jamText, projectUrlOf, slowOfCar, trainJam, trainMedian } from './train-health.ts';
 import type { Fleet, FleetEvent, Mr } from './types.ts';
 
 /**
@@ -178,6 +179,28 @@ export async function processLot3Alerts(deps: Lot3Deps): Promise<Lot3Alert[]> {
         if (snoozes[key] && snoozes[key].until !== null && now < snoozes[key].until!) continue;
         if (!takeOnce('review:' + key + ':' + day(now), now)) continue;
         await post({ event: null, kind: 'review', mr: null, owner: null, open: r.todo.url || undefined, title: '!' + String(r.todo.targetIid ?? '?') + ' has waited ' + waitedText(r.waitedMs) + ' for your review', message: r.todo.title + (r.todo.author ? ' · @' + r.todo.author : '') + ' · ' + (r.todo.projectPath.split('/').pop() ?? '') });
+      }
+    }
+    // the merge train's health: a car past slowFactor x the project's median car time (one inbox line per car, silent unless
+    // notifications.sounds.trainSlow names a sound) and a jam, the same job dropping cars (one banner per episode, the pipelineFailed sound)
+    if (!muted) {
+      const th = trainHealthConfig(cfg);
+      const all = readBeyond();
+      for (const [pp, cars] of Object.entries(fleet?.trains ?? {})) {
+        const median = trainMedian(all[pp]?.trainDurations?.secs);
+        for (const car of cars) {
+          const slow = slowOfCar(car, median, th.slowFactor, now);
+          if (!slow || !takeOnce('slow:' + String(car.carId), now)) continue;
+          await post({ event: null, kind: 'train-slow', mr: null, owner: null, open: car.url || undefined, title: (pp.split('/').pop() ?? pp) + ' !' + car.iid + ' is slow on the merge train', message: slow.text + ' · ' + car.title, sound: cfg.notifications.sounds.trainSlow ?? null });
+        }
+      }
+      for (const [pp, b] of Object.entries(all)) {
+        if (!b.trainLeft?.length) continue;
+        const riding = new Set((fleet?.trains?.[pp] ?? []).map((c) => c.iid));
+        const jam = trainJam({ left: b.trainLeft, merged: b.trainDurations?.done ?? [], riding, jamCount: th.jamCount, now, jobsOf: (id) => readJobs(id)?.jobs });
+        if (!jam || !takeOnce('jam:' + pp + ':' + jam.episode, now)) continue;
+        const url = jamJobUrl(jam, projectUrlOf(fleet?.trains?.[pp]?.find((c) => c.url)?.url ?? fleet?.mrs.find((m) => m.projectPath === pp)?.webUrl));
+        await post({ event: null, kind: 'train-jam', mr: null, owner: null, open: url ?? undefined, title: (pp.split('/').pop() ?? pp) + ' ' + jamText(jam), message: 'last: !' + jam.last.iid + ' ' + jam.last.title + (url ? ' · open the failing job' : ''), sound: cfg.notifications.sounds.pipelineFailed });
       }
     }
     for (const p of projects) {

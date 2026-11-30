@@ -658,11 +658,14 @@ export function glDetail(p: GlPeek | null | undefined, w: number, h: number, c: 
 export const MR_ROW_FIXED = ROW_FIXED;
 
 /** One MR line of the GitLab tab, exactly `width` columns: "•▸✗ !227    rebalance the e2e shards…  lint ✓ test 4/12   14m" (the conventional-commit prefix left to the detail). */
-export function mrRowLine(m: GlMr, selected: boolean, width: number, c: Paint, o: { unseen?: boolean; stale?: boolean; now: number }): string {
+export function mrRowLine(m: GlMr, selected: boolean, width: number, c: Paint, o: { unseen?: boolean; stale?: boolean; now: number; restart?: string }): string {
   const { mr } = m;
   const g = mrRowGlyph(mr);
-  // a car on a merge train says so (and where it rides) before its stage strip
-  const strip = sanitize([mr.train ? 'train ' + mr.train.position : '', stageStrip(mr.pipeline)].filter(Boolean).join('  '));
+  // a car on a merge train says so (and where it rides) before its stage strip; behind a running car, the dim restart hint too when the row has the room
+  const stripOf = (hint: string) => sanitize([mr.train ? 'train ' + mr.train.position : '', hint, stageStrip(mr.pipeline)].filter(Boolean).join('  '));
+  const room = width - ROW_FIXED - Math.max(REF_W, strWidth('!' + mr.iid));
+  const withHint = o.restart ? stripOf(o.restart) : '';
+  const strip = withHint && room - strWidth(withHint) - 2 >= 16 ? withHint : stripOf('');
   return alignedRow({
     dot: o.unseen ? c('1;36', '•') : ' ', cursor: selected ? c('1;36', '▸') : ' ', glyph: c(o.stale ? '90' : STATUS_CODE[g.glyph] ?? TONE_CODE[g.tone], g.glyph),
     ref: '!' + mr.iid, mid: mrListTitle(mr.title), midPaint: selected ? (s) => c('1', s) : undefined,
@@ -701,7 +704,7 @@ function glTabLines(items: GlItem[], ui: UiState, width: number, c: Paint, o: { 
       if (isSel) sel = lines.length;
       lines.push(headingLine(it.label, !!it.pinned, width, c));
     }
-    else if (it.kind === 'mr') lines.push(mrRowLine(it.m, isSel, width, c, { unseen: isUnseenGl(o.known, { key: it.key, sig: mrSig(it.m.mr) }), stale: o.stale, now: o.now }));
+    else if (it.kind === 'mr') lines.push(mrRowLine(it.m, isSel, width, c, { unseen: isUnseenGl(o.known, { key: it.key, sig: mrSig(it.m.mr) }), stale: o.stale, now: o.now, ...(it.restart ? { restart: it.restart } : {}) }));
     else if (it.kind === 'group') lines.push(padW(truncateVisible('  ' + mark + ' ' + c('1;90', it.label + ' (' + it.count + ')') + c('90', it.open ? '  ← fold' : '  → open'), width), width));
     else if (it.line.master) lines.push(masterRowLine(it.line, it.phrase ?? '', isSel, width, c, { stale: o.stale, now: o.now }));
     else {
@@ -849,7 +852,7 @@ function pickerPane(ui: UiState, ctx: DashCtx, w: number, h: number, c: Paint): 
  */
 const INBOX_GLYPH: Record<string, { g: string; code: string }> = {
   'needs-you': { g: '✋', code: '33' }, escalation: { g: '✋', code: '1;33' }, done: { g: '✓', code: '32' }, failed: { g: '✗', code: '31' },
-  'ci-failed': { g: '✗', code: '31' }, 'release-failed': { g: '✗', code: '31' }, 'train-dropped': { g: '✗', code: '31' },
+  'ci-failed': { g: '✗', code: '31' }, 'release-failed': { g: '✗', code: '31' }, 'train-dropped': { g: '✗', code: '31' }, 'train-jam': { g: '✗', code: '1;31' }, 'train-slow': { g: '⏱', code: '33' },
   merged: { g: '✓', code: '32' }, release: { g: '🚀', code: '32' }, review: { g: '👀', code: '36' }, todo: { g: '•', code: '36' }, update: { g: '⬆', code: '36' },
 };
 

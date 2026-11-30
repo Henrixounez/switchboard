@@ -8,9 +8,11 @@ import {
 } from './cache.ts';
 import { classifyJob, type RunCmd } from './classifier.ts';
 import type { ApiResult, GlabDeps } from './glab.ts';
+import { patchBeyond, readBeyond } from './lot3-cache.ts';
 import { projectFor, type GitlabProject } from './projects.ts';
 import { failedJobs, isActive } from './session.ts';
 import { readReleaseState } from './release-watch.ts';
+import { fillFailedJobs, failedJobOf } from './train-health.ts';
 import type { Fleet, FleetEvent, Mr } from './types.ts';
 
 /** What lot 2 adds to the poller: the project configs and how the classifier runs (replaced in tests). */
@@ -28,6 +30,8 @@ const CHILD_ACTIVE_MAX_AGE = 2 * 60_000;
 const CHILD_RETRY_MS = 5 * 60_000;
 /** A running train car's pipeline jobs are read again at most this often. */
 const CAR_ACTIVE_MAX_AGE = 60_000;
+/** A car that left the train gets its failing job attributed (JAM alert) for this long after it left. */
+const LEFT_ATTRIBUTE_MAX_AGE = 2 * 3600_000;
 const childTried = new Map<number, number>();
 /** Job dependencies (needs): one GraphQL read per pipeline id; a failed read waits NEEDS_RETRY_MS. */
 const NEEDS_RETRY_MS = 5 * 60_000;
@@ -275,5 +279,30 @@ export async function afterFleet(o: { glab: GlabDeps; now: number; prev: Fleet |
       else childTried.set(id, now);
     }
   }
+
+  // 9b. a car that left the train and was not merged: the job that failed on its pipeline, noted in the departure ledger for the JAM alert.
+  //     The jobs already read settle most; else one read (it shares the two a tick above, a failed read waits CHILD_RETRY_MS).
+  try {
+    for (const [pp, b] of Object.entries(readBeyond())) {
+      const pending = (b.trainLeft ?? []).filter((l) => l.failedJob === undefined && l.pipelineId !== null && l.lastPipeline !== 'success' && now - l.at < LEFT_ATTRIBUTE_MAX_AGE);
+      for (const l of pending) {
+        const id = l.pipelineId!;
+        const held = readJobs(id);
+        if ((held && (failedJobOf(held.jobs) || held.fetchedAt >= l.at)) || carReads >= 2 || now - (childTried.get(id) ?? -Infinity) < CHILD_RETRY_MS) continue;
+        carReads++;
+        const r = await fetchPipelineJobs(pp, id, glab);
+        if (r.value) {
+          childTried.delete(id);
+          writeJobs({ fetchedAt: now, pipelineId: id, jobs: r.value });
+        } else if (stop(r.result)) return r.result;
+        else childTried.set(id, now);
+      }
+      if (pending.length) {
+        const cur = readBeyond()[pp]?.trainLeft ?? [];
+        const next = fillFailedJobs(cur, (id) => readJobs(id), true);
+        if (next !== cur) patchBeyond(pp, { trainLeft: next });
+      }
+    }
+  } catch (e) { logError('train-left-jobs', e); }
   return null;
 }

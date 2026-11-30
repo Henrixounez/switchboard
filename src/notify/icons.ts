@@ -21,6 +21,7 @@ export function iconForKind(kind: string): IconName | null {
     case 'ci-failed':
     case 'release-failed':
     case 'train-dropped':
+    case 'train-jam':
       return 'pipeline-failed';
     // a release event is staging unless the caller says production (PostArgs icon)
     case 'release':

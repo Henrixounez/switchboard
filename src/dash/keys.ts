@@ -728,7 +728,7 @@ function glLeft(ui: UiState, ctx: DashCtx): Reduced {
     const prev = ui.glGraph && ctx.tree?.grid?.length ? gridMove(ctx.tree.grid, cur, 'left') : null;
     if (prev) return { ui: { ...ui, glTree: prev }, action: null };
     // a merge train's columns: ← from the first one goes back to the car they belong to
-    if (ctx.tree?.back && cur && cur !== ctx.tree.back && !cur.startsWith('car:') && !cur.startsWith('rdy:')) return { ui: { ...ui, glTree: ctx.tree.back }, action: null };
+    if (ctx.tree?.back && cur && cur !== ctx.tree.back && !cur.startsWith('car:') && !cur.startsWith('rdy:') && !cur.startsWith('jam:')) return { ui: { ...ui, glTree: ctx.tree.back }, action: null };
     return { ui: { ...ui, focus: 'list' }, action: null };
   }
   const t = ctx.gl.find((x) => x.key === ui.glSel);

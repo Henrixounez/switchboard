@@ -1,5 +1,5 @@
 import { statSync } from 'node:fs';
-import { loadConfig, phaseConfigFor, type Config } from '../config.ts';
+import { loadConfig, phaseConfigFor, trainHealthConfig, type Config } from '../config.ts';
 import { setSessionPhase } from '../phase-cli.ts';
 import { renameSession, suggestForSession } from '../rename-run.ts';
 import { ttyOf } from '../proc.ts';
@@ -422,7 +422,7 @@ export function glTabData(cfg: Config, sessions: Session[], ci: Map<string, CiEn
     const carJobs: NonNullable<GlTabData['carJobs']> = {};
     for (const cars of Object.values(fc?.fleet?.trains ?? {})) for (const car of cars) if (car.pipelineId !== null) { const j = readJobs(car.pipelineId)?.jobs; if (j) carJobs[car.pipelineId] = j; }
     for (const h of Object.values(trainHist)) for (const l of h.left) if (l.pipelineId !== null && !carJobs[l.pipelineId]) { const j = readJobs(l.pipelineId)?.jobs; if (j) carJobs[l.pipelineId] = j; }
-    return { mrs, lines, counts: { reviews, todos: groups.others.length }, history, masterReports, pinned, lanes, trains: fc?.fleet?.trains ?? {}, grids, trainHist, carJobs };
+    return { mrs, lines, counts: { reviews, todos: groups.others.length }, history, masterReports, pinned, lanes, trains: fc?.fleet?.trains ?? {}, grids, trainHist, carJobs, trainCfg: trainHealthConfig(cfg) };
   } catch {
     return null;
   }
