@@ -77,6 +77,11 @@ function needsFromNotification(p: Record<string, any>): Reason | null {
   }
 }
 
+/** A hook payload from inside a sub-agent: it names its agent, or runs in an Agent-tool worktree. */
+export function isSubagentCwd(p: Record<string, any>): boolean {
+  return typeof p.agent_id === 'string' || (typeof p.cwd === 'string' && /\/\.claude\/worktrees\/agent-[0-9a-f]+(\/|$)/.test(p.cwd));
+}
+
 /**
  * Pure transition: previous record (or null) + one hook event -> next record.
  * Never mutates `prev`. Unknown events only refresh lastEvent/lastEventAt.
@@ -84,7 +89,9 @@ function needsFromNotification(p: Record<string, any>): Reason | null {
 export function applyEvent(prev: HookRecord | null, ev: HookEvent): HookRecord {
   const p = ev.payload;
   const rec: HookRecord = prev ? { ...prev, workerIds: [...prev.workerIds] } : blankRecord(ev);
-  if (typeof p.cwd === 'string' && p.cwd) rec.cwd = p.cwd;
+  // a sub-agent's events arrive under the parent session id with the sub-agent's cwd (an isolated worker runs in .claude/worktrees/agent-…):
+  // they must not move the session's folder (its name, branch, project and the late auto-name all follow it)
+  if (typeof p.cwd === 'string' && p.cwd && !isSubagentCwd(p)) rec.cwd = p.cwd;
   if (typeof p.transcript_path === 'string') rec.transcriptPath = p.transcript_path;
   if (typeof p.session_title === 'string' && p.session_title) rec.name = p.session_title;
   rec.lastEvent = ev.name;
