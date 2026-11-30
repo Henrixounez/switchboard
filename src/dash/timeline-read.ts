@@ -7,6 +7,18 @@ import { readBeyond, readMerged } from '../gitlab/lot3-cache.ts';
 import { eventsFile } from '../paths.ts';
 import { timelineData, type TimelineData } from './timeline.ts';
 import { readShips } from './shipping-store.ts';
+import { titleFromTail, transcriptFor } from '../history/restore.ts';
+
+/** An ended session is no longer in the live list: its name is the title its transcript carries (read once per session, a miss too). */
+const titleCache = new Map<string, string | null>();
+function transcriptTitle(id: string, cwd: string): string | null {
+  if (!titleCache.has(id)) {
+    let t: string | null = null;
+    try { const p = transcriptFor(id, cwd); t = p ? titleFromTail(p) : null; } catch { /* no transcript */ }
+    titleCache.set(id, t);
+  }
+  return titleCache.get(id) ?? null;
+}
 
 let evCache: { key: string; events: ReportEvent[] } | null = null;
 let dataCache: { key: string; data: TimelineData } | null = null;
@@ -26,7 +38,7 @@ export function readTimeline(i: { now: number; seq: number; sessions: Array<{ id
   try { merged = readMerged(); } catch { /* none */ }
   try { beyond = readBeyond(); } catch { /* none */ }
   const master = Object.fromEntries(Object.entries(beyond).flatMap(([p, b]) => (b.master?.pipelines?.length ? [[p, b.master.pipelines] as const] : [])));
-  const data = timelineData({ events: evCache.events, now: i.now, sessions: i.sessions, links: i.links, fleet: fleet?.fleet?.mrs ?? [], merged, master, ships });
+  const data = timelineData({ events: evCache.events, now: i.now, sessions: i.sessions, links: i.links, fleet: fleet?.fleet?.mrs ?? [], merged, master, ships, titleOf: transcriptTitle });
   dataCache = { key: dk, data };
   return data;
 }

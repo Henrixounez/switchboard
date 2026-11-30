@@ -74,6 +74,12 @@ test('zoom windows: the day from the hour of the first activity to the next hour
   assert.equal(panEnd('day', null, NOW, -1), null);
 });
 
+test('timelineData: an ended session with no live record is named by its transcript title (titleOf), else by its directory', () => {
+  const events = [ev(at(8), 's-gone', 'UserPromptSubmit', 'working'), ev(at(9), 's-gone', 'SessionEnd', 'ended'), ev(at(8), 's-none', 'UserPromptSubmit', 'working'), ev(at(9), 's-none', 'SessionEnd', 'ended')];
+  const d = timelineData({ events, now: NOW, sessions: [], links: foldLinks([]), fleet: [], merged: {}, master: {}, titleOf: (id) => (id === 's-gone' ? 'Feat - Tests Refactor' : null) });
+  assert.deepEqual(d.lanes.map((l) => l.label).sort(), ['Feat - Tests Refactor', 's-none (unnamed)'].sort());
+});
+
 test('timelineData: one lane per session active today (numbered when listed), its state carried in from before midnight, its MRs from the ledger', () => {
   const events = [ev(DAY - 2 * H, 's-old', 'Stop', 'done'), ev(DAY - 30 * M, 's-tests', 'UserPromptSubmit', 'working'), ev(at(8), 's-tests', 'Stop', 'done'), ...FEES];
   const links = foldLinks([{ session: 's-tests', project: 'lokki-app/lokki-caisse', iid: 227, source: 'created', at: at(10) }]);

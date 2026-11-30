@@ -340,7 +340,7 @@ export function timelineLines(d: TimelineData, o: TimelineOpts): string[] {
 }
 
 /** Pure: the timeline's data from the caches: today's events, the link ledger, the fleet's trains, merged.json, the default-branch pipelines. */
-export function timelineData(i: { events: ReportEvent[]; now: number; sessions: Array<{ id: string; number: number; title: string; name?: string | null }>; links: LinkIndex; fleet: Mr[]; merged: Record<string, MergedEntry>; master: Record<string, PipelineRef[]>; ships?: ShipRecord[] }): TimelineData {
+export function timelineData(i: { events: ReportEvent[]; now: number; /** The name of a session that has no live record (an ended one): its transcript's title. */ titleOf?: (id: string, cwd: string) => string | null; sessions: Array<{ id: string; number: number; title: string; name?: string | null }>; links: LinkIndex; fleet: Mr[]; merged: Record<string, MergedEntry>; master: Record<string, PipelineRef[]>; ships?: ShipRecord[] }): TimelineData {
   const dayStart = dayStartOf(i.now);
   const today = new Set(i.events.filter((e) => e.t >= dayStart && e.t <= i.now).map((e) => e.session));
   const byId = new Map(i.sessions.map((s) => [s.id, s] as const));
@@ -353,7 +353,9 @@ export function timelineData(i: { events: ReportEvent[]; now: number; sessions: 
     const s = byId.get(id);
     const dir = (last.get(id)?.cwd ?? '').split('/').filter(Boolean).pop() ?? id.slice(0, 8);
     // an unnamed session says so (its title is then just the directory); one with no session record is shown by its directory
-    const label = s ? s.title + (s.name === null ? ' (unnamed)' : '') : dir + ' (unnamed)';
+    const cwd = last.get(id)?.cwd ?? '';
+    const ended = (cwd ? i.titleOf?.(id, cwd) : null) ?? null;
+    const label = s ? s.title + (s.name === null ? ' (unnamed)' : '') : ended ?? dir + ' (unnamed)';
     return { id, label, endedAt: endedAt(id) };
   });
   const events = i.events.filter((e) => today.has(e.session) && e.t <= i.now).sort((a, b) => a.t - b.t);
