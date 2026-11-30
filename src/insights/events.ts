@@ -43,7 +43,14 @@ export function spansOfSession(list: ReportEvent[], now: number): Span[] {
       if (cut < to) out.push({ from: cut, to, state: 'other' });
     } else out.push({ from: e.t, to, state: 'other' });
   }
-  return out;
+  // contiguous spans of one state are one stretch (a wait that several hook events re-announce is one wait)
+  const merged: Span[] = [];
+  for (const s of out) {
+    const last = merged[merged.length - 1];
+    if (last && last.state === s.state && last.to === s.from) last.to = s.to;
+    else merged.push({ ...s });
+  }
+  return merged;
 }
 
 /** Pure: the spans of every session. */

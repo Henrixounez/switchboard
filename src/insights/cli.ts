@@ -1,5 +1,6 @@
 /** `sb insights [--view heatmap|leadtime|ci|cost|swimlane|releases] [--days N] [--cols N] [--mode working|waiting] [--sel N] [--refresh]`: the Insights tab as text, from the caches. */
 import { loadConfig } from '../config.ts';
+import { stripSgr } from '../dash/text.ts';
 import { foldLinks, readLinks } from '../gitlab/links.ts';
 import { gitlabProjects } from '../gitlab/projects.ts';
 import { insightsFrame, periodOf, readInsights } from './index.ts';
@@ -40,7 +41,7 @@ export async function runInsights(args: string[]): Promise<number> {
     const data = readInsights(view, { now, days: periodOf(view, u.days), sessions: [], links, pinned, cfg });
     const f = insightsFrame(data, u, { w: cols, h: 1000, now, c });
     if (!v) console.log(c('1', '== ' + (VIEWS.find((x) => x.id === view)?.label ?? view) + ' =='));
-    console.log(f.lines.slice(1).join('\n'));
+    console.log((color ? f.lines.slice(1) : f.lines.slice(1).map(stripSgr)).join('\n'));
     if (!v) console.log('');
   }
   return 0;
