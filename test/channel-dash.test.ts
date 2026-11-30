@@ -6,7 +6,7 @@ import { DASH_DEFAULTS } from '../src/dash/settings.ts';
 import { initialUi, itemKeys, reduceDash, type DashCtx, type Key, type UiState } from '../src/dash/keys.ts';
 import { detailPane, layoutFrame } from '../src/dash/layout.ts';
 import { buildFrame } from '../src/dash/cockpit.ts';
-import { channelRequest, REQUEST_SLACK_MS } from '../src/dash/channel.ts';
+import { canReply, channelLive, channelRequest, REQUEST_SLACK_MS } from '../src/dash/channel.ts';
 import type { ChannelInfo, ChannelPending } from '../src/channel/state.ts';
 
 const NOW = 1_795_700_000_000;
@@ -21,7 +21,7 @@ function sess(n: number, state: Session['state'], extra: Partial<Session> = {}):
 }
 /** Same shape the server writes; the request fields are the documented permission_request params. */
 const pending = (id = 'abcde', at = NOW - 50_000): ChannelPending => ({ request_id: id, tool_name: 'Bash', description: 'List the files', input_preview: '{"command":"ls -la"}', at });
-const chan = (p: ChannelPending | null): ChannelInfo => ({ v: 1, serverPid: 9, claudePid: 101, sessionId: 'id-1', sock: '/tmp/x.sock', startedAt: NOW - 3600_000, connected: true, pending: p });
+const chan = (p: ChannelPending | null, proven = true): ChannelInfo => ({ v: 1, serverPid: 9, claudePid: 101, sessionId: 'id-1', sock: '/tmp/x.sock', startedAt: NOW - 3600_000, connected: true, provenAt: proven ? NOW - 3000_000 : null, pending: p });
 const row = (s: Session, channel: ChannelInfo | null): DashRow => buildRow(s, { sl: null, cost: null, info: null, pinned: false, archived: false, settings: DASH_DEFAULTS, now: NOW, channel });
 const ctxOf = (rows: DashRow[]): DashCtx => ({ order: rows, nav: rows.map((r) => r.s.id), visible: rows, gl: [], queue: [] });
 const ch = (c: string): Key => ({ t: 'char', ch: c });
@@ -100,4 +100,24 @@ test('channel view: the Wants block shows the request and the confirm line only 
   const { av, ctx } = buildFrame([r], undefined, { ...ui(), tab: 'agents' }, NOW, null);
   const frame = layoutFrame({ items: av.items, quota: { five: null, seven: null }, warning: null, quiet: false, now: NOW, peek: [], hiddenArchived: 0, ctx }, ui(), { cols: 120, rows: 20 }, false).lines.join('\n');
   assert.match(frame, /⌁ S1/);
+});
+test('unproven channel (the server runs, Claude Code never delivered: an org policy can block channels): no mark, no a / d / r, the state line says so', () => {
+  const r = row(sess(1, 'needs-you'), chan(null, false));
+  const ctx = ctxOf([r]);
+  assert.equal(channelLive(r), false);
+  assert.equal(canReply(r), false);
+  assert.equal(reduceDash(ui({ focus: 'detail' }), ch('r'), ctx, NOW).ui.prompt, null, 'r offers nothing');
+  assert.equal(reduceDash(ui({ focus: 'detail' }), ch('a'), ctx, NOW).action, null);
+  assert.deepEqual(itemKeys(ui({ focus: 'detail' }), ctx).map((k) => k.key), []);
+  const pane = detailPane(r, [], 90, 20, plain, { focused: true }).join('\n');
+  assert.match(pane, /channel loaded, not confirmed \(org policy may block it\)/);
+  assert.doesNotMatch(pane, /⌁|r reply/);
+  const { av, ctx: c2 } = buildFrame([r], undefined, { ...ui(), tab: 'agents' }, NOW, null);
+  const frame = layoutFrame({ items: av.items, quota: { five: null, seven: null }, warning: null, quiet: false, now: NOW, peek: [], hiddenArchived: 0, ctx: c2 }, ui(), { cols: 120, rows: 20 }, false).lines.join('\n');
+  assert.doesNotMatch(frame, /⌁/, 'no mark in the list');
+  // the same session once Claude Code delivered a request: marked, answerable
+  const live = row(sess(1, 'needs-you'), chan(null, true));
+  assert.equal(channelLive(live), true);
+  assert.equal(reduceDash(ui({ focus: 'detail' }), ch('r'), ctxOf([live]), NOW).ui.prompt?.kind, 'reply');
+  assert.match(detailPane(live, [], 90, 20, plain, { focused: true }).join('\n'), /⌁ channel/);
 });

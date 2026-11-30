@@ -40,7 +40,7 @@ import { unreadCount, type InboxEntry } from '../notify/inbox.ts';
 function laneOf(d: GlTabData, l: SectionLine): LaneView | null {
   return l.ref && (l.ref.kind === 'master' || l.ref.kind === 'project') ? d.lanes?.[l.ref.id] ?? null : null;
 }
-import { CHANNEL_MARK, canReply, channelRequest } from './channel.ts';
+import { CHANNEL_MARK, CHANNEL_UNCONFIRMED, canReply, channelLive, channelRequest } from './channel.ts';
 
 /** GitLab facts for the header; null when the module is off. */
 export interface GlHealth {
@@ -323,7 +323,7 @@ export function glyphCell(g: string): string {
 
 /** The list's title: the session's name without its leading emoji (the phase emoji has its own cell in the row). */
 export function listTitle(r: DashRow): string {
-  return (r.pinned ? '★ ' : '') + (r.channel ? CHANNEL_MARK + ' ' : '') + stripLeadingEmoji(r.s.title);
+  return (r.pinned ? '★ ' : '') + (channelLive(r) ? CHANNEL_MARK + ' ' : '') + stripLeadingEmoji(r.s.title);
 }
 
 /**
@@ -549,7 +549,7 @@ export function detailPane(r: DashRow | null, peek: PeekItem[], w: number, h: nu
   const L = (t: string) => ' ' + t;
   const head: string[] = [];
   const phase = s.phase ? s.phase.emoji + ' ' + s.phase.id : null;
-  const stateBits = [c(GLYPH_CODE[s.state] ?? '', listGlyph(s) + ' ' + s.state), phase, formatAge(s.ageMs), s.project, r.channel ? c('36', CHANNEL_MARK + ' channel') : null].filter(Boolean).join(c('90', ' · '));
+  const stateBits = [c(GLYPH_CODE[s.state] ?? '', listGlyph(s) + ' ' + s.state), phase, formatAge(s.ageMs), s.project, r.channel ? (channelLive(r) ? c('36', CHANNEL_MARK + ' channel') : c('90', CHANNEL_UNCONFIRMED)) : null].filter(Boolean).join(c('90', ' · '));
   head.push(L(c('1', clipW((s.state === 'ended' ? '' : s.number + ' ') + displayTitle(s), tw))));
   head.push(L(truncateVisible(stateBits, tw)));
   const rs = o.resume;

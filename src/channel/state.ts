@@ -39,6 +39,12 @@ export interface ChannelInfo {
   startedAt: number;
   /** The MCP handshake finished: Claude Code talks to this server. */
   connected: boolean;
+  /**
+   * Epoch ms Claude Code first delivered something over this channel (a permission_request): the proof it really delivers. The
+   * handshake alone proves nothing: an org that blocks channels (channelsEnabled off) still starts the server and finishes it,
+   * and then no prompt and no message ever arrives. Absent (older servers) or null until then.
+   */
+  provenAt?: number | null;
   /** The permission prompt waiting for an answer, as relayed by Claude Code. */
   pending: ChannelPending | null;
   /** How the last request ended: a verdict sent from here, or 'local' (the session stopped waiting: answered in the terminal). */
@@ -77,6 +83,11 @@ export function readChannels(alive: (pid: number) => boolean = pidAlive): Channe
     out.push(c);
   }
   return out;
+}
+
+/** The channel is proven live: Claude Code delivered at least one request to it (a request waiting or answered counts, for servers older than provenAt). */
+export function channelProven(ch: Pick<ChannelInfo, 'provenAt' | 'pending' | 'last'> | null | undefined): boolean {
+  return !!ch && (ch.provenAt != null || ch.pending != null || ch.last != null);
 }
 
 /** The live channel of a session: matched by session id, else (before the server learnt it) by the claude pid. */

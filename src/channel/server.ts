@@ -82,7 +82,7 @@ export class ChannelCore {
     this.save = save;
     this.deps = deps;
     const pid = deps.pid ?? process.pid;
-    this.info = { v: 1, serverPid: pid, claudePid: null, sessionId: null, sock, startedAt: this.now(), connected: false, pending: null, last: null };
+    this.info = { v: 1, serverPid: pid, claudePid: null, sessionId: null, sock, startedAt: this.now(), connected: false, provenAt: null, pending: null, last: null };
   }
 
   private now(): number { return (this.deps.now ?? Date.now)(); }
@@ -138,6 +138,8 @@ export class ChannelCore {
       const req: PermissionRequest = { request_id: p.request_id, tool_name: p.tool_name, description: p.description, input_preview: p.input_preview };
       // a new prompt replaces the one before it: Claude Code shows one dialog at a time
       this.info.pending = { ...req, at: this.now() };
+      // Claude Code delivered something: the channel is proven live (the handshake alone is not, an org policy can block delivery)
+      this.info.provenAt ??= this.now();
       this.refresh();
       this.persist();
     }

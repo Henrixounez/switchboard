@@ -1,4 +1,4 @@
-import type { ChannelPending } from '../channel/state.ts';
+import { channelProven, type ChannelPending } from '../channel/state.ts';
 import type { DashRow } from './view.ts';
 
 /**
@@ -16,10 +16,21 @@ export function channelRequest(r: DashRow | null | undefined): ChannelPending | 
   return p.at >= r.s.since - REQUEST_SLACK_MS ? p : null;
 }
 
-/** r (reply) is offered on a needs-you session with a live channel. */
-export function canReply(r: DashRow | null | undefined): boolean {
-  return !!r?.channel && r.s.state === 'needs-you';
+/**
+ * The row's channel is proven live: Claude Code delivered at least one permission request to it. A server that only started (the
+ * handshake) proves nothing: an org that blocks channels runs it all the same and nothing is ever delivered.
+ */
+export function channelLive(r: DashRow | null | undefined): boolean {
+  return channelProven(r?.channel);
 }
 
-/** The marker of a session with a live channel (list title and state line). */
+/** r (reply) is offered on a needs-you session whose channel is proven live. */
+export function canReply(r: DashRow | null | undefined): boolean {
+  return channelLive(r) && r!.s.state === 'needs-you';
+}
+
+/** The marker of a session whose channel is proven live (list title and state line); nothing for one that is only loaded. */
 export const CHANNEL_MARK = '⌁';
+
+/** The state line's words for a channel that is loaded but never delivered anything. */
+export const CHANNEL_UNCONFIRMED = 'channel loaded, not confirmed (org policy may block it)';

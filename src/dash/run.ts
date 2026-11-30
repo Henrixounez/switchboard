@@ -72,7 +72,7 @@ import { gridInputs } from './jobgrid.ts';
 import { ensureWatcher } from '../notify/watch.ts';
 import { gitlabEnabled } from '../gitlab/poller.ts';
 import { runAction } from '../project/actions.ts';
-import { channelFor, readChannels, type ChannelInfo } from '../channel/state.ts';
+import { channelFor, channelProven, readChannels, type ChannelInfo } from '../channel/state.ts';
 import { briefViaChannel, channelCall } from '../channel/client.ts';
 
 /** Everything the dashboard reads each refresh. One instance lives for the whole run. */
@@ -249,10 +249,11 @@ export class Collector {
     this.rows = this.rows.map((r) => (r.links?.length ? { ...r, ship: this.shipsOf(r.links, now, src) } : r));
   }
 
-  /** The live channel of a session, read now (not from the last refresh). */
+  /** The channel of a session proven live (Claude Code delivered a request to it), read now (not from the last refresh): a channel an org policy blocks is never used. */
   channelOf(id: string): ChannelInfo | null {
     const s = this.sessions.find((x) => x.id === id);
-    return s ? channelFor(s, readChannels()) : null;
+    const ch = s ? channelFor(s, readChannels()) : null;
+    return channelProven(ch) ? ch : null;
   }
 }
 

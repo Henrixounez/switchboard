@@ -8,7 +8,7 @@ import { PassThrough } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { ChannelCore, INSTRUCTIONS, LATEST_PROTOCOL, RESOLVED_GRACE_MS, startChannel, type ChannelDeps } from '../src/channel/server.ts';
 import { briefViaChannel, channelCall } from '../src/channel/client.ts';
-import { channelFile, channelFor, channelSock, readChannels, type ChannelInfo } from '../src/channel/state.ts';
+import { channelFile, channelFor, channelProven, channelSock, readChannels, type ChannelInfo } from '../src/channel/state.ts';
 import { runChannelInstall, FISH_ALIAS, mcpEntry } from '../src/channel/install.ts';
 import { appDir } from '../src/install/app.ts';
 
@@ -91,8 +91,11 @@ test('channel: a permission_request is recorded with its session; the verdict fo
   assert.equal(h.info().connected, true);
   assert.equal(h.info().sessionId, 'sess-1');
   assert.equal(h.info().claudePid, 4242);
+  assert.equal(h.info().provenAt, null, 'the handshake alone proves nothing: an org that blocks channels still runs the server');
   h.send({ jsonrpc: '2.0', method: 'notifications/claude/channel/permission_request', params: REQ });
   await h.settle();
+  assert.equal(typeof h.info().provenAt, 'number', 'the first permission_request proves Claude Code delivers over this channel');
+  assert.ok(channelProven(h.info()));
   const p = h.info().pending!;
   assert.deepEqual({ request_id: p.request_id, tool_name: p.tool_name, description: p.description, input_preview: p.input_preview }, REQ);
   assert.equal(typeof p.at, 'number');
@@ -169,6 +172,16 @@ test('channel: a request the session stopped waiting on (answered in the termina
   assert.equal(core.info.pending, null);
   assert.equal(core.info.last?.behavior, 'local');
   assert.equal(out.length, 0, 'nothing is ever answered by itself');
+});
+
+test('channel: proven = a request was delivered (provenAt, or a pending / answered one for servers older than provenAt); a connected server alone is not', () => {
+  const base = { v: 1 as const, serverPid: 1, claudePid: 2, sessionId: 's', sock: '/s', startedAt: 0, connected: true };
+  assert.equal(channelProven({ ...base, pending: null }), false);
+  assert.equal(channelProven({ ...base, pending: null, provenAt: null }), false);
+  assert.equal(channelProven({ ...base, pending: null, provenAt: 5 }), true);
+  assert.equal(channelProven({ ...base, pending: { request_id: 'abcde', tool_name: 'Bash', description: 'd', input_preview: 'p', at: 1 } }), true);
+  assert.equal(channelProven({ ...base, pending: null, last: { request_id: 'abcde', behavior: 'local', at: 1 } }), true);
+  assert.equal(channelProven(null), false);
 });
 
 test('channel: readChannels skips dead servers; channelFor matches the session id, else the claude pid', { timeout: 15_000 }, () => {
