@@ -145,7 +145,8 @@ test('board keys: ↑↓ move, enter goes to the session tab, → its Agents det
   const t2 = press(w, t1, { t: 'tab' }).ui;
   const t3 = press(w, t2, { t: 'tab' }).ui;
   const t4 = press(w, t3, { t: 'tab' }).ui;
-  assert.deepEqual([t1.tab, t2.tab, t3.tab, t4.tab], ['agents', 'gitlab', 'day', 'board']);
+  const t5 = press(w, t4, { t: 'tab' }).ui;
+  assert.deepEqual([t1.tab, t2.tab, t3.tab, t4.tab, t5.tab], ['agents', 'gitlab', 'day', 'insights', 'board']);
   assert.deepEqual(itemKeys(ui, frame(w, ui)).map((k) => k.key), ['enter', '→', 'm']);
 });
 
@@ -182,7 +183,8 @@ test('landing tab: dashboard.landingTab picks the first tab (agents by default, 
   assert.equal(dashSettings(undefined).landingTab, 'agents');
   assert.equal(dashSettings({ dashboard: { landingTab: 'board' } } as never).landingTab, 'board');
   assert.equal(dashSettings({ dashboard: { landingTab: 'nope' } } as never).landingTab, 'agents');
-  assert.deepEqual(SETTINGS.find((s) => s.id === 'dashboard.landingTab')?.options, ['agents', 'board', 'gitlab', 'day']);
+  assert.deepEqual(SETTINGS.find((s) => s.id === 'dashboard.landingTab')?.options, ['agents', 'board', 'gitlab', 'day', 'insights']);
+  assert.equal(dashSettings({ dashboard: { landingTab: 'insights' } } as never).landingTab, 'insights');
 });
 
 /* ---------- the ACTIONS panel (actions-panel.ts) ---------- */

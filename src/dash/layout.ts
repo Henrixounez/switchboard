@@ -33,6 +33,8 @@ import { boardLines } from './board.ts';
 import { boardAs } from './board-keys.ts';
 import { timelineLines, type TimelineData } from './timeline.ts';
 import { dayLines, type Recap } from './recap.ts';
+import { insightsFrame } from '../insights/index.ts';
+import { INSIGHTS_DEFAULT } from '../insights/types.ts';
 import { PANEL_MAX_ROWS, PANEL_MIN_ROWS, panelEntries, type PanelEntry } from './actions-panel.ts';
 import { inboxCursor, type Toast } from './keys.ts';
 import { unreadCount, type InboxEntry } from '../notify/inbox.ts';
@@ -92,6 +94,8 @@ export interface LayoutInput {
   timeline?: TimelineData | null;
   /** The Day tab's end-of-day recap (recap.ts), read by the runner while the tab is shown. */
   recap?: Recap | null;
+  /** The Insights tab's data for its shown sub-view (readInsights), read by the runner; null before the first read. */
+  insights?: unknown;
   /** dashboard.actionsPanel: the ACTIONS panel under the list when it leaves room (default on). */
   actionsPanel?: boolean;
 }
@@ -1106,7 +1110,7 @@ export function layoutFrame(inp: LayoutInput, ui: UiState, size: Size, color = t
   const top: string[] = [headerLine({ rows: allRows, queue: queue.length, pending: !!inp.pending, health, quota: inp.quota, now: inp.now, unread: unreadCount(ctx.inbox ?? []) }, cols, c)];
   if (inp.warning) top.push(' ' + c('33', inp.warning));
   if (ui.toast && inp.now < ui.toast.until && !ui.inbox) top.push(toastLine(ui.toast, cols, c));
-  const tabNames: Array<{ tab: Tab; text: string }> = [{ tab: 'board', text: 'Board' }, { tab: 'agents', text: 'Agents' }, { tab: 'gitlab', text: 'GitLab' }, { tab: 'day', text: 'Day' }];
+  const tabNames: Array<{ tab: Tab; text: string }> = [{ tab: 'board', text: 'Board' }, { tab: 'agents', text: 'Agents' }, { tab: 'gitlab', text: 'GitLab' }, { tab: 'day', text: 'Day' }, { tab: 'insights', text: 'Insights' }];
   const tabPos: Geometry['tabs'] = [];
   let tabsText = '';
   let tx = 1;
@@ -1124,7 +1128,7 @@ export function layoutFrame(inp: LayoutInput, ui: UiState, size: Size, color = t
   const footer = [footerLine(ui, ctx, cols, c)];
   const h = Math.max(1, rows - top.length - footer.length);
   // the Board and the Day tab are full width
-  const split = cols >= SPLIT_MIN_COLS && ui.tab !== 'board' && ui.tab !== 'day';
+  const split = cols >= SPLIT_MIN_COLS && ui.tab !== 'board' && ui.tab !== 'day' && ui.tab !== 'insights';
   const glTab = inp.glTab ?? null;
   const lw = split ? listWidth(cols, listNeed(ui.tab as 'agents' | 'gitlab', inp.items, inp.gitlab, glTab?.items), ui.tab === 'gitlab' && glTab ? GL_LIST_MAX : LIST_MAX) : cols;
   const dw = split ? cols - lw - 1 : cols;
@@ -1134,7 +1138,10 @@ export function layoutFrame(inp: LayoutInput, ui: UiState, size: Size, color = t
   const resSel = ui.tab === 'agents' && ui.selectedId?.startsWith(RESUME_PREFIX) ? ctx.resume?.find((e) => RESUME_PREFIX + e.id === ui.selectedId) ?? null : null;
   const resFold = ui.tab === 'agents' && ui.selectedId === RESUME_FOLD;
   const relLane = ui.tab === 'agents' && ui.selectedId?.startsWith(RELEASE_PREFIX) ? inp.glTab?.data.lanes?.[ui.selectedId.slice(RELEASE_PREFIX.length)] ?? null : null;
-  const list = ui.tab === 'day'
+  const insightsPage = ui.tab === 'insights' ? insightsFrame(inp.insights ?? null, ui.insights ?? INSIGHTS_DEFAULT, { w: cols, h, now: inp.now, c }) : null;
+  const list = insightsPage
+    ? { lines: insightsPage.lines, sel: 0, keys: insightsPage.lines.map(() => null) as Array<string | null> }
+    : ui.tab === 'day'
     ? (() => { const tl = dayLines(inp.timeline ?? null, inp.recap ?? null, { w: cols, now: inp.now, zoom: ui.timeline?.zoom ?? 'day', endAt: ui.timeline?.endAt ?? null, c }); return { lines: tl, sel: 0, keys: tl.map(() => null) as Array<string | null> }; })()
     : ui.tab === 'board'
     ? boardLines(ctx.board ?? { rows: [], releases: [], keys: [] }, ui.boardSel ?? null, cols, c, { now: inp.now, stale })
@@ -1221,7 +1228,7 @@ export function layoutFrame(inp: LayoutInput, ui: UiState, size: Size, color = t
     geo.detailX = 0;
     geo.entries = d.entries;
   } else if (!split) {
-    if (overlay || (ui.focus === 'detail' && ui.tab !== 'day' && ui.tab !== 'board')) {
+    if (overlay || (ui.focus === 'detail' && ui.tab !== 'day' && ui.tab !== 'board' && ui.tab !== 'insights')) {
       const d = detail(cols);
       body = d.lines;
       geo.detailX = 0;
@@ -1230,6 +1237,21 @@ export function layoutFrame(inp: LayoutInput, ui: UiState, size: Size, color = t
       geo.detailCells = overlay ? [] : detailCells;
       geo.graph = !overlay && graph;
       geo.log = !overlay && logH ? { y0: upH, h: logH } : null;
+    } else if (ui.tab === 'insights' && insightsPage) {
+      // the Insights tab is one page: it takes the ACTIONS box under it when it fits, else ↑↓ scroll it (listOff, clamped here)
+      geo.listW = cols;
+      geo.insights = { strip: insightsPage.strip, periods: insightsPage.periods, count: insightsPage.count ?? 0, top: listOff === 0 };
+      if (list.lines.length + PANEL_MIN_ROWS + 1 <= h) {
+        const v = withPanel({ lines: list.lines, keys: list.keys, start: 0 }, cols);
+        listOff = 0;
+        body = v.lines;
+        geo.listKeys = v.keys;
+      } else {
+        listOff = Math.max(0, Math.min(listOff, list.lines.length - h));
+        body = list.lines.slice(listOff, listOff + h);
+        geo.listKeys = body.map(() => null);
+        geo.insights.top = listOff === 0;
+      }
     } else if (ui.tab === 'day') {
       // the Day tab scrolls as one page (↑↓ move listOff): clamped here, the runner keeps what was drawn
       listOff = Math.max(0, Math.min(listOff, list.lines.length - h));

@@ -55,6 +55,9 @@ import { keepShipping, shipOf, type Ship } from './ship.ts';
 import { parseTestProgress } from './testprogress.ts';
 import { readTimeline } from './timeline-read.ts';
 import { readRecap } from './recap-read.ts';
+import { periodOf, readInsights } from '../insights/index.ts';
+import { refreshDue, refreshInsights } from '../insights/refresh.ts';
+import { INSIGHTS_DEFAULT, type InsightsUi } from '../insights/types.ts';
 import { recapMarkdown, type Recap } from './recap.ts';
 import type { DashRow } from './view.ts';
 import { ciEntries, logTail, threadsOf, type CiEntry } from '../gitlab/rows.ts';
@@ -430,7 +433,7 @@ export interface OnceGl {
 }
 
 /** One frame of the dashboard as plain lines, for `sb dash --once` and for tests of the whole path. `peek` is accepted and ignored: the detail always shows. */
-export async function renderOnce(adapter: TerminalAdapter, opts: { cols: number; rows: number; peek?: boolean; group?: 'state' | 'project'; color?: boolean; tab?: 'board' | 'agents' | 'gitlab' | 'day'; settings?: boolean; gl?: OnceGl }): Promise<string[]> {
+export async function renderOnce(adapter: TerminalAdapter, opts: { cols: number; rows: number; peek?: boolean; group?: 'state' | 'project'; color?: boolean; tab?: 'board' | 'agents' | 'gitlab' | 'day' | 'insights'; settings?: boolean; gl?: OnceGl; insights?: Partial<InsightsUi> }): Promise<string[]> {
   const col = new Collector();
   col.withCost = true;
   col.writesShipped = false;
@@ -439,7 +442,7 @@ export async function renderOnce(adapter: TerminalAdapter, opts: { cols: number;
   await new Promise((r) => setTimeout(r, 30));
   col.enrich();
   const now = Date.now();
-  let ui: UiState = { ...initialUi(opts.group ?? dashSettings(col.cfg).grouping), tab: opts.tab ?? 'agents', listRoom: Math.max(1, opts.rows - 3), settingDefs: col.defs, ...(opts.settings ? { settings: { at: col.defs[0].id }, settingValues: settingValues(col.cfg, col.defs) } : {}) };
+  let ui: UiState = { ...initialUi(opts.group ?? dashSettings(col.cfg).grouping), tab: opts.tab ?? 'agents', ...(opts.tab === 'insights' ? { insights: { ...INSIGHTS_DEFAULT, ...opts.insights } } : {}), listRoom: Math.max(1, opts.rows - 3), settingDefs: col.defs, ...(opts.settings ? { settings: { at: col.defs[0].id }, settingValues: settingValues(col.cfg, col.defs) } : {}) };
   const first = buildFrame(col.rows, col.gitlab, ui, now, null, col.glTab, col.resume);
   ui = ensureSelection({ ...ui, known: observeGl(observeRows(ui.known, first.av.visible), first.ctx.gl) }, first.av.order, 0, first.ctx.gl, 0, first.av.nav);
   const g = opts.gl;
@@ -480,7 +483,7 @@ export async function renderOnce(adapter: TerminalAdapter, opts: { cols: number;
   const resSel = ui.selectedId?.startsWith(RESUME_PREFIX) ? ctx.resume?.find((e) => RESUME_PREFIX + e.id === ui.selectedId) ?? null : null;
   const row = av.order.find((r) => r.s.id === ui.selectedId) ?? (resSel ? resumeRow(resSel, now) : null);
   const peek = row ? readPeek(col.paths.get(row.s.id) ?? row.s.transcriptPath) : [];
-  const input = { items: av.items, quota: col.quota, warning: col.warning, quiet: col.quiet, now, peek, hiddenArchived: hiddenArchived(col.rows, ui), ciLog: logTail(row?.ci ?? null), gitlab: col.gitlab, glPeek: glOnce(ui, ctx, col), queue: ctx.queue, pending: av.pending, health: col.health, ctx, glTab: glItems && col.glTab ? { items: glItems, data: col.glTab } : null, glLog, glLogRunning: ui.glLog ? logJobRunning(col.glTab, ui.glLog) : false, glLogWaiting: ui.glLog ? logJobWaiting(col.glTab, ui.glLog) : false, actionsPanel: dashSettings(col.cfg).actionsPanel, ...(ui.tab === 'day' ? { timeline: readTimeline({ now, seq: col.seq, sessions: col.sessions, links: col.links }), recap: readRecap({ now, cfg: col.cfg, sessions: col.sessions, links: col.links, resume: col.resume, idx: col.idx }) } : {}) };
+  const input = { items: av.items, quota: col.quota, warning: col.warning, quiet: col.quiet, now, peek, hiddenArchived: hiddenArchived(col.rows, ui), ciLog: logTail(row?.ci ?? null), gitlab: col.gitlab, glPeek: glOnce(ui, ctx, col), queue: ctx.queue, pending: av.pending, health: col.health, ctx, glTab: glItems && col.glTab ? { items: glItems, data: col.glTab } : null, glLog, glLogRunning: ui.glLog ? logJobRunning(col.glTab, ui.glLog) : false, glLogWaiting: ui.glLog ? logJobWaiting(col.glTab, ui.glLog) : false, actionsPanel: dashSettings(col.cfg).actionsPanel, ...(ui.tab === 'insights' ? { insights: readInsights((ui.insights ?? INSIGHTS_DEFAULT).view, { now, days: periodOf((ui.insights ?? INSIGHTS_DEFAULT).view, (ui.insights ?? INSIGHTS_DEFAULT).days), sessions: col.sessions, links: col.links, pinned: col.glTab?.pinned ?? [], cfg: col.cfg }) } : {}), ...(ui.tab === 'day' ? { timeline: readTimeline({ now, seq: col.seq, sessions: col.sessions, links: col.links }), recap: readRecap({ now, cfg: col.cfg, sessions: col.sessions, links: col.links, resume: col.resume, idx: col.idx }) } : {}) };
   // the columns-or-tree decision is the frame's: draw once to learn it, then again with it (the cursor's keys read it)
   const probe = layoutFrame(input, ui, { cols: opts.cols, rows: opts.rows }, false);
   const graph = !!probe.geo.graph;
@@ -607,6 +610,29 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
     }
     return recapCache.value;
   };
+  /** The Insights tab's data for the shown sub-view: read from the caches at most once a minute per view and period (and after a refresh). */
+  let insCache: { key: string; data: unknown } | null = null;
+  let insGen = 0;
+  let insRefreshing = false;
+  const insightsNow = (): unknown => {
+    const iu = ui.insights ?? INSIGHTS_DEFAULT;
+    const now = Date.now();
+    const key = [iu.view, iu.days, Math.floor(now / 60_000), insGen].join('|');
+    if (insCache?.key !== key) insCache = { key, data: readInsights(iu.view, { now, days: periodOf(iu.view, iu.days), sessions: col.sessions, links: col.links, pinned: col.glTab?.pinned ?? [], cfg: col.cfg }) };
+    return insCache.data;
+  };
+  /** The sub-view's GitLab reads (CI pipelines, MR facts, tags and deployments): once an hour per kind, in the background, only while the tab shows it. */
+  const kickInsights = (): void => {
+    if (ui.tab !== 'insights' || insRefreshing || !col.glTab) return;
+    const iu = ui.insights ?? INSIGHTS_DEFAULT;
+    const now = Date.now();
+    if (!refreshDue(iu.view, now)) return;
+    insRefreshing = true;
+    refreshInsights(iu.view, { glab: { writeActions: false }, now, pinned: col.glTab.pinned ?? [], days: periodOf(iu.view, iu.days) })
+      .then((n) => { if (n > 0) insGen++; })
+      .catch(() => {})
+      .finally(() => { insRefreshing = false; if (!finished) draw(); });
+  };
   const frameNow = () => {
     const fr = buildFrame(col.rows, col.gitlab, ui, Date.now(), snap, glShown(), col.resume);
     fr.ctx.inbox = col.inbox;
@@ -679,12 +705,15 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
     // the settings screen shows what the config holds now (it was just written, or edited by hand)
     const shown: UiState = ui.settings ? { ...ui, settingDefs: col.defs, settingValues: settingValues(col.cfg, col.defs) } : ui;
     const frame = layoutFrame(
-      { items: av.items, quota: col.quota, warning: col.warning, quiet: col.quiet, now, peek: peekFor(row), hiddenArchived: hiddenArchived(col.rows, ui), ciLog: ui.focus === 'detail' ? logTail(row?.ci ?? null) : [], gitlab: col.gitlab, glPeek: glPeekFor(glIdx >= 0 ? ctx.gl[glIdx] : null), queue: ctx.queue, pending: av.pending, health: col.health, ctx, glTab: fr.glItems && col.glTab ? { items: fr.glItems, data: glShown()! } : null, glLog: ui.glLog ? logReader.data(ui.glLog.jobId) : null, glLogRunning: ui.glLog ? logJobRunning(col.glTab, ui.glLog) : false, glLogWaiting: ui.glLog ? logJobWaiting(col.glTab, ui.glLog) : false, timeline: ui.tab === 'day' ? readTimeline({ now, seq: col.seq, sessions: col.sessions, links: col.links }) : null, recap: ui.tab === 'day' ? recapNow() : null, actionsPanel: dashSettings(col.cfg).actionsPanel },
+      { items: av.items, quota: col.quota, warning: col.warning, quiet: col.quiet, now, peek: peekFor(row), hiddenArchived: hiddenArchived(col.rows, ui), ciLog: ui.focus === 'detail' ? logTail(row?.ci ?? null) : [], gitlab: col.gitlab, glPeek: glPeekFor(glIdx >= 0 ? ctx.gl[glIdx] : null), queue: ctx.queue, pending: av.pending, health: col.health, ctx, glTab: fr.glItems && col.glTab ? { items: fr.glItems, data: glShown()! } : null, glLog: ui.glLog ? logReader.data(ui.glLog.jobId) : null, glLogRunning: ui.glLog ? logJobRunning(col.glTab, ui.glLog) : false, glLogWaiting: ui.glLog ? logJobWaiting(col.glTab, ui.glLog) : false, timeline: ui.tab === 'day' ? readTimeline({ now, seq: col.seq, sessions: col.sessions, links: col.links }) : null, recap: ui.tab === 'day' ? recapNow() : null, insights: ui.tab === 'insights' ? insightsNow() : null, actionsPanel: dashSettings(col.cfg).actionsPanel },
       shown,
       { cols: out.columns || 100, rows: out.rows || 30 },
     );
     drawnGeo = frame.geo;
     if (frame.listOff !== ui.listOff) ui = { ...ui, listOff: frame.listOff };
+    // the swimlane pick stays inside the sessions drawn (↑↓ only count), and the hourly reads start once the tab is up
+    if (ui.tab === 'insights' && ui.insights && frame.geo.insights && frame.geo.insights.count > 0 && ui.insights.sel > frame.geo.insights.count - 1) ui = { ...ui, insights: { ...ui.insights, sel: frame.geo.insights.count - 1 } };
+    kickInsights();
     // ←→ move between stage columns only while columns are drawn; the log pane's keys scroll what it showed
     if (!!frame.geo.graph !== !!ui.glGraph) ui = { ...ui, glGraph: !!frame.geo.graph };
     const shownLog = ui.glLog ? logReader.data(ui.glLog.jobId) : null;

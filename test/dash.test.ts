@@ -229,7 +229,7 @@ test('layout: header summary, quota with projection, warning, tab bar, list besi
   const lines = renderDashboard({ items: av.items, ctx, quota, warning, quiet: false, now: NOW, peek: [], hiddenArchived: 0 }, base, { cols: 130, rows: 30 }, false);
   assert.match(lines[0], /^ ✋2 need you · ⎵3 │ ●1 working ✓1 done │ 5h ▰▰▱▱▱▱ 34% ↻\d\d:\d\d → ~16:40 · 7d ▰▰▰▰▰▱ 78% ↻\d\d:\d\d │ \d\d:\d\d$/);
   assert.equal(lines[1].trim(), '⚠ notifications blocked — System Settings › Notifications › terminal-notifier (sb doctor)');
-  assert.equal(lines[2].trim(), 'Board   Agents   GitLab  Day', 'the tab bar sits under the header and the warning');
+  assert.equal(lines[2].trim(), 'Board   Agents   GitLab  Day  Insights', 'the tab bar sits under the header and the warning');
   assert.ok(lines.some((l) => l.startsWith(' NEEDS YOU') && l.includes('│')), 'list and detail side by side');
   assert.ok(lines.some((l) => /^ ▸ 1 ✋ alpha {2,}.*│/.test(l)), 'row 1 selected in the 34 columns list (blank phase cell: phases off)');
   assert.ok(lines.some((l) => /^ {3}3 ● +gamma/.test(l)));
@@ -238,10 +238,10 @@ test('layout: header summary, quota with projection, warning, tab bar, list besi
   assert.match(lines[lines.length - 1], /^ +space next {2}\? actions {2}q quit *$/, 'no item key for a row without a merge request');
   assert.equal(quotaText({ five: null, seven: null }, (_c, s) => s), '');
   // narrow: the header drops parts, the tab bar carries the extras
-  const narrow = renderDashboard({ items: av.items, ctx, quota, warning: null, quiet: true, now: NOW, peek: [], hiddenArchived: 2 }, { ...base, group: 'project' }, { cols: 66, rows: 20 }, false);
-  assert.ok(visibleWidth(narrow[0]) <= 66);
+  const narrow = renderDashboard({ items: av.items, ctx, quota, warning: null, quiet: true, now: NOW, peek: [], hiddenArchived: 2 }, { ...base, group: 'project' }, { cols: 80, rows: 20 }, false);
+  assert.ok(visibleWidth(narrow[0]) <= 80);
   assert.match(narrow[0], /✋2 need you · ⎵3/);
-  assert.match(narrow[1], /Agents +GitLab +Day +quiet · 2 archived · by project$/);
+  assert.match(narrow[1], /Agents +GitLab +Day +Insights +quiet · 2 archived · by project$/);
 });
 
 test('layout: the GitLab tab is highlighted in the tab bar, and the Agents list does not carry the GitLab lines', () => {

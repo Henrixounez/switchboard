@@ -17,7 +17,7 @@ export interface DashSettings {
   tintStrength: number;
   grouping: 'state' | 'project';
   /** The tab the dashboard opens on. */
-  landingTab: 'agents' | 'board' | 'gitlab' | 'day';
+  landingTab: 'agents' | 'board' | 'gitlab' | 'day' | 'insights';
   /** The ACTIONS panel under the list (every action for the selection, clickable). */
   actionsPanel: boolean;
   /** The TO RESUME group on top of the Agents list and the Board: sessions of the last working day left unfinished. */
@@ -46,6 +46,6 @@ export function dashSettings(cfg: Config | (Config & { dashboard?: Partial<DashS
     if (v !== undefined && typeof v === typeof DASH_DEFAULTS[k]) (out as unknown as Record<string, unknown>)[k] = v;
   }
   if (out.grouping !== 'state' && out.grouping !== 'project') out.grouping = 'state';
-  if (!['agents', 'board', 'gitlab', 'day'].includes(out.landingTab)) out.landingTab = 'agents';
+  if (!['agents', 'board', 'gitlab', 'day', 'insights'].includes(out.landingTab)) out.landingTab = 'agents';
   return out;
 }

@@ -5,9 +5,10 @@
  */
 import { landOn, landOnGl, type Tab } from './cockpit.ts';
 import { reduceDash, treeCursor, type DashCtx, type MouseKey, type Reduced, type UiState } from './keys.ts';
-import { toDay } from './board-keys.ts';
+import { goTab } from './board-keys.ts';
 import { reduceLog, takeKeys } from './logpane.ts';
 import { runPanelEntry } from './actions-panel.ts';
+import { INSIGHTS_DEFAULT, type InsightsView, type Period } from '../insights/types.ts';
 
 /** Where everything of one frame sits. Columns and rows are 0-based screen cells. */
 export interface Geometry {
@@ -36,6 +37,8 @@ export interface Geometry {
   graph?: boolean;
   /** The ACTIONS box at the bottom of the list column: each clickable entry's body row, its column span, what it runs (actions-panel.ts). */
   panel?: Array<{ y: number; x0: number; x1: number; value: string }>;
+  /** The Insights page: its sub-tab strip and period choices (body row 0, valid while the page is not scrolled), the swimlane count ↑↓ can pick. */
+  insights?: { strip: Array<{ view: string; x0: number; x1: number }>; periods: Array<{ days: number; x0: number; x1: number }>; count: number; top: boolean };
   /** The log pane: its first body row and its height (title bar included); null when closed. */
   log?: { y0: number; h: number } | null;
 }
@@ -99,7 +102,7 @@ export function reduceMouse(ui0: UiState, k: MouseKey, ctx: DashCtx, geo: Geomet
   if (k.y === geo.tabRow) {
     const t = geo.tabs.find((x) => k.x >= x.x0 && k.x < x.x1);
     if (!t || t.tab === ui0.tab) return t ? { ui: { ...ui, focus: 'list' }, action: null } : none;
-    return { ui: t.tab === 'day' ? toDay(ui, ui0.tab) : { ...ui, tab: t.tab, focus: 'list' }, action: null };
+    return { ui: goTab(ui, t.tab, ui0.tab), action: null };
   }
   // a click on an ACTIONS panel entry runs it, as the ? menu's entry would
   const act = inList ? geo.panel?.find((e) => e.y === by && k.x >= e.x0 && k.x < e.x1) : undefined;
@@ -121,6 +124,15 @@ export function reduceMouse(ui0: UiState, k: MouseKey, ctx: DashCtx, geo: Geomet
   }
   if (!inList) return none;
 
+  // the Insights page: a click on a sub-tab or a period on its first line
+  if (ui0.tab === 'insights' && geo.insights?.top && by === 0) {
+    const iu = ui0.insights ?? INSIGHTS_DEFAULT;
+    const v = geo.insights.strip.find((x) => k.x >= x.x0 && k.x < x.x1);
+    if (v) return { ui: { ...ui, insights: { ...iu, view: v.view as InsightsView, sel: 0 }, listOff: 0 }, action: null };
+    const p = geo.insights.periods.find((x) => k.x >= x.x0 && k.x < x.x1);
+    if (p) return { ui: { ...ui, insights: { ...iu, days: p.days as Period } }, action: null };
+    return none;
+  }
   const id = geo.listKeys[by] ?? null;
   if (id === null) return { ui: { ...ui, focus: 'list' }, action: null };
   // the Board: a click selects the row, a click on the selected row goes there (enter)

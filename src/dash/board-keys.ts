@@ -10,12 +10,19 @@ import { BOARD_REL, boardCursor, type BoardRow } from './board.ts';
 import { panEnd, ZOOMS, type Zoom } from './timeline.ts';
 import { RELEASE_PREFIX, RESUME_PREFIX } from './view.ts';
 import { BOARD_RES, BOARD_RESFOLD, RESUME_FOLD } from './resume-view.ts';
+import { insightsKey, toInsights } from './insights-keys.ts';
+import { INSIGHTS_DEFAULT } from '../insights/types.ts';
 
-export const TAB_ORDER: Tab[] = ['board', 'agents', 'gitlab', 'day'];
+export const TAB_ORDER: Tab[] = ['board', 'agents', 'gitlab', 'day', 'insights'];
 export const nextTab = (t: Tab): Tab => TAB_ORDER[(TAB_ORDER.indexOf(t) + 1) % TAB_ORDER.length];
 /** shift+tab: the tab on the left, wrapping. */
 export const prevTab = (t: Tab): Tab => TAB_ORDER[(TAB_ORDER.indexOf(t) + TAB_ORDER.length - 1) % TAB_ORDER.length];
-export const LANDING_TABS: Tab[] = ['agents', 'board', 'gitlab', 'day'];
+export const LANDING_TABS: Tab[] = ['agents', 'board', 'gitlab', 'day', 'insights'];
+
+/** Switching to a tab: the Day tab and the Insights tab remember where they were entered from (their key and esc go back there). */
+export function goTab(ui: UiState, to: Tab, from: Tab): UiState {
+  return to === 'day' ? toDay(ui, from) : to === 'insights' ? toInsights(ui, from) : { ...ui, tab: to, focus: 'list' };
+}
 
 type Reduce = (ui: UiState, key: Key, ctx: DashCtx, now: number) => Reduced;
 
@@ -135,11 +142,12 @@ function dayKey(ui: UiState, key: Key, ctx: DashCtx, now: number, reduce: Reduce
     case 'down': return scroll(1);
     case 'pgup': return scroll(-10);
     case 'pgdn': return scroll(10);
-    case 'tab': return { ui: { ...ui, tab: nextTab('day'), focus: 'list' }, action: null };
-    case 'btab': return { ui: { ...ui, tab: prevTab('day'), focus: 'list' }, action: null };
+    case 'tab': return { ui: goTab(ui, nextTab('day'), 'day'), action: null };
+    case 'btab': return { ui: goTab(ui, prevTab('day'), 'day'), action: null };
     case 'char': {
       const ch = key.ch;
       if (ch === 'T') return { ui: dayBack(ui), action: null };
+      if (ch === 'I') return { ui: toInsights(ui, 'day'), action: null };
       if (ch === 'q') return { ui, action: { t: 'quit' } };
       if (ch === '+' || ch === '=') return zoom(1);
       if (ch === '-' || ch === '_' || ch === '−') return zoom(-1);
@@ -169,6 +177,9 @@ export function boardKeys(ui0: UiState, key: Key, ctx: DashCtx, now: number, red
   const busy = !!(ui0.prompt || ui0.confirm || ui0.menu || ui0.picker || ui0.mrPick || ui0.settings || ui0.filter?.editing);
   const ui: UiState = { ...ui0, lastKeyAt: now, flash: null, digitBuf: '' };
   if (ui0.tab === 'day' && !busy) return dayKey(ui, key, ctx, now, reduce);
+  if (ui0.tab === 'insights' && !busy) return insightsKey(ui, key, ctx, now, reduce);
+  // I: the Insights tab from any tab (I or esc there come back)
+  if (!busy && key.t === 'char' && key.ch === 'I') return { ui: toInsights(ui, ui0.tab), action: null };
   // T: the Day tab from any tab (T or esc there come back)
   if (!busy && key.t === 'char' && key.ch === 'T') return { ui: toDay(ui, ui0.tab), action: null };
   if (ui0.tab !== 'board') return null;
@@ -187,7 +198,7 @@ export function boardKeys(ui0: UiState, key: Key, ctx: DashCtx, now: number, red
     }
     case 'esc': case 'backspace': case 'clear': return { ui, action: null };
     case 'tab': return { ui: { ...ui, tab: nextTab('board'), focus: 'list' }, action: null };
-    case 'btab': { const t = prevTab('board'); return { ui: t === 'day' ? toDay(ui, 'board') : { ...ui, tab: t, focus: 'list' }, action: null }; }
+    case 'btab': return { ui: goTab(ui, prevTab('board'), 'board'), action: null };
     case 'enter': {
       const k = boardCursor(ui.boardSel, ctx.board);
       if (k === BOARD_RESFOLD) return { ui: { ...ui, resumeOpen: true }, action: null };
@@ -221,6 +232,10 @@ export function boardKeys(ui0: UiState, key: Key, ctx: DashCtx, now: number, red
 
 /** The Board's footer keys for the row under the cursor (at most 3), and the timeline's. */
 export function boardItemKeys(ui: UiState, ctx: DashCtx): Array<{ key: string; label: string }> {
+  if (ui.tab === 'insights') {
+    const v = (ui.insights ?? INSIGHTS_DEFAULT).view;
+    return [{ key: v === 'swimlane' ? '↑↓' : '←→', label: v === 'swimlane' ? 'pick session' : 'view' }, { key: '+/−', label: 'period' }, ...(v === 'heatmap' ? [{ key: 'm', label: 'mode' }] : [{ key: '[ ]', label: 'view' }]), { key: 'I', label: 'back' }].slice(0, 4);
+  }
   if (ui.tab === 'day') return [{ key: '+/−', label: 'zoom' }, ...(ui.timeline && ui.timeline.zoom !== 'day' ? [{ key: '←→', label: 'move' }] : []), { key: '↑↓', label: 'scroll' }, { key: 'y', label: 'copy recap' }, { key: 'T', label: 'back' }];
   if (relOf(ui, ctx)) return [{ key: 'm', label: 'release lane' }];
   const k = boardCursor(ui.boardSel, ctx.board);

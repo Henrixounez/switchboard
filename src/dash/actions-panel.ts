@@ -5,6 +5,7 @@
  */
 import { boardAs } from './board-keys.ts';
 import { menuEntries, reduceDash, type Cmd, type DashCtx, type Reduced, type UiState } from './keys.ts';
+import { INSIGHTS_DEFAULT } from '../insights/types.ts';
 
 export type PanelGroup = 'Go' | 'Session' | 'MR / CI' | 'View' | 'Keys';
 /** value: "cmd:<Cmd>" (a menu entry), "key:<ch>" (a key as if pressed) or "tab". disabled: why it would refuse (shown dim). */
@@ -21,7 +22,7 @@ const GROUP: Record<Cmd, Exclude<PanelGroup, 'Keys'>> = {
   'ci:brief': 'MR / CI', 'ci:comments': 'MR / CI', 'ci:classifier': 'MR / CI', 'ci:retry': 'MR / CI', 'ci:merge': 'MR / CI', 'retry-job': 'MR / CI',
   'snooze:time': 'MR / CI', 'snooze:change': 'MR / CI', 'write:draft': 'MR / CI', 'write:reviewer': 'MR / CI', 'write:label-add': 'MR / CI',
   'write:label-remove': 'MR / CI', 'write:resolve': 'MR / CI', 'pin-project': 'MR / CI',
-  'job-grid': 'View', 'copy-recap': 'Go', 'show-archived': 'View', group: 'View', quiet: 'View', settings: 'View', inbox: 'View',
+  'job-grid': 'View', 'insights:go': 'View', 'insights:view': 'View', 'insights:period': 'View', 'insights:mode': 'View', 'copy-recap': 'Go', 'show-archived': 'View', group: 'View', quiet: 'View', settings: 'View', inbox: 'View',
 };
 const ORDER: Array<Exclude<PanelGroup, 'Keys'>> = ['Go', 'Session', 'MR / CI', 'View'];
 const OFF = /\s*\(gitlab\.writeActions off\)\s*$/;
@@ -43,6 +44,7 @@ export function panelEntries(ui: UiState, ctx: DashCtx): PanelEntry[] {
     out.push({ group: 'Keys', key: '←→', label: 'move a zoomed window', short: 'move', value: 'key:h' });
     out.push({ group: 'Keys', key: '↑↓', label: 'scroll the Day tab (timeline, then the recap)', short: 'scroll', value: 'key:j' });
   }
+  if (ui.tab === 'insights') out.push({ group: 'Keys', key: '↑↓', label: (ui.insights ?? INSIGHTS_DEFAULT).view === 'swimlane' ? 'pick a session' : 'scroll the page', short: (ui.insights ?? INSIGHTS_DEFAULT).view === 'swimlane' ? 'pick' : 'scroll', value: 'key:j' });
   out.push({ group: 'Keys', key: 'T', label: ui.tab === 'day' ? 'back to the tab you came from' : 'the Day tab: timeline of today + end-of-day recap', short: ui.tab === 'day' ? 'back' : 'day', value: 'key:T' });
   out.push({ group: 'Keys', key: 'space', label: 'next thing that needs you', short: 'next', value: 'key: ' });
   out.push({ group: 'Keys', key: 'tab', label: 'switch tab (shift+tab: back)', short: 'switch', value: 'tab' });
@@ -75,6 +77,10 @@ export function shortLabel(cmd: Cmd, label: string): string {
     case 'pin-project': return 'pin project';
     case 'job-grid': return /close/.test(label) ? 'close job grid' : 'job history grid';
     case 'settings': return 'settings';
+    case 'insights:view': return 'next view';
+    case 'insights:period': return 'period 7 · 14 · 30';
+    case 'insights:mode': return 'working ↔ waiting';
+    case 'insights:go': return /back/.test(label) ? 'back' : 'insights tab';
     case 'copy-recap': return 'copy recap (markdown)';
     case 'resume': return 'reopen (claude --resume)';
     case 'resume-all': return 'reopen all unfinished' + (label.match(/\(\d+\)/)?.[0] ? ' ' + label.match(/\(\d+\)/)![0] : '');

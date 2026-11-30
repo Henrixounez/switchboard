@@ -14,7 +14,7 @@ import { IDLE_FOLD_OVER, itemKey, layoutItems, selectableRows, type DashRow, typ
 import type { ResumeEntry } from '../history/resume.ts';
 import { resumeCollapsed, resumeItems, resumeLineCount, shownEntries } from './resume-view.ts';
 
-export type Tab = 'board' | 'agents' | 'gitlab' | 'day';
+export type Tab = 'board' | 'agents' | 'gitlab' | 'day' | 'insights';
 
 /** After a key (or while a menu is open) the list keeps its order this long: a row never jumps under the cursor. */
 export const FREEZE_MS = 3000;

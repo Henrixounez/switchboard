@@ -119,7 +119,7 @@ test('hit-test geometry is the drawn one: every key sits on the screen line that
       assert.ok(lines[geo.bodyY + at].includes(ROWS3[Number(id.slice(3)) - 1].s.title), cols + ': ' + lines[geo.bodyY + at]);
     }
     assert.ok(geo.listKeys.some((k) => k === null), 'a group header is a null key');
-    for (const t of geo.tabs) assert.equal(lines[geo.tabRow].slice(t.x0, t.x1).trim(), ({ board: 'Board', agents: 'Agents', gitlab: 'GitLab', day: 'Day' })[t.tab], cols + ' ' + t.tab);
+    for (const t of geo.tabs) assert.equal(lines[geo.tabRow].slice(t.x0, t.x1).trim(), ({ board: 'Board', agents: 'Agents', gitlab: 'GitLab', day: 'Day', insights: 'Insights' })[t.tab], cols + ' ' + t.tab);
     assert.equal(geo.bodyY + geo.bodyH + 1, lines.length, 'one footer line under the body');
   }
 });

@@ -14,7 +14,9 @@ import { RELEASE_PREFIX, RESUME_PREFIX, type DashRow } from './view.ts';
 import type { ResumeEntry } from '../history/resume.ts';
 import { RESUME_FOLD } from './resume-view.ts';
 import { canReply, channelRequest } from './channel.ts';
-import { boardItemKeys, boardKeys, nextTab, prevTab, toDay } from './board-keys.ts';
+import { boardItemKeys, boardKeys, goTab, nextTab, prevTab } from './board-keys.ts';
+import { INSIGHTS_DEFAULT, type InsightsUi } from '../insights/types.ts';
+import { insightsKey } from './insights-keys.ts';
 import type { BoardView } from './board.ts';
 import type { Zoom } from './timeline.ts';
 import { retryKey } from './retry-key.ts';
@@ -160,6 +162,10 @@ export interface UiState {
   timeline?: { zoom: Zoom; endAt: number | null } | null;
   /** The tab T (or esc) on the Day tab goes back to: the one T was pressed on. */
   dayFrom?: Tab | null;
+  /** The Insights tab (I): its sub-view, period, heatmap mode and swimlane pick. Kept while the user is on another tab. */
+  insights?: InsightsUi | null;
+  /** The tab I (or esc) on the Insights tab goes back to. */
+  insightsFrom?: Tab | null;
   /** The one-line banner on top after a notification (set by the runner from the inbox): enter goes there, esc dismisses. */
   toast?: Toast | null;
   /** The inbox (N): every notification, newest first; the cursor is an entry id (null = the first). */
@@ -274,7 +280,8 @@ export type Cmd =
   | 'write:draft' | 'write:reviewer' | 'write:label-add' | 'write:label-remove' | 'write:resolve'
   | 'log' | 'log:auto'
   | 'jump' | 'pin-project' | 'link-mr' | 'unlink-mr' | 'retry-job' | 'job-grid'
-  | 'resume' | 'resume-all' | 'dismiss' | 'show-dismissed' | 'copy-recap' | 'inbox';
+  | 'resume' | 'resume-all' | 'dismiss' | 'show-dismissed' | 'copy-recap' | 'inbox'
+  | 'insights:go' | 'insights:view' | 'insights:period' | 'insights:mode';
 
 /** Direct item keys. The rest of the actions live in the ? menu only. */
 const DIRECT: Record<string, Cmd> = {
@@ -327,7 +334,7 @@ export interface Reduced { ui: UiState; action: Action }
 
 /** The item keys the footer offers for the selection (at most 3, only those that would do something). */
 export function itemKeys(ui: UiState, ctx: DashCtx): Array<{ key: string; label: string }> {
-  if (ui.tab === 'board' || ui.tab === 'day') return boardItemKeys(ui, ctx);
+  if (ui.tab === 'board' || ui.tab === 'day' || ui.tab === 'insights') return boardItemKeys(ui, ctx);
   if (ui.tab === 'gitlab') {
     const t = ctx.gl.find((x) => x.key === ui.glSel);
     if (ui.glLog?.focus) return [{ key: 'f', label: ui.glLog.follow ? 'unfollow' : 'follow' }, { key: '/', label: 'search' }, { key: '←', label: 'close' }];
@@ -369,6 +376,13 @@ export function menuEntries(ui: UiState, ctx: DashCtx): MenuEntry[] {
   const out: MenuEntry[] = [];
   const e = (label: string, cmd: Cmd, key: string | null = null) => out.push({ label, key, cmd });
   if (ui.tab === 'day') e('copy the end-of-day recap as markdown (stand-up: shipped, opened, sessions, reviews, to resume, cost)', 'copy-recap', 'y');
+  if (ui.tab === 'insights') {
+    const v = (ui.insights ?? INSIGHTS_DEFAULT).view;
+    e('next sub-view: heatmap, lead time, CI, cost, swimlanes, releases (←→ or [ ] walk them' + (v === 'swimlane' ? '; ←→ are off on swimlanes' : '') + ')', 'insights:view', ']');
+    e('period: 7, 14 or 30 days (+ longer, − shorter)', 'insights:period', '+');
+    if (v === 'heatmap') e('heatmap mode: sessions working ↔ time they waited on you', 'insights:mode', 'm');
+    e('back to the tab you came from (esc does too)', 'insights:go', 'I');
+  }
   if (ui.tab === 'gitlab') {
     const t = ctx.gl.find((x) => x.key === ui.glSel);
     const rc = ui.focus === 'detail' ? treeCursor(ui, ctx) : null;
@@ -404,7 +418,7 @@ export function menuEntries(ui: UiState, ctx: DashCtx): MenuEntry[] {
       e('pin / unpin its project (stays listed with 0 open MRs)', 'pin-project', 'P');
     } else if (t?.url) { e('open in the browser', 'open', 'o'); e('copy its url', 'copy-url', 'y'); }
     if (t && !t.mr && projectOfTarget(t)) e('pin / unpin ' + (projectOfTarget(t)!.split('/').pop() ?? '') + ' (stays listed with 0 open MRs)', 'pin-project', 'P');
-  } else if (ui.tab !== 'day') {
+  } else if (ui.tab !== 'day' && ui.tab !== 'insights') {
     const r = ctx.order.find((x) => x.s.id === ui.selectedId);
     const res = resumeSel(ui, ctx);
     if (res) {
@@ -448,6 +462,7 @@ export function menuEntries(ui: UiState, ctx: DashCtx): MenuEntry[] {
   e(ui.showArchived ? 'hide archived sessions' : 'show archived sessions', 'show-archived');
   e('group by ' + (ui.group === 'state' ? 'project' : 'state'), 'group', 'g');
   e('inbox… (every notification, newest first; enter goes there)', 'inbox', 'N');
+  if (ui.tab !== 'insights') e('the Insights tab: week heatmap, MR lead time, CI health, cost, session swimlanes, release calendar', 'insights:go', 'I');
   e('quiet mode on / off (only needs-you alerts)', 'quiet');
   e('settings… (config values, written to config.json)', 'settings', ',');
   return out;
@@ -545,8 +560,8 @@ export function reduceDash(ui0: UiState, key: Key, ctxIn: DashCtx | DashRow[], n
     case 'down': return move(1);
     case 'right': return onGl ? glRight(cleared, ctx) : onResFold ? expandResume(cleared) : right(cleared, sel, onFold);
     case 'left': return onGl ? glLeft(cleared, ctx) : onRes && ui.focus !== 'detail' ? foldResume(cleared) : left(cleared, sel, ctx);
-    case 'tab': return { ui: nextTab(ui.tab) === 'day' ? toDay({ ...cleared, glLog: null }, ui.tab) : { ...cleared, tab: nextTab(ui.tab), focus: 'list', glLog: null }, action: null };
-    case 'btab': return { ui: prevTab(ui.tab) === 'day' ? toDay({ ...cleared, glLog: null }, ui.tab) : { ...cleared, tab: prevTab(ui.tab), focus: 'list', glLog: null }, action: null };
+    case 'tab': return { ui: goTab({ ...cleared, glLog: null }, nextTab(ui.tab), ui.tab), action: null };
+    case 'btab': return { ui: goTab({ ...cleared, glLog: null }, prevTab(ui.tab), ui.tab), action: null };
     case 'pgup': case 'pgdn': return { ui: cleared, action: null };
     case 'enter':
       if (onResFold) return expandResume(cleared);
@@ -820,6 +835,8 @@ function pinProject(ui: UiState, ctx: DashCtx): Reduced {
 
 /** One command for the selection, from a direct key (`ch`) or the menu (`ch` null). */
 export function runCmd(cmd: Cmd, ui: UiState, ctx: DashCtx, ch: string | null): Reduced {
+  if (cmd === 'insights:go') return ui.tab === 'insights' ? insightsKey(ui, { t: 'char', ch: 'I' }, ctx, 0, reduceDash)! : { ui: goTab(ui, 'insights', ui.tab), action: null };
+  if (cmd === 'insights:view' || cmd === 'insights:period' || cmd === 'insights:mode') return insightsKey(ui, { t: 'char', ch: cmd === 'insights:view' ? ']' : cmd === 'insights:period' ? '+' : 'm' }, ctx, 0, reduceDash) ?? { ui, action: null };
   if (cmd === 'copy-recap') return ui.tab === 'day' ? { ui, action: { t: 'copy-recap' } } : { ui: { ...ui, flash: 'the recap is on the Day tab (T)' }, action: null };
   if (cmd === 'inbox') return { ui: { ...ui, inbox: { at: ctx.inbox?.[0]?.id ?? null }, toast: null }, action: null };
   if (cmd === 'log') return openLog(ui, ctx);
