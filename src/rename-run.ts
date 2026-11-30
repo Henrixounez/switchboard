@@ -6,7 +6,8 @@ import { claudeSessionsDir } from './paths.ts';
 import { autoNameInput, autoNameJobPath, cleanAutoName, cleanUserName, displayName, isBranchTitle, setPendingName, type AutoNameJob } from './rename.ts';
 import type { HookRecord, Session } from './state/model.ts';
 import { readJson, readRecord } from './state/store.ts';
-import { runClaudeHaiku, type RunClaude } from './summary.ts';
+import { cleanSuggestion, nameContext, suggestInput, suggestName, type SuggestDeps } from './suggest.ts';
+import { runClaudeHaiku, runClaudeHaikuQuick, type RunClaude } from './summary.ts';
 import type { TerminalAdapter } from './terminal/adapter.ts';
 import { tabTitle } from './title.ts';
 
@@ -48,6 +49,7 @@ function readProcNaming(pid: number | null | undefined): { name: string | null; 
 
 /** The Haiku call: refused under node --test unless a runner is injected, so no test ever spawns the real binary. */
 const guardedHaiku: RunClaude = (stdin) => (process.env.NODE_TEST_CONTEXT ? Promise.resolve(null) : runClaudeHaiku(stdin));
+const guardedQuick: RunClaude = (stdin) => (process.env.NODE_TEST_CONTEXT ? Promise.resolve(null) : runClaudeHaikuQuick(stdin));
 
 export interface AutoNameRun { run?: RunClaude; adapter?: TerminalAdapter; now?: number }
 
@@ -57,8 +59,13 @@ export async function runAutoName(sessionId: string, deps: AutoNameRun = {}): Pr
   const job = readJson<AutoNameJob>(path);
   try { unlinkSync(path); } catch { /* already gone */ }
   if (!job || typeof job.prompt !== 'string') return { ok: false, detail: 'no stored prompt for ' + sessionId };
-  const out = await (deps.run ?? guardedHaiku)(autoNameInput(job.prompt, job.branch ?? null));
-  const name = cleanAutoName(out);
+  const run = deps.run ?? guardedHaiku;
+  // a still unnamed session (2nd prompt): the first prompts, the branch and the last line; the first-prompt mode: the one prompt
+  const rich = job.rich ? readRecord(sessionId) : null;
+  if (job.rich && !rich) return { ok: false, detail: 'no record for ' + sessionId };
+  const name = rich
+    ? cleanSuggestion(await run(suggestInput(nameContext(rich, {}, { branch: job.branch ?? null, prompt: job.prompt }))).catch(() => null))
+    : cleanAutoName(await run(autoNameInput(job.prompt, job.branch ?? null)));
   if (!name) return { ok: false, detail: 'the model call produced no usable name' };
   // the user may have named it while Haiku was thinking
   const rec0 = readRecord(sessionId);
@@ -68,4 +75,16 @@ export async function runAutoName(sessionId: string, deps: AutoNameRun = {}): Pr
   if (!r.rec) return { ok: false, detail: 'a name chosen by the user is waiting or set' };
   if (deps.adapter) await retitle(r.rec, deps.adapter);
   return { ok: true, detail: name };
+}
+
+export interface SuggestRun { sessions: () => Promise<Session[]>; run?: RunClaude; now?: number; git?: SuggestDeps['git']; transcript?: SuggestDeps['transcript'] }
+
+/** The dashboard's Tab in the rename prompt and sb rename <n> --suggest: one Haiku call from the session's first prompts. Never stores anything: the caller shows it, the user decides. */
+export async function suggestForSession(ref: string, deps: SuggestRun): Promise<{ code: number; name: string | null; message: string }> {
+  const now = deps.now ?? Date.now();
+  const s = resolveRef(ref, await deps.sessions(), now);
+  const rec = s ? readRecord(s.id) : null;
+  if (!s || !rec) return { code: 1, name: null, message: 'no session with a hook record matches "' + ref + '"' };
+  const name = await suggestName(rec, { run: deps.run ?? guardedQuick, git: deps.git, transcript: deps.transcript });
+  return name ? { code: 0, name, message: 'haiku suggests: ' + name } : { code: 1, name: null, message: 'haiku gave no usable name (nothing to describe yet, or the call failed): type one' };
 }

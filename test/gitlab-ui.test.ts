@@ -244,6 +244,15 @@ test('layout: the prompt replaces the key hints in the footer while it is open',
   assert.match(out[out.length - 1], /enter ok · esc cancel/);
 });
 
+test('layout: the rename prompt offers tab for a haiku name, and shows that it is asking while it waits', () => {
+  const idle = frame(30, null as unknown as undefined, { prompt: { kind: 'rename', id: 'id-1', label: 'rename', buf: 'lokki-caisse-27' } });
+  assert.match(idle[idle.length - 1], /rename lokki-caisse-27/);
+  assert.match(idle[idle.length - 1], /tab ✨ haiku name/);
+  const busy = frame(30, null as unknown as undefined, { prompt: { kind: 'rename', id: 'id-1', label: 'rename', buf: '', busy: true } });
+  assert.match(busy[busy.length - 1], /✨ asking haiku…/);
+  assert.doesNotMatch(busy[busy.length - 1], /tab ✨ haiku name/);
+});
+
 test('layout: the footer offers the item keys of the row with a merge request (y copy url, o open)', () => {
   const none = frame(30, undefined, { selectedId: 'id-2' });
   assert.doesNotMatch(none[none.length - 1], /copy url/, 'a row without a merge request has none');

@@ -141,8 +141,12 @@ export interface HookRecord {
   nameBy?: 'user' | 'haiku';
   /** Epoch ms of the one Haiku auto-name attempt of this session. */
   haikuTriedAt?: number;
-  /** The name SessionStart gave from the worktree or branch (no phase emoji): tells an automatic name from one the user typed. */
+  /** The name SessionStart (or the late auto-name) gave from the worktree or branch (no phase emoji): tells an automatic name from one the user typed. */
   branchTitle?: string;
+  /** The cwd whose worktree / branch the automatic name was last read from: the late auto-name looks at git again only when cwd moved off it (EnterWorktree, cd). */
+  nameCwd?: string;
+  /** UserPromptSubmit count (real prompts only, no slash command): the Haiku auto-name of a still unnamed session waits for the 2nd. */
+  promptCount?: number;
 }
 
 export interface PendingName {

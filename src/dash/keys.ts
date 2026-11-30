@@ -170,7 +170,11 @@ export interface UiState {
 export interface Toast { id: string; kind: string; title: string; body: string; session?: string; url?: string; until: number }
 
 /** `id` of a 'setting' prompt is the setting's id. */
-export interface Prompt { kind: Exclude<WriteKind, 'draft'> | 'rename' | 'setting' | 'reply' | 'link' | 'unlink'; id: string; label: string; buf: string }
+export interface Prompt {
+  kind: Exclude<WriteKind, 'draft'> | 'rename' | 'setting' | 'reply' | 'link' | 'unlink'; id: string; label: string; buf: string;
+  /** The rename prompt is waiting for Haiku's suggestion (buf is empty meanwhile; typing, esc or the answer ends the wait). */
+  busy?: boolean;
+}
 
 export interface PhaseChoice {
   /** What `sb phase` is given: a phase name or "auto". */
@@ -211,6 +215,8 @@ export type Action =
   | { t: 'write'; id: string; kind: WriteKind; arg: string | null }
   | { t: 'phase'; id: string; arg: string }
   | { t: 'rename'; id: string; name: string }
+  /** Tab in the rename prompt, or "suggest a name (haiku)" in the menu: one Haiku call for this session's name, answered later through applySuggestion. */
+  | { t: 'suggest-name'; id: string }
   /** Answer the permission request the Wants block showed (its id: the channel refuses it if another one waits now). */
   | { t: 'channel-verdict'; id: string; requestId: string; behavior: 'allow' | 'deny'; tool: string }
   /** A one-line message into the session through its channel. */
@@ -262,7 +268,7 @@ export interface DashCtx {
 
 /** One command, reached by a key or a menu entry. */
 export type Cmd =
-  | 'focus' | 'phase' | 'rename' | 'pin' | 'archive' | 'show-archived' | 'group' | 'quiet' | 'settings'
+  | 'focus' | 'phase' | 'rename' | 'suggest' | 'pin' | 'archive' | 'show-archived' | 'group' | 'quiet' | 'settings'
   | 'ci:brief' | 'ci:comments' | 'ci:classifier' | 'ci:retry' | 'ci:merge'
   | 'snooze:time' | 'snooze:change' | 'open' | 'copy-url'
   | 'write:draft' | 'write:reviewer' | 'write:label-add' | 'write:label-remove' | 'write:resolve'
@@ -283,7 +289,7 @@ const MOVED: Record<string, string> = { a: 'archive', A: 'show archived', d: 'dr
 const MR_CMDS = new Set<Cmd>(['ci:brief', 'ci:comments', 'ci:classifier', 'ci:retry', 'ci:merge', 'snooze:time', 'snooze:change', 'write:draft', 'write:reviewer', 'write:label-add', 'write:label-remove', 'write:resolve']);
 
 /** Commands that act on a session or its merge request: a GitLab line refuses them. */
-const SESSION_ONLY = new Set<Cmd>(['resume', 'dismiss', 'phase', 'rename', 'pin', 'archive', 'link-mr', 'unlink-mr', 'ci:brief', 'ci:comments', 'ci:classifier', 'ci:retry', 'ci:merge', 'snooze:time', 'snooze:change', 'write:draft', 'write:reviewer', 'write:label-add', 'write:label-remove', 'write:resolve']);
+const SESSION_ONLY = new Set<Cmd>(['resume', 'dismiss', 'phase', 'rename', 'suggest', 'pin', 'archive', 'link-mr', 'unlink-mr', 'ci:brief', 'ci:comments', 'ci:classifier', 'ci:retry', 'ci:merge', 'snooze:time', 'snooze:change', 'write:draft', 'write:reviewer', 'write:label-add', 'write:label-remove', 'write:resolve']);
 
 const PROMPTS: Record<string, { kind: Prompt['kind']; label: string }> = {
   'write:reviewer': { kind: 'reviewer', label: 'reviewer @' },
@@ -408,7 +414,8 @@ export function menuEntries(ui: UiState, ctx: DashCtx): MenuEntry[] {
     if (r) {
       e('go to its Terminal tab', 'focus', 'enter');
       e('set phase… (exploring, building, harden … auto)', 'phase', 'e');
-      e('rename… (Claude Code picks it up on your next prompt)', 'rename', 'n');
+      e('rename… (Claude Code picks it up on your next prompt; tab in the prompt asks haiku for a name)', 'rename', 'n');
+      e('suggest a name (haiku): rename prompt filled from the session\'s first prompts', 'suggest');
       e(r.pinned ? 'unpin' : 'pin (stays on top)', 'pin', 'p');
       e(r.archived ? 'unarchive' : 'archive (a session that needs you still shows)', 'archive');
       const links = r.links ?? [];
@@ -879,6 +886,10 @@ export function runCmd(cmd: Cmd, ui: UiState, ctx: DashCtx, ch: string | null): 
       if (!sel) return { ui: { ...ui, flash: 'no session selected' }, action: null };
       return { ui: { ...ui, flash: null, prompt: { kind: 'rename', id: sel.s.id, label: 'rename', buf: renamePrefill(sel.s.title) } }, action: null };
     }
+    case 'suggest': {
+      if (!sel) return { ui: { ...ui, flash: 'no session selected' }, action: null };
+      return { ui: { ...ui, flash: null, prompt: { kind: 'rename', id: sel.s.id, label: 'rename', buf: '', busy: true } }, action: { t: 'suggest-name', id: sel.s.id } };
+    }
     case 'pin': return { ui, action: sel ? { t: 'pin', id: sel.s.id } : null };
     case 'link-mr': case 'unlink-mr': {
       if (!sel) return { ui: { ...ui, flash: 'no session selected' }, action: null };
@@ -965,7 +976,7 @@ const printable = (s: string) => s.length > 0 && [...s].every((c) => c.codePoint
 
 /** Every key while a prompt is open: Esc closes the prompt (never quits), Enter submits, anything printable is text. */
 function promptKey(ui: UiState, p: Prompt, key: Key): Reduced {
-  const set = (buf: string): Reduced => ({ ui: { ...ui, flash: null, prompt: { ...p, buf } }, action: null });
+  const set = (buf: string): Reduced => { const { busy: _wait, ...rest } = p; return { ui: { ...ui, flash: null, prompt: { ...rest, buf } }, action: null }; };
   switch (key.t) {
     case 'cancel':
     case 'esc': return { ui: { ...ui, prompt: null, flash: null }, action: null };
@@ -977,15 +988,26 @@ function promptKey(ui: UiState, p: Prompt, key: Key): Reduced {
         if (!d || !v || !v.ok) return { ui: { ...ui, flash: v && !v.ok ? v.error : 'unknown setting' }, action: null };
         return { ui: { ...ui, prompt: null, flash: null }, action: { t: 'setting', id: d.id, value: v.value } };
       }
-      if (p.kind === 'rename') return { ui: { ...ui, prompt: null, flash: null }, action: { t: 'rename', id: p.id, name: p.buf } };
+      if (p.kind === 'rename') return p.busy ? { ui: { ...ui, flash: 'asking haiku… (esc cancels, or type a name)' }, action: null } : { ui: { ...ui, prompt: null, flash: null }, action: { t: 'rename', id: p.id, name: p.buf } };
       if (p.kind === 'link' || p.kind === 'unlink') return p.buf.trim() ? { ui: { ...ui, prompt: null, flash: null }, action: { t: 'mr-link', id: p.id, text: p.buf, off: p.kind === 'unlink' } } : { ui: { ...ui, prompt: null, flash: 'nothing linked' }, action: null };
       if (p.kind === 'reply') return p.buf.trim() ? { ui: { ...ui, prompt: null, flash: null }, action: { t: 'channel-say', id: p.id, text: p.buf } } : { ui: { ...ui, prompt: null, flash: 'nothing sent' }, action: null };
       return { ui: { ...ui, prompt: null, flash: null }, action: { t: 'write', id: p.id, kind: p.kind as Exclude<WriteKind, 'draft'>, arg: p.buf } };
+    // Tab asks Haiku for a name (the rename prompt only; the buffer is emptied while it thinks, typing or esc ends the wait)
+    case 'tab':
+      if (p.kind !== 'rename' || p.busy) return { ui, action: null };
+      return { ui: { ...ui, flash: null, prompt: { ...p, buf: '', busy: true } }, action: { t: 'suggest-name', id: p.id } };
     case 'backspace': return set(p.buf.slice(0, -1));
     case 'clear': return set('');
     case 'char': return printable(key.ch) ? set(p.buf + key.ch) : { ui, action: null };
     default: return { ui, action: null };
   }
+}
+
+/** Haiku answered (or did not) for the rename prompt of `id`: fills the prompt, only while it still waits (typed, esc, another session: the answer is dropped). */
+export function applySuggestion(ui: UiState, id: string, name: string | null, why = 'no suggestion'): UiState {
+  const p = ui.prompt;
+  if (!p || p.kind !== 'rename' || p.id !== id || !p.busy) return ui;
+  return name ? { ...ui, flash: null, prompt: { ...p, busy: false, buf: name } } : { ...ui, flash: why, prompt: { ...p, busy: false } };
 }
 
 /**

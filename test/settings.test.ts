@@ -147,7 +147,7 @@ test('enter / space: a bool flips, an enum cycles, a number opens the prompt; r 
   let ui = opened();
   assert.deepEqual(press(ui, { t: 'enter' }).action, { t: 'setting', id: 'autoName', value: false });
   assert.deepEqual(press({ ...ui, settingValues: { ...ui.settingValues, autoName: false } }, ch(' ')).action, { t: 'setting', id: 'autoName', value: 'haiku' });
-  ui = press(ui, ch('j'), ch('j')).ui; // dashboard.tabTint
+  ui = press(ui, ch('j'), ch('j'), ch('j')).ui; // autoNameHaiku, dashboard.grouping, dashboard.tabTint
   assert.deepEqual(press(ui, { t: 'enter' }).action, { t: 'setting', id: 'dashboard.tabTint', value: true });
   assert.deepEqual(press(ui, ch('r')).action, { t: 'setting', id: 'dashboard.tabTint', value: false, reset: true });
   ui = press(ui, ch('j')).ui; // dashboard.refreshMs

@@ -37,6 +37,7 @@ const def = (id: string, kind: SettingDef['kind'], defv: unknown, desc: string, 
 /** The curated keys, in the order the screen lists them. Defaults come from the modules that own them. */
 export const SETTINGS: SettingDef[] = [
   def('autoName', 'enum', DEFAULT_CONFIG.autoName, 'name an unnamed session after its worktree or branch', { options: [true, false, 'haiku'], note: 'haiku = branch name, then one Haiku call per new session (costs a model call)' }),
+  def('autoNameHaiku', 'bool', DEFAULT_CONFIG.autoNameHaiku, 'name a session still unnamed (on master) with Haiku after its 2nd prompt', { note: 'one Haiku call per such session; never over a name you chose' }),
   def('dashboard.grouping', 'enum', DASH_DEFAULTS.grouping, 'how the Agents list is grouped', { options: ['state', 'project'] }),
   def('dashboard.tabTint', 'bool', DASH_DEFAULTS.tabTint, 'tint each Terminal tab background by state'),
   def('dashboard.refreshMs', 'int', DASH_DEFAULTS.refreshMs, 'dashboard refresh interval, in milliseconds', { min: 250, max: 60_000 }),

@@ -16,6 +16,8 @@ import { safeId, updateRecord, writeJsonAtomic } from './state/store.ts';
  */
 
 export const AUTO_NAME_MAX = 32;
+/** The longest name the dashboard's / CLI's Haiku suggestion may have (the automatic one keeps AUTO_NAME_MAX). */
+export const SUGGEST_NAME_MAX = 40;
 export const USER_NAME_MAX = 60;
 /** How much of the first prompt the auto-name sees. */
 export const PROMPT_CLIP = 1500;
@@ -54,7 +56,7 @@ export function autoNameInput(prompt: string, branch: string | null): string {
 const EDGE = /^[\s"'`“”‘’«»*_#.,;:!?\-–—()[\]]+|[\s"'`“”‘’«»*_#.,;:!?\-–—()[\]]+$/gu;
 
 /** Haiku's answer as a name: one line, no emoji, no quotes or punctuation at the ends. null (never truncated) when empty, on several lines or over 32 characters. Pure. */
-export function cleanAutoName(out: string | null): string | null {
+export function cleanAutoName(out: string | null, max = AUTO_NAME_MAX): string | null {
   if (!out) return null;
   const lines = out.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   if (lines.length !== 1) return null;
@@ -65,7 +67,7 @@ export function cleanAutoName(out: string | null): string | null {
     .replace(EDGE, '')
     .replace(/\s+/g, ' ')
     .trim();
-  return t && t.length <= AUTO_NAME_MAX ? t : null;
+  return t && t.length <= max ? t : null;
 }
 
 /** Is this title the one SessionStart gave from the branch or worktree (with or without the phase emoji and the branch type label)? */
@@ -99,6 +101,52 @@ export function wantsHaikuName(cfg: Pick<Config, 'autoName'>, f: NameFacts): boo
   const title = f.title?.trim() ?? '';
   if (!title) return f.nameSource !== 'user';
   return isBranchTitle(title, f.rec.branchTitle);
+}
+
+export interface LateNameFacts {
+  rec: Pick<HookRecord, 'nameBy' | 'pendingName' | 'branchTitle' | 'nameCwd' | 'cwd'>;
+  /** payload.session_title of this prompt. */
+  title: string | null;
+  /** nameSource of Claude's live session file ("user" once the user named it, which a hook's sessionTitle also does). */
+  nameSource: string | null;
+}
+
+/**
+ * Cheap gate in front of the git lookup of the late auto-name (UserPromptSubmit): the session is still unnamed or carries the
+ * automatic name (Claude Code's own "derived" one, or the branch title we gave), and its cwd moved since the name was last read from git
+ * (a session started on master that EnterWorktree moved into a worktree). Never over a name the user chose (/rename, the dashboard) or Haiku gave. Pure.
+ */
+export function wantsLateName(cfg: Pick<Config, 'autoName'>, f: LateNameFacts): boolean {
+  if (cfg.autoName === false) return false;
+  const r = f.rec;
+  if (r.nameBy || r.pendingName) return false;
+  if (r.nameCwd === r.cwd) return false;
+  const title = f.title?.trim() ?? '';
+  // a hook's sessionTitle also marks the name "user": only the branch title we gave ourselves is still ours to replace
+  if (f.nameSource === 'user') return !!title && isBranchTitle(title, r.branchTitle);
+  if (!title) return true;
+  return f.nameSource !== null || isBranchTitle(title, r.branchTitle);
+}
+
+export interface AutoHaikuFacts {
+  rec: Pick<HookRecord, 'nameBy' | 'haikuTriedAt' | 'pendingName' | 'branchTitle' | 'promptCount'> | null;
+  title: string | null;
+  nameSource: string | null;
+  prompt: string | null;
+}
+
+/**
+ * Should this UserPromptSubmit start the automatic Haiku name of a session that is still unnamed (the worktree or branch gave none: it
+ * is on master)? From its 2nd real prompt, once per session (haikuTriedAt), never over a name the user chose or one waiting. Pure.
+ */
+export function wantsAutoHaiku(cfg: Pick<Config, 'autoName' | 'autoNameHaiku'>, f: AutoHaikuFacts): boolean {
+  if (cfg.autoName === false || cfg.autoNameHaiku === false || !f.rec) return false;
+  const p = f.prompt?.trim() ?? '';
+  if (!p || p.startsWith('/')) return false;
+  const r = f.rec;
+  if ((r.promptCount ?? 0) < 2 || r.haikuTriedAt || r.nameBy || r.pendingName || r.branchTitle) return false;
+  if (f.nameSource === 'user') return false;
+  return !f.title?.trim() || f.nameSource !== null;
 }
 
 /* ---------- the pending name ---------- */
@@ -135,7 +183,8 @@ export function setPendingName(sessionId: string, name: string, auto: boolean, n
 
 /* ---------- the detached job ---------- */
 
-export interface AutoNameJob { prompt: string; branch: string | null }
+/** rich: the 2nd-prompt job of a still unnamed session, which reads the first prompts from the transcript (suggest.ts) instead of the one prompt alone. */
+export interface AutoNameJob { prompt: string; branch: string | null; rich?: boolean }
 
 export function autoNameJobPath(sessionId: string): string {
   return join(stateDir(), 'autoname', safeId(sessionId) + '.json');

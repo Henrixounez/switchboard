@@ -59,6 +59,8 @@ export interface Config {
   summaryMinTurnSeconds?: number;
   /** Lot 3: name an unnamed session after its worktree or branch (SessionStart sessionTitle). "haiku" also renames it from the first prompt with one Haiku call per session (costs a model call, so opt-in). */
   autoName?: boolean | 'haiku';
+  /** Name a session that is still unnamed (no worktree or branch name possible: master) with one Haiku call after its 2nd prompt (costs a model call per such session; default on). */
+  autoNameHaiku?: boolean;
   /** Lifecycle phase emoji in the session name and tab title; see PhaseConfig. */
   phases?: PhaseConfig;
   /** GitLab module (lot 1: data layer only). See GitlabConfig. */
@@ -251,6 +253,7 @@ export const DEFAULT_CONFIG: Config = {
   summaries: false,
   summaryMinTurnSeconds: 60,
   autoName: true,
+  autoNameHaiku: true,
   phases: DEFAULT_PHASES,
   gitlab: DEFAULT_GITLAB,
 };

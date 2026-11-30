@@ -17,7 +17,7 @@ export const PANEL_MAX_ROWS = 12;
 
 const GROUP: Record<Cmd, Exclude<PanelGroup, 'Keys'>> = {
   focus: 'Go', jump: 'Go', resume: 'Go', 'resume-all': 'Go', dismiss: 'Session', 'show-dismissed': 'View', open: 'Go', 'copy-url': 'Go', log: 'Go', 'log:auto': 'Go',
-  phase: 'Session', rename: 'Session', pin: 'Session', archive: 'Session', 'link-mr': 'Session', 'unlink-mr': 'Session',
+  phase: 'Session', rename: 'Session', suggest: 'Session', pin: 'Session', archive: 'Session', 'link-mr': 'Session', 'unlink-mr': 'Session',
   'ci:brief': 'MR / CI', 'ci:comments': 'MR / CI', 'ci:classifier': 'MR / CI', 'ci:retry': 'MR / CI', 'ci:merge': 'MR / CI', 'retry-job': 'MR / CI',
   'snooze:time': 'MR / CI', 'snooze:change': 'MR / CI', 'write:draft': 'MR / CI', 'write:reviewer': 'MR / CI', 'write:label-add': 'MR / CI',
   'write:label-remove': 'MR / CI', 'write:resolve': 'MR / CI', 'pin-project': 'MR / CI',
@@ -58,6 +58,7 @@ export function shortLabel(cmd: Cmd, label: string): string {
     case 'jump': return /session/.test(label) ? 'jump to its session' : 'jump to ' + (/pick one/.test(label) ? 'an MR' : bang || 'its MR');
     case 'phase': return 'set phase';
     case 'rename': return 'rename';
+    case 'suggest': return 'suggest name (haiku)';
     case 'ci:brief': return 'copy failure brief';
     case 'ci:comments': return 'copy review comments';
     case 'ci:classifier': return 'copy ci-failures cmd';

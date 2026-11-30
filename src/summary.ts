@@ -80,16 +80,26 @@ export function maybeSummarize(rec: HookRecord, cfg: Config, eventLines: string[
 
 export type RunClaude = (stdin: string) => Promise<string | null>;
 
-export const runClaudeHaiku: RunClaude = (stdin) => new Promise((resolve) => {
+/**
+ * The headless Haiku call: hooks disabled (summaryArgs' --settings overlay + SWITCHBOARD_DISABLE=1, so the child never re-enters switchboard),
+ * no session saved, no tools, run in summarizerDir() (a temp-like dir under the state dir: gather.ts hides its transient session file),
+ * stdin written then closed, killed after `timeoutMs`. null on any failure.
+ */
+export const makeHaikuRunner = (timeoutMs: number): RunClaude => (stdin) => new Promise((resolve) => {
   mkdirSync(summarizerDir(), { recursive: true });
   const child = spawn(claudeBin(), summaryArgs(), { cwd: summarizerDir(), stdio: ['pipe', 'pipe', 'ignore'], env: { ...process.env, SWITCHBOARD_DISABLE: '1' } });
   let out = '';
-  const timer = setTimeout(() => child.kill('SIGTERM'), 90_000);
+  const timer = setTimeout(() => child.kill('SIGTERM'), timeoutMs);
   child.stdout.on('data', (d) => (out += d));
   child.on('error', () => { clearTimeout(timer); resolve(null); });
   child.on('close', (code) => { clearTimeout(timer); resolve(code === 0 ? out : null); });
   child.stdin.end(stdin);
 });
+
+export const runClaudeHaiku: RunClaude = makeHaikuRunner(90_000);
+/** Somebody is waiting for the answer (the dashboard's Tab, sb rename --suggest): give up sooner. */
+export const SUGGEST_TIMEOUT_MS = 30_000;
+export const runClaudeHaikuQuick: RunClaude = makeHaikuRunner(SUGGEST_TIMEOUT_MS);
 
 /** The final assistant text of a transcript (up to 4000 chars), read from its tail. */
 export function lastAssistantText(path: string | null): string | null {

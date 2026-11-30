@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { autoTitle, mergeHookOutput, phasedTitle, readNameSource, sessionStartTitleOutput, wantsAutoTitle, type PhasePrefix } from '../autoname.ts';
-import { consumePending, displayName, spawnAutoName, wantsHaikuName, type AutoNameJob } from '../rename.ts';
+import { consumePending, displayName, spawnAutoName, wantsAutoHaiku, wantsHaikuName, wantsLateName, type AutoNameJob } from '../rename.ts';
 import { loadConfig, phaseConfigFor, type Config } from '../config.ts';
 import { applyPhase, type PhaseDeps } from '../phase-hook.ts';
 import { branchType } from '../phase.ts';
@@ -27,7 +27,7 @@ export interface HookDeps {
   spawnNotify?: (sessionId: string, since: number) => void;
   env?: Record<string, string | undefined>;
   /** Replaced in tests: the config (autoName) and the git lookup behind the SessionStart auto-name. */
-  config?: Pick<Config, 'autoName'> & Partial<Pick<Config, 'phases' | 'projects' | 'forge'>>;
+  config?: Pick<Config, 'autoName'> & Partial<Pick<Config, 'phases' | 'projects' | 'forge' | 'autoNameHaiku'>>;
   gitInfo?: (cwd: string) => (Pick<GitInfo, 'worktree' | 'branch'> & Partial<Pick<GitInfo, 'repoRoot' | 'mainRoot'>>) | null;
   /** Replaced in tests: where the phase classifier reads git and the forge cache. */
   phase?: Omit<PhaseDeps, 'config'>;
@@ -121,11 +121,31 @@ export function handleHook(eventName: string, stdin: string, opts: { title: bool
         if (pending) {
           rec = pending.rec;
           box.rename = pending.title;
-        } else if (cfg.autoName === 'haiku' && !rec.haikuTriedAt && typeof payload.prompt === 'string') {
-          const facts = { rec, title: typeof payload.session_title === 'string' ? payload.session_title : null, nameSource: readNameSource(rec.pid), prompt: payload.prompt };
-          if (wantsHaikuName(cfg, facts)) {
+        } else {
+          const prompt = typeof payload.prompt === 'string' ? payload.prompt : null;
+          const title = typeof payload.session_title === 'string' ? payload.session_title : null;
+          if (prompt?.trim() && !prompt.trim().startsWith('/')) rec = { ...rec, promptCount: (rec.promptCount ?? 0) + 1 };
+          const nameSource = readNameSource(rec.pid);
+          // the late auto-name: the cwd moved since the name was read from git (EnterWorktree), and the session still has no name of its own
+          let late: { title: string; base: string } | null = null;
+          if (wantsLateName(cfg, { rec, title, nameSource })) {
+            late = lateName(rec, cfg, deps);
+            rec = { ...rec, nameCwd: rec.cwd };
+            if (late && late.base !== rec.branchTitle) {
+              rec = { ...rec, name: late.title, branchTitle: late.base };
+              const emoji = rec.phaseEmoji && phaseConfigFor(cfg, null).enabled ? rec.phaseEmoji : null;
+              if (emoji) rec.phaseData = { ...(rec.phaseData ?? { edits: false, sticky: null }), applied: emoji, override: null };
+              box.rename = late.title;
+            } else late = null;
+          }
+          if (!late && prompt !== null && cfg.autoName === 'haiku' && !rec.haikuTriedAt) {
+            if (wantsHaikuName(cfg, { rec, title, nameSource, prompt })) {
+              rec = { ...rec, haikuTriedAt: now };
+              box.haiku = { prompt, branch: null };
+            }
+          } else if (!late && prompt !== null && wantsAutoHaiku(cfg, { rec, title, nameSource, prompt })) {
             rec = { ...rec, haikuTriedAt: now };
-            box.haiku = { prompt: payload.prompt, branch: null };
+            box.haiku = { prompt, branch: null, rich: true };
           }
         }
       }
@@ -168,7 +188,8 @@ export function handleHook(eventName: string, stdin: string, opts: { title: bool
     if (opts.title) {
       const named = eventName === 'SessionStart' ? autoName(payload, next, deps) : null;
       // remember what the branch name was: it tells an automatic name from one the user typed, when the Haiku auto-name decides
-      if (named) updateRecord(id, (r) => (r ? { ...r, branchTitle: named.base } : null));
+      // and the cwd it was read from: the late auto-name looks at git again only when the cwd moves off it
+      if (eventName === 'SessionStart') updateRecord(id, (r) => (r ? { ...r, nameCwd: r.cwd, ...(named ? { branchTitle: named.base } : {}) } : null));
       const renamed = box.rename ? JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', sessionTitle: box.rename } }) : null;
       const seq = titleSequence(next, displayName(next) ?? procName(next) ?? named?.title ?? (next.cwd.split('/').pop() || 'claude'), !!opts.own);
       return mergeHookOutput(seq ? JSON.stringify({ terminalSequence: seq }) : null, named?.output ?? renamed);
@@ -178,6 +199,16 @@ export function handleHook(eventName: string, stdin: string, opts: { title: bool
     logError('hook ' + eventName, err);
     return null;
   }
+}
+
+/** UserPromptSubmit, once the cwd moved: the name the session's current worktree or branch gives (phase prefix as at SessionStart), and the bare name. null on a trunk. */
+function lateName(rec: HookRecord, cfg: Pick<Config, 'autoName'> & Partial<Pick<Config, 'phases' | 'projects' | 'forge'>>, deps: HookDeps): { title: string; base: string } | null {
+  const git = (deps.gitInfo ?? readGitFs)(rec.cwd);
+  const base = autoTitle(git);
+  if (!base) return null;
+  const pc = phaseConfigFor(cfg, git?.repoRoot && git.mainRoot ? { repoRoot: git.repoRoot, mainRoot: git.mainRoot } : null);
+  const phase: PhasePrefix | null = pc.enabled && rec.phaseEmoji ? { emoji: rec.phaseEmoji, label: branchType(pc, git?.branch ?? null)?.label ?? null } : null;
+  return { title: phasedTitle(base, phase), base };
 }
 
 /** SessionStart only: the sessionTitle an unnamed session gets from its worktree or branch (and that title, for the tab). */

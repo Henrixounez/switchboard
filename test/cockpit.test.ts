@@ -464,12 +464,12 @@ test('menu: the highlight is a command, not an index: entries coming and going u
     for (let i = 0; i < n; i++) u = reduceDash(u, { t: 'down' }, ctxOf([red], u), NOW).ui;
     return u;
   };
-  // ci:comments is the eighth entry while the brief entry exists, the seventh once the job stops being red (set phase… is the second, rename… the third, link an MR… the sixth)
-  const onComments = open(7);
+  // ci:comments is the ninth entry while the brief entry exists, the eighth once the job stops being red (set phase… is the second, rename… the third, suggest a name… the fourth, link an MR… the seventh)
+  const onComments = open(8);
   assert.equal(onComments.menu?.cmd, 'ci:comments');
   assert.deepEqual(reduceDash(onComments, { t: 'enter' }, ctxOf([noJob], onComments), NOW).action, { t: 'ci', id: 'id-1', kind: 'comments' }, 'the index slid, the highlighted command did not');
   // the highlighted entry itself vanishes: enter runs nothing, re-highlights the first, the next enter runs that
-  const onBrief = open(6);
+  const onBrief = open(7);
   assert.equal(onBrief.menu?.cmd, 'ci:brief');
   const gone = reduceDash(onBrief, { t: 'enter' }, ctxOf([noJob], onBrief), NOW);
   assert.equal(gone.action, null, 'nothing runs on the keypress that found the entry gone');

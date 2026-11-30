@@ -23,12 +23,12 @@ import type { Session } from './state/model.ts';
 import type { TerminalAdapter } from './terminal/adapter.ts';
 import { claudeBin, openTerminalTab } from './terminal/open-tab.ts';
 import { runSummarize } from './summary.ts';
-import { runAutoName } from './rename-run.ts';
+import { renameSession, runAutoName, suggestForSession } from './rename-run.ts';
 import { cmdPhase } from './phase-cli.ts';
 import { mergedIsCurrent } from './phase.ts';
 import { notifyMerged } from './phase-notify.ts';
 import { readForgeCache } from './project/forge.ts';
-export const LOT3_COMMANDS = new Set(['info', 'open', 'search', 'restore', 'pin', 'unpin', 'archive', 'unarchive', 'new', 'summarize', 'autoname', 'forge-refresh', 'phase']);
+export const LOT3_COMMANDS = new Set(['info', 'open', 'search', 'restore', 'pin', 'unpin', 'archive', 'unarchive', 'new', 'summarize', 'autoname', 'forge-refresh', 'phase', 'rename']);
 
 export const LOT3_HELP = `  sb info <n> [--wait]        repo, branch, dev stack, MR/PR, handoff, collisions, actions of session n
   sb open <n> [action]        quick action: editor, mr, copy, scratchpad, reveal (no action: list them)
@@ -40,6 +40,9 @@ export const LOT3_HELP = `  sb info <n> [--wait]        repo, branch, dev stack,
   sb pin|unpin|archive|unarchive <n|id>
   sb phase <n|id> <emoji|exploring|building|harden|accept|shipping|red|conflicts|merged|parked|auto>
                               force the lifecycle phase by hand, until the next detected transition
+  sb rename <n|id> <name…> | --suggest
+                              rename a session (Claude Code picks the name up at its next prompt); --suggest asks Haiku for a
+                              name from the session's first prompts and prints it, nothing is changed
   sb new <feature> [--project <path>] [--dry-run] [--no-open]
                               project's worktree command, then a window running claude -n <feature>
 `;
@@ -313,6 +316,20 @@ export async function runLot3(cmd: string, args: string[], adapter: TerminalAdap
       // a merge that is not this checkout's work any more (HEAD moved on, dirty tree) suggests no archive
       if (entry.merged && !before?.merged && mergedIsCurrent(entry.merged, entry.local ?? null, undefined)) await notifyMerged(root, branch, { adapter, cfg }).catch(() => []);
       return 0;
+    }
+    case 'rename': {
+      const [ref, ...rest] = positionals(args, []);
+      const name = rest.join(' ').trim();
+      if (!ref || (!args.includes('--suggest') && !name)) { console.error('usage: sb rename <n|id> <name…>  |  sb rename <n|id> --suggest'); return 2; }
+      const sessions = () => liveList(adapter, cfg);
+      if (args.includes('--suggest')) {
+        const r = await suggestForSession(ref, { sessions });
+        (r.code === 0 ? console.log : console.error)(r.code === 0 ? r.name : r.message);
+        return r.code;
+      }
+      const r = await renameSession(ref, name, { adapter, sessions });
+      (r.code === 0 ? console.log : console.error)(r.message);
+      return r.code;
     }
     case 'phase': {
       return cmdPhase(args, { adapter, cfg, sessions: () => liveList(adapter, cfg) });

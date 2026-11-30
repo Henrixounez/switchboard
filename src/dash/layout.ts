@@ -961,7 +961,11 @@ const oneLineSafe = (s: string): string => sanitize(s).replace(/\s+/g, ' ').trim
 
 function footerLine(ui: UiState, ctx: DashCtx, cols: number, c: Paint): string {
   // a refused value (settings prompt) says why on the prompt's own line
-  if (ui.prompt) return ' ' + c('33', ui.prompt.label.endsWith('@') ? ui.prompt.label : ui.prompt.label + ' ') + ui.prompt.buf + c('36', '▏') + (ui.flash ? '   ' + c('31', oneLineSafe(ui.flash)) : c('90', '   enter ok · esc cancel'));
+  if (ui.prompt) {
+    const p = ui.prompt;
+    const hint = p.busy ? '   esc cancel' : p.kind === 'rename' ? '   enter ok · tab ✨ haiku name · esc cancel' : '   enter ok · esc cancel';
+    return ' ' + c('33', p.label.endsWith('@') ? p.label : p.label + ' ') + (p.busy ? c('35', '✨ asking haiku…') : p.buf + c('36', '▏')) + (ui.flash ? '   ' + c('31', oneLineSafe(ui.flash)) : c('90', hint));
+  }
   if (ui.confirm) return ' ' + c('33', oneLineSafe(ui.confirm.text)) + c('1', '  [y/N]');
   if (ui.settings || ui.inbox) {
     const left = ' ' + (ui.flash ? c('33', oneLineSafe(ui.flash)) : '');
