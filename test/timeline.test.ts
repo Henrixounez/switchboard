@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { CODE, dayStartOf, laneCells, mrCells, panEnd, pipeCells, rulerText, stretches, timelineData, timelineLines, timeWindow, WORKING_CAP_MS, type TimelineData } from '../src/dash/timeline.ts';
 import type { ReportEvent } from '../src/cost/report.ts';
 import { foldLinks } from '../src/gitlab/links.ts';
-import { initialUi, itemKeys, reduceDash, type UiState } from '../src/dash/keys.ts';
+import { initialUi, itemKeys, menuEntries, reduceDash, type UiState } from '../src/dash/keys.ts';
 import { layoutFrame } from '../src/dash/layout.ts';
 import { reduceMouse } from '../src/dash/mouse.ts';
 import { visibleWidth } from '../src/dash/text.ts';
@@ -96,34 +96,58 @@ const ch = (c: string) => ({ t: 'char' as const, ch: c });
 const ctx = { order: [], nav: [], visible: [], gl: [], queue: [] };
 const press = (ui: UiState, ...keys: Array<Parameters<typeof reduceDash>[1]>): UiState => keys.reduce((u, k) => reduceDash(u, k, ctx, NOW).ui, ui);
 
-test('T opens the timeline on the Agents and Board tabs (not GitLab); + / − zoom day ⇄ 4h ⇄ 1h; ←→ move; T or esc closes; other keys stay inside it', () => {
+test('T opens the Day tab from any tab (GitLab too) and T or esc go back there; + / − zoom day ⇄ 4h ⇄ 1h; ←→ move; ↑↓ scroll; y copies the recap', () => {
   const ui = press(initialUi(), ch('T'));
+  assert.deepEqual([ui.tab, ui.dayFrom, ui.listOff], ['day', 'agents', 0]);
   assert.deepEqual(ui.timeline, { zoom: 'day', endAt: null });
-  assert.deepEqual(press({ ...initialUi(), tab: 'board' }, ch('T')).timeline, { zoom: 'day', endAt: null });
+  assert.equal(press({ ...initialUi(), tab: 'board' }, ch('T')).dayFrom, 'board');
   const gl = press({ ...initialUi(), tab: 'gitlab' }, ch('T'));
-  assert.equal(gl.timeline ?? null, null);
-  assert.match(gl.flash ?? '', /^T: the day timeline/);
+  assert.deepEqual([gl.tab, gl.dayFrom], ['day', 'gitlab']);
+  assert.equal(press(gl, ch('T')).tab, 'gitlab', 'T goes back to the tab it was pressed on');
+  assert.equal(press(gl, { t: 'esc' }).tab, 'gitlab', 'esc too');
   assert.equal(press(ui, ch('+')).timeline?.zoom, '4h');
   assert.equal(press(ui, ch('+'), ch('+'), ch('+')).timeline?.zoom, '1h');
   assert.equal(press(ui, ch('+'), ch('-')).timeline?.zoom, 'day');
   assert.equal(press(ui, ch('+'), { t: 'left' }).timeline?.endAt, at(14, 30));
-  assert.equal(press(ui, { t: 'esc' }).timeline, null);
-  assert.equal(press(ui, ch('T')).timeline, null);
-  const j = press(ui, ch('j'));
-  assert.ok(j.timeline && /timeline:/.test(j.flash ?? ''), 'j stays in the timeline');
+  const back = press(ui, ch('+'), ch('T'));
+  assert.equal(back.tab, 'agents');
+  assert.equal(press(back, ch('T')).timeline?.zoom, '4h', 'the zoom is kept for the next visit');
+  assert.equal(press(ui, ch('j'), ch('j')).listOff, 2, 'j scrolls the tab');
+  assert.equal(press(ui, { t: 'pgdn' }, { t: 'up' }).listOff, 9);
+  assert.equal(press(ui, ch('j'), ch('k'), ch('k')).listOff, 0, 'never above the top');
+  const z = press(ui, ch('z'));
+  assert.ok(z.tab === 'day' && /^Day:/.test(z.flash ?? ''), 'another key stays on the Day tab and says its keys');
   assert.equal(reduceDash(ui, ch('q'), ctx, NOW).action?.t, 'quit');
-  assert.deepEqual(itemKeys(ui, ctx).map((k) => k.key), ['+/−', 'esc']);
+  assert.deepEqual(reduceDash(ui, ch('y'), ctx, NOW).action, { t: 'copy-recap' });
+  assert.equal(reduceDash(ui, { t: 'tab' }, ctx, NOW).ui.tab, 'board', 'tab: the Day tab is the last one, then the Board');
+  assert.equal(reduceDash({ ...initialUi(), tab: 'gitlab' }, { t: 'tab' }, ctx, NOW).ui.tab, 'day');
+  assert.ok(reduceDash(ui, ch('?'), ctx, NOW).ui.menu, '? opens the menu there too');
+  assert.deepEqual(menuEntries(ui, ctx).map((e) => e.cmd).slice(0, 1), ['copy-recap']);
+  assert.ok(!menuEntries(ui, ctx).some((e) => e.cmd === 'phase'), 'no session action on the Day tab');
+  assert.deepEqual(itemKeys(ui, ctx).map((k) => k.key), ['+/−', '↑↓', 'y', 'T']);
 });
 
-test('the timeline is drawn full width over the body; a tab click closes it', () => {
-  const ui: UiState = { ...initialUi(), timeline: { zoom: 'day', endAt: null } };
-  const f = layoutFrame({ items: [], quota: { five: null, seven: null }, warning: null, quiet: false, now: NOW, peek: [], hiddenArchived: 0, ctx, timeline: DATA }, ui, { cols: 140, rows: 24 }, false);
+test('the Day tab is drawn full width, the legend above the lanes, the recap under the timeline; it scrolls; a tab click leaves it', () => {
+  const ui: UiState = { ...initialUi(), tab: 'day', timeline: { zoom: 'day', endAt: null } };
+  const inp = { items: [], quota: { five: null, seven: null }, warning: null, quiet: false, now: NOW, peek: [], hiddenArchived: 0, ctx, timeline: DATA };
+  const f = layoutFrame(inp, ui, { cols: 140, rows: 60 }, false);
   assert.equal(f.geo.listW, 140);
   assert.equal(f.geo.detailX, null);
   assert.ok(f.lines.some((l) => l.includes('TODAY')));
+  const legend = f.lines.findIndex((l) => l.includes('LEGEND'));
+  const lane = f.lines.findIndex((l) => l.startsWith(' 1 Absences'));
+  assert.ok(legend > 0 && legend < lane, 'the legend sits above the lanes');
+  assert.ok(f.lines.some((l) => l.includes('recap: reading')), 'the recap follows the timeline');
+  const short = layoutFrame(inp, { ...ui, listOff: 999 }, { cols: 140, rows: 7 }, false);
+  assert.ok(short.listOff > 0 && short.listOff < 999, 'scrolled, clamped to the last page: ' + short.listOff);
+  assert.ok(short.lines.some((l) => l.includes('recap: reading')), 'the last page shows the end of the recap');
   const tab = f.geo.tabs.find((t) => t.tab === 'gitlab')!;
   const r = reduceMouse(ui, { t: 'mouse', kind: 'press', x: tab.x0, y: f.geo.tabRow }, ctx, f.geo, NOW);
-  assert.deepEqual([r.ui.tab, r.ui.timeline], ['gitlab', null]);
+  assert.equal(r.ui.tab, 'gitlab');
+  const ag = layoutFrame(inp, initialUi(), { cols: 140, rows: 30 }, false);
+  const dayTab = ag.geo.tabs.find((t) => t.tab === 'day')!;
+  const toDay = reduceMouse(initialUi(), { t: 'mouse', kind: 'press', x: dayTab.x0, y: ag.geo.tabRow }, ctx, ag.geo, NOW).ui;
+  assert.deepEqual([toDay.tab, toDay.dayFrom], ['day', 'agents'], 'a click on Day opens it, T comes back');
 });
 
 // --- the day timeline explains itself: caption, legend with words, ended sessions, unnamed lanes, master lanes ---
@@ -143,17 +167,17 @@ test('legend: coloured chips with words, only for the states this frame draws; M
   const l = lines(only, { c: tag });
   const leg = l.filter((x) => x.includes(' working') && x.includes(' done'));
   assert.equal(leg.length, 1);
-  assert.equal(leg[0], ' <32>▓▓</><90> working</><90>  </><37>░░</><90> done</>', 'painted in each state\'s colour');
+  assert.equal(leg[0], ' <1;7> LEGEND </> <32>▓▓</><90> working</><90>  </><37>░░</><90> done</>', 'painted in each state\'s colour, after a LEGEND label');
   assert.ok(!l.some((x) => /waiting for you|idle|failed|merge train|master:/.test(x)), 'states and marks not drawn are not explained');
   // waiting + asked, with an MR line and a master lane: three legend lines
   const full = timelineData({ events: FEES, now: NOW, sessions: [sp('s-fees', 1, 'Fees', 'Fees')], links: foldLinks([{ session: 's-fees', project: 'p/x', iid: 7, source: 'created', at: at(9, 20) }]), fleet: [], merged: {}, master: { 'p/x': [{ id: 1, iid: 1, status: 'success', sha: 'a', ref: 'master', createdAt: at(10), webUrl: 'w' }] } });
   const f = lines(full);
-  assert.ok(f.some((x) => x === ' ▓▓ working  ▒▒ waiting for you (✋ where it asked)  ░░ done'), f.join('\n'));
-  assert.ok(f.includes(' ═!N═ MR open  ⇡ merge train  ◆ merged'));
-  assert.ok(f.includes(' master: ✓ passed  ✗ failed  ‖ waiting on a manual job  ● running'));
+  assert.ok(f.some((x) => x === '  LEGEND  ▓▓ working  ▒▒ waiting for you (✋ where it asked)  ░░ done'), f.join('\n'));
+  assert.ok(f.includes(' '.repeat(10) + '═!N═ MR open  ⇡ merge train  ◆ merged'), f.join('\n'));
+  assert.ok(f.includes(' '.repeat(10) + 'master: ✓ passed  ✗ failed  ‖ waiting on a manual job  ● running'));
   const a = lines(full, { ascii: true });
   for (const x of a.filter((y) => /working|MR open|master:/.test(y))) assert.match(x, /^[\x20-\x7e]+$/, 'ascii legend: ' + x);
-  assert.ok(a.some((x) => x.startsWith(' ## working  == waiting for you (! where it asked)  -- done')));
+  assert.ok(a.some((x) => x.startsWith('  LEGEND  ## working  == waiting for you (! where it asked)  -- done')));
   for (const w of [60, 120]) for (const x of lines(full, { w })) assert.ok(visibleWidth(x) <= w, w + ': ' + x);
 });
 

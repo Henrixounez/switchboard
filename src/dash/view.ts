@@ -22,6 +22,10 @@ export interface DashRow {
   ctxLevel: ContextLevel;
   /** Estimated USD from the transcript (sub-agents included), null until it has been read. */
   costUsd: number | null;
+  /** Of which today (local day). */
+  costToday?: number | null;
+  /** Tokens of the whole session: sent (input, cache reads and writes) and generated. */
+  tokens?: { in: number; out: number } | null;
   /** Minutes since the last assistant turn when the prompt cache is cold. */
   coldMin: number | null;
   /** Review badge: "!8812" for a merge request, "#12" for a pull request. */
@@ -113,6 +117,8 @@ export function buildRow(s: Session, i: RowInputs): DashRow {
     ctxPct: pct,
     ctxLevel: contextLevel(tokens, i.settings),
     costUsd: i.cost ? i.cost.totalUsd : null,
+    costToday: i.cost ? i.cost.todayUsd : null,
+    tokens: i.cost ? Object.values(i.cost.models ?? {}).reduce((a, t) => ({ in: a.in + t.input + t.cacheRead + t.cacheWrite5m + t.cacheWrite1h, out: a.out + t.output }), { in: 0, out: 0 }) : null,
     coldMin: coldMinutes(cold),
     coldInMs: msUntilCold(cold),
     pr: i.ci ? { label: i.ci.view.label, tone: i.ci.view.tone } : prBadge(i.info, sl),

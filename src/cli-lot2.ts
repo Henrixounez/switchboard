@@ -2,21 +2,24 @@
 import { loadConfig } from './config.ts';
 import { runCost, runReport } from './cost/cli.ts';
 import { renderOnce, runDashboard } from './dash/run.ts';
+import { runRecap } from './dash/recap-cli.ts';
 import { dashSettings } from './dash/settings.ts';
 import { installMenubar, runMenubar, uninstallMenubar } from './menubar.ts';
 import type { TerminalAdapter } from './terminal/adapter.ts';
 import { readTints, restoreAllTints } from './terminal/tint.ts';
 import { tintPass } from './terminal/tint-pass.ts';
 
-export const LOT2_COMMANDS = new Set(['dash', 'cost', 'report', 'menubar', 'tint']);
+export const LOT2_COMMANDS = new Set(['dash', 'cost', 'report', 'recap', 'menubar', 'tint']);
 
-export const LOT2_HELP = `  sb | sb dash [--once [--cols N] [--rows N] [--peek] [--group state|project] [--tab board|agents|gitlab] [--select !IID [--job NAME [--log]]] [--settings] [--color [off]]]
-                              live dashboard (Board | Agents | GitLab tabs, T day timeline): ↑↓ move, → detail, enter go there, space next attention, tab switch, / filter, ? actions & keys, , settings, q quit
+export const LOT2_HELP = `  sb | sb dash [--once [--cols N] [--rows N] [--peek] [--group state|project] [--tab board|agents|gitlab|day] [--select !IID [--job NAME [--log]]] [--settings] [--color [off]]]
+                              live dashboard (Board | Agents | GitLab | Day tabs, T the Day tab): ↑↓ move, → detail, enter go there, space next attention, tab switch, / filter, ? actions & keys, , settings, q quit
                               (--once --select / --job / --log: an MR of the GitLab tab, a job under the cursor, its log pane read once)
   sb cost [--today|--all] [--top N] [--json]
                               estimated cost per session from the transcripts (list prices), today and all time
   sb report [--day YYYY-MM-DD] [--json]
                               the day: sessions, cost, time working and time waiting for you
+  sb recap [--date YYYY-MM-DD] [--markdown]
+                              end-of-day recap from the caches (no GitLab call): shipped, opened, sessions, reviews, to resume, cost; --markdown for a stand-up
   sb menubar [install [--dir P] [--dry-run] | uninstall [--dir P]]
                               SwiftBar menu bar output; install links the plugin into SwiftBar's plugin folder (and, only when SwiftBar has none, creates and sets one)
   sb tint [status|apply [--force]|restore]
@@ -38,7 +41,7 @@ export async function runLot2(cmd: string, args: string[], adapter: TerminalAdap
           rows: Number(flag(args, '--rows') ?? 40) || 40,
           peek: args.includes('--peek'),
           group: group === 'project' ? 'project' : group === 'state' ? 'state' : undefined,
-          tab: flag(args, '--tab') === 'gitlab' ? 'gitlab' : flag(args, '--tab') === 'board' ? 'board' : 'agents',
+          tab: flag(args, '--tab') === 'gitlab' ? 'gitlab' : flag(args, '--tab') === 'board' ? 'board' : flag(args, '--tab') === 'day' ? 'day' : 'agents',
           settings: args.includes('--settings'),
           gl: flag(args, '--select') ? { select: flag(args, '--select')!, job: flag(args, '--job') ?? undefined, log: args.includes('--log') } : undefined,
           // "--color" alone turns colour on; "--color off" (or false / 0 / never) keeps it off
@@ -53,6 +56,8 @@ export async function runLot2(cmd: string, args: string[], adapter: TerminalAdap
       return runCost(args);
     case 'report':
       return runReport(args);
+    case 'recap':
+      return runRecap(args, adapter);
     case 'menubar': {
       if (args[0] === 'install') {
         const r = await installMenubar({ dir: flag(args, '--dir'), dryRun: args.includes('--dry-run') });

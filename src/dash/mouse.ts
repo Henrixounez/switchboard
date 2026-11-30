@@ -5,6 +5,7 @@
  */
 import { landOn, landOnGl, type Tab } from './cockpit.ts';
 import { reduceDash, treeCursor, type DashCtx, type MouseKey, type Reduced, type UiState } from './keys.ts';
+import { toDay } from './board-keys.ts';
 import { reduceLog, takeKeys } from './logpane.ts';
 import { runPanelEntry } from './actions-panel.ts';
 
@@ -87,7 +88,8 @@ export function reduceMouse(ui0: UiState, k: MouseKey, ctx: DashCtx, geo: Geomet
 
   if (k.y === geo.tabRow) {
     const t = geo.tabs.find((x) => k.x >= x.x0 && k.x < x.x1);
-    return t ? { ui: { ...ui, tab: t.tab, focus: 'list', timeline: null }, action: null } : none;
+    if (!t || t.tab === ui0.tab) return t ? { ui: { ...ui, focus: 'list' }, action: null } : none;
+    return { ui: t.tab === 'day' ? toDay(ui, ui0.tab) : { ...ui, tab: t.tab, focus: 'list' }, action: null };
   }
   // a click on an ACTIONS panel entry runs it, as the ? menu's entry would
   const act = inList ? geo.panel?.find((e) => e.y === by && k.x >= e.x0 && k.x < e.x1) : undefined;

@@ -1,6 +1,6 @@
 /**
- * Keys of the Board tab and of the day timeline, pure. reduceDash calls boardKeys first: the timeline (open) takes its keys,
- * T opens it from the Agents and Board tabs, and the Board handles its own moves (↑↓, enter, →, m, space, tab). Every other key
+ * Keys of the Board tab and of the Day tab, pure. reduceDash calls boardKeys first: the Day tab takes its keys,
+ * T opens it from any tab, and the Board handles its own moves (↑↓, enter, →, m, space, tab). Every other key
  * on the Board — the ? menu, s, o, y, e, n, digits, prompts — runs as it would on the Agents tab (a session row) or the GitLab
  * tab (an MR row) with that row selected, and the Board stays the tab on screen.
  */
@@ -11,9 +11,9 @@ import { panEnd, ZOOMS, type Zoom } from './timeline.ts';
 import { RELEASE_PREFIX, RESUME_PREFIX } from './view.ts';
 import { BOARD_RES, BOARD_RESFOLD, RESUME_FOLD } from './resume-view.ts';
 
-export const TAB_ORDER: Tab[] = ['board', 'agents', 'gitlab'];
+export const TAB_ORDER: Tab[] = ['board', 'agents', 'gitlab', 'day'];
 export const nextTab = (t: Tab): Tab => TAB_ORDER[(TAB_ORDER.indexOf(t) + 1) % TAB_ORDER.length];
-export const LANDING_TABS: Tab[] = ['agents', 'board', 'gitlab'];
+export const LANDING_TABS: Tab[] = ['agents', 'board', 'gitlab', 'day'];
 
 type Reduce = (ui: UiState, key: Key, ctx: DashCtx, now: number) => Reduced;
 
@@ -103,28 +103,56 @@ function move(ui: UiState, ctx: DashCtx, d: number): Reduced {
   return { ui: { ...ui, boardSel: keys[Math.max(0, Math.min(keys.length - 1, i + d))] }, action: null };
 }
 
-/** The timeline's keys: + / − zoom (day, 4h, 1h), ←→ move a zoomed window, T or esc closes, q quits; the rest only says so. */
-function timelineKey(ui: UiState, key: Key, now: number): Reduced {
-  const tl = ui.timeline!;
+/** Arriving on the Day tab: from `from` (T and esc go back there), at the top, the zoom kept from the last visit. */
+export function toDay(ui: UiState, from: Tab): UiState {
+  return { ...ui, tab: 'day', dayFrom: from === 'day' ? ui.dayFrom ?? 'agents' : from, focus: 'list', listOff: 0, timeline: ui.timeline ?? { zoom: 'day', endAt: null } };
+}
+
+/** The tab T or esc on the Day tab goes back to. */
+const dayBack = (ui: UiState): UiState => ({ ...ui, tab: ui.dayFrom && ui.dayFrom !== 'day' ? ui.dayFrom : 'agents', focus: 'list' });
+
+/**
+ * The Day tab's keys: + / − zoom the timeline (day, 4h, 1h), ←→ (h l) move a zoomed window, ↑↓ (j k, pgup pgdn) scroll the tab,
+ * y copies the recap as markdown, T or esc go back to the tab T was pressed on, tab the next tab, space the next attention entry
+ * (on its own tab), q quits. ? , and the digits run as anywhere else (null: reduceDash carries on); the rest only says the keys.
+ */
+function dayKey(ui: UiState, key: Key, ctx: DashCtx, now: number, reduce: Reduce): Reduced | null {
+  const tl = ui.timeline ?? { zoom: 'day' as Zoom, endAt: null };
   const zoom = (d: 1 | -1): Reduced => {
     const z = ZOOMS[Math.max(0, Math.min(ZOOMS.length - 1, ZOOMS.indexOf(tl.zoom) + d))] as Zoom;
     return { ui: { ...ui, timeline: { zoom: z, endAt: null } }, action: null };
   };
   const pan = (d: -1 | 1): Reduced => ({ ui: { ...ui, timeline: { ...tl, endAt: panEnd(tl.zoom, tl.endAt, now, d) }, flash: tl.zoom === 'day' ? '←→ move a 4h or 1h window (+ zooms in)' : null }, action: null });
+  const scroll = (d: number): Reduced => ({ ui: { ...ui, listOff: Math.max(0, (ui.listOff ?? 0) + d) }, action: null });
   switch (key.t) {
-    case 'esc': return { ui: { ...ui, timeline: null }, action: null };
+    case 'esc': return { ui: dayBack(ui), action: null };
     case 'cancel': return { ui, action: { t: 'quit' } };
     case 'left': return pan(-1);
     case 'right': return pan(1);
-    case 'tab': return { ui: { ...ui, timeline: null, tab: nextTab(ui.tab), focus: 'list' }, action: null };
-    case 'char':
-      if (key.ch === 'T') return { ui: { ...ui, timeline: null }, action: null };
-      if (key.ch === 'q') return { ui, action: { t: 'quit' } };
-      if (key.ch === '+' || key.ch === '=') return zoom(1);
-      if (key.ch === '-' || key.ch === '_' || key.ch === '−') return zoom(-1);
-      if (key.ch === 'h') return pan(-1);
-      if (key.ch === 'l') return pan(1);
-      return { ui: { ...ui, flash: 'timeline: + / − zoom · ←→ move · T or esc closes' }, action: null };
+    case 'up': return scroll(-1);
+    case 'down': return scroll(1);
+    case 'pgup': return scroll(-10);
+    case 'pgdn': return scroll(10);
+    case 'tab': return { ui: { ...ui, tab: nextTab('day'), focus: 'list' }, action: null };
+    case 'char': {
+      const ch = key.ch;
+      if (ch === 'T') return { ui: dayBack(ui), action: null };
+      if (ch === 'q') return { ui, action: { t: 'quit' } };
+      if (ch === '+' || ch === '=') return zoom(1);
+      if (ch === '-' || ch === '_' || ch === '−') return zoom(-1);
+      if (ch === 'h') return pan(-1);
+      if (ch === 'l') return pan(1);
+      if (ch === 'j') return scroll(1);
+      if (ch === 'k') return scroll(-1);
+      if (ch === 'y') return { ui, action: { t: 'copy-recap' } };
+      if (ch === ' ') {
+        // the next thing that needs you is on another tab: go there as space would from it
+        const r = reduce({ ...ui, tab: ui.dayFrom && ui.dayFrom !== 'day' ? ui.dayFrom : 'agents' }, key, ctx, now);
+        return r.ui.tab === 'day' ? { ui: { ...r.ui, tab: 'day' }, action: r.action } : r;
+      }
+      if (ch === '?' || ch === ',' || /^[0-9]$/.test(ch)) return null;
+      return { ui: { ...ui, flash: 'Day: + / − zoom · ←→ move · ↑↓ scroll · y copy the recap · T or esc back' }, action: null };
+    }
     default: return { ui, action: null };
   }
 }
@@ -137,11 +165,9 @@ export function boardKeys(ui0: UiState, key: Key, ctx: DashCtx, now: number, red
   if (key.t === 'mouse') return null;
   const busy = !!(ui0.prompt || ui0.confirm || ui0.menu || ui0.picker || ui0.mrPick || ui0.settings || ui0.filter?.editing);
   const ui: UiState = { ...ui0, lastKeyAt: now, flash: null, digitBuf: '' };
-  if (ui0.timeline && !busy) return timelineKey(ui, key, now);
-  if (!busy && key.t === 'char' && key.ch === 'T') {
-    if (ui0.tab === 'gitlab') return { ui: { ...ui, flash: 'T: the day timeline, from the Board or the Agents tab' }, action: null };
-    return { ui: { ...ui, timeline: { zoom: 'day', endAt: null } }, action: null };
-  }
+  if (ui0.tab === 'day' && !busy) return dayKey(ui, key, ctx, now, reduce);
+  // T: the Day tab from any tab (T or esc there come back)
+  if (!busy && key.t === 'char' && key.ch === 'T') return { ui: toDay(ui, ui0.tab), action: null };
   if (ui0.tab !== 'board') return null;
   if (busy || key.t === 'cancel') return via(ui0, key, ctx, now, reduce);
   const r = rowOf(ui, ctx);
@@ -191,7 +217,7 @@ export function boardKeys(ui0: UiState, key: Key, ctx: DashCtx, now: number, red
 
 /** The Board's footer keys for the row under the cursor (at most 3), and the timeline's. */
 export function boardItemKeys(ui: UiState, ctx: DashCtx): Array<{ key: string; label: string }> {
-  if (ui.timeline) return [{ key: '+/−', label: 'zoom' }, ...(ui.timeline.zoom === 'day' ? [] : [{ key: '←→', label: 'move' }]), { key: 'esc', label: 'close' }];
+  if (ui.tab === 'day') return [{ key: '+/−', label: 'zoom' }, ...(ui.timeline && ui.timeline.zoom !== 'day' ? [{ key: '←→', label: 'move' }] : []), { key: '↑↓', label: 'scroll' }, { key: 'y', label: 'copy recap' }, { key: 'T', label: 'back' }];
   if (relOf(ui, ctx)) return [{ key: 'm', label: 'release lane' }];
   const k = boardCursor(ui.boardSel, ctx.board);
   if (k === BOARD_RESFOLD) return [{ key: '→', label: 'expand' }];

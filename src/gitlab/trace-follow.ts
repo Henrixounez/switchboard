@@ -55,6 +55,19 @@ export interface TraceFollowResult {
 const lastRead = new Map<number, number>();
 export function resetTraceFollow(): void { lastRead.clear(); }
 
+/**
+ * The per-job throttle every trace read goes through (the log pane's follow and the shard test counts alike): 0 when a read of
+ * this job may be sent now (it is then recorded as sent), else the milliseconds until one may. So two readers never read the
+ * same job twice within TRACE_FOLLOW_MIN_MS.
+ */
+export function claimTraceRead(jobId: number, now: number): number {
+  const last = lastRead.get(jobId);
+  if (last !== undefined && now - last >= 0 && now - last < TRACE_FOLLOW_MIN_MS) return TRACE_FOLLOW_MIN_MS - (now - last);
+  lastRead.set(jobId, now);
+  for (const [id, at] of lastRead) if (now - at > 10 * 60_000) lastRead.delete(id); // jobs nobody follows any more
+  return 0;
+}
+
 /** Content-Range "bytes 6157-6656/6657" -> start and total. */
 function contentRange(h: string | undefined): { start: number; total: number } | null {
   const m = /^bytes\s+(\d+)-\d+\/(\d+)$/i.exec(h ?? '');
@@ -90,13 +103,8 @@ export async function fetchTraceFollow(
   projectPath: string, jobId: number, deps: GlabDeps,
   opts: { sinceBytes?: number; maxLines?: number; tailBytes?: number } = {},
 ): Promise<TraceFollowResult> {
-  const now = (deps.now ?? Date.now)();
-  const last = lastRead.get(jobId);
-  if (last !== undefined && now - last >= 0 && now - last < TRACE_FOLLOW_MIN_MS) {
-    return { throttled: true, retryInMs: TRACE_FOLLOW_MIN_MS - (now - last), result: null, value: null };
-  }
-  lastRead.set(jobId, now);
-  for (const [id, at] of lastRead) if (now - at > 10 * 60_000) lastRead.delete(id); // jobs nobody follows any more
+  const wait = claimTraceRead(jobId, (deps.now ?? Date.now)());
+  if (wait > 0) return { throttled: true, retryInMs: wait, result: null, value: null };
   const tail = Math.max(1024, opts.tailBytes ?? DEFAULT_TAIL_BYTES);
   const result = await glabRest('projects/' + encodeURIComponent(projectPath) + '/jobs/' + jobId + '/trace', deps, 'GET', { Range: 'bytes=-' + tail });
   const maxLines = opts.maxLines ?? DEFAULT_LINES;

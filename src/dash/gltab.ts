@@ -154,7 +154,7 @@ export const GROUP_TODOS = 'grp:todos';
  * green. Projects are ordered by their most urgent MR, projects with no MR after; lines tied to no project follow under
  * OTHER, then the collapsed review and todo groups. "open" holds the expanded groups' keys.
  */
-export function glItems(d: GlTabData, open: readonly string[] = []): GlItem[] {
+export function glItems(d: GlTabData, open: readonly string[] = [], now: number = Date.now()): GlItem[] {
   const out: GlItem[] = [];
   const mrs = sortMrs(d.mrs);
   if (mrs.length === 0) out.push({ kind: 'line', key: null, line: { text: 'no open merge request in the fleet', dim: true } });
@@ -186,6 +186,11 @@ export function glItems(d: GlTabData, open: readonly string[] = []): GlItem[] {
       out.push({ kind: 'line', key: refKey(ref), line: { text: 'no open MR · default branch not read yet', dim: true, ref, project: p } });
     }
   }
+  // TRAINS: each pinned project's merge train, always listed (the diagram used to show only inside an MR's detail). No call: fleet.trains
+  if (d.pinned?.length) {
+    out.push({ kind: 'header', label: 'TRAINS' });
+    for (const p of d.pinned) out.push(...trainItems(p, d, now));
+  }
   const loose = side.filter((l) => projectOf(l) === null);
   if (loose.length) {
     out.push({ kind: 'header', label: 'OTHER' });
@@ -200,6 +205,26 @@ export function glItems(d: GlTabData, open: readonly string[] = []): GlItem[] {
   const reviews = d.lines.filter((l) => l.ref?.kind === 'todo');
   group(GROUP_REVIEWS, 'Reviews for me', Math.max(d.counts.reviews, reviews.length), reviews);
   group(GROUP_TODOS, 'Todos', d.counts.todos, d.lines.filter((l) => l.ref?.kind === 'todos'));
+  return out;
+}
+
+/**
+ * A pinned project's merge train as list lines (no cursor stop): "merge train: empty" dim when it has no car, else the diagram of
+ * each target branch's cars (train.ts), the user's own cars highlighted. From fleet.trains, which the watcher reads every poll.
+ */
+export function trainItems(project: string, d: GlTabData, now: number): GlItem[] {
+  const p = project.toLowerCase();
+  const cars = Object.entries(d.trains ?? {}).find(([k]) => k.toLowerCase() === p)?.[1] ?? [];
+  const name = project.split('/').pop() || project;
+  if (!cars.length) return [{ kind: 'line', key: null, line: { text: name + ' · merge train: empty', dim: true, project } }];
+  const mine = d.mrs.filter((m) => m.mr.projectPath.toLowerCase() === p).map((m) => m.mr.iid);
+  const samples = Object.entries(d.history.trains).find(([k]) => k.toLowerCase() === p)?.[1] ?? null;
+  const out: GlItem[] = [];
+  for (const target of [...new Set(cars.map((c) => c.target))]) {
+    for (const l of trainDiagram(cars, { target, mine, shown: -1, samples, now })) {
+      out.push({ kind: 'line', key: null, line: { text: (l.bold ? name + ' · ' : '') + l.text, ...(l.tone ? { tone: l.tone } : {}), ...(l.dim ? { dim: true } : {}), project } });
+    }
+  }
   return out;
 }
 

@@ -14,7 +14,7 @@ import { RELEASE_PREFIX, RESUME_PREFIX, type DashRow } from './view.ts';
 import type { ResumeEntry } from '../history/resume.ts';
 import { RESUME_FOLD } from './resume-view.ts';
 import { canReply, channelRequest } from './channel.ts';
-import { boardItemKeys, boardKeys, nextTab } from './board-keys.ts';
+import { boardItemKeys, boardKeys, nextTab, toDay } from './board-keys.ts';
 import type { BoardView } from './board.ts';
 import type { Zoom } from './timeline.ts';
 import { retryKey } from './retry-key.ts';
@@ -155,8 +155,10 @@ export interface UiState {
   mrPick?: { id: string; keys: string[]; at: string } | null;
   /** Board tab cursor: the row's key ("b:<session id>", "b:mr:<key>", "b:todo:<id>", "b:rel:<project>"); unset = the first row. */
   boardSel?: string | null;
-  /** The day timeline (T), drawn over the Agents or Board body until esc: its zoom and, zoomed in, the window's end (null = now). */
+  /** The Day tab's timeline zoom and, zoomed in, the window's end (null = now). Kept while the user is on another tab. */
   timeline?: { zoom: Zoom; endAt: number | null } | null;
+  /** The tab T (or esc) on the Day tab goes back to: the one T was pressed on. */
+  dayFrom?: Tab | null;
 }
 
 /** `id` of a 'setting' prompt is the setting's id. */
@@ -213,6 +215,8 @@ export type Action =
   | { t: 'resume'; ids: string[] }
   /** Dismiss (on) a TO RESUME row, or bring it back (prefs.json). */
   | { t: 'dismiss'; id: string; on: boolean }
+  /** y on the Day tab: the end-of-day recap as stand-up markdown, on the clipboard. */
+  | { t: 'copy-recap' }
   | null;
 
 export const DIGIT_WAIT_MS = 700;
@@ -250,7 +254,7 @@ export type Cmd =
   | 'write:draft' | 'write:reviewer' | 'write:label-add' | 'write:label-remove' | 'write:resolve'
   | 'log' | 'log:auto'
   | 'jump' | 'pin-project' | 'link-mr' | 'unlink-mr' | 'retry-job' | 'job-grid'
-  | 'resume' | 'resume-all' | 'dismiss' | 'show-dismissed';
+  | 'resume' | 'resume-all' | 'dismiss' | 'show-dismissed' | 'copy-recap';
 
 /** Direct item keys. The rest of the actions live in the ? menu only. */
 const DIRECT: Record<string, Cmd> = {
@@ -303,7 +307,7 @@ export interface Reduced { ui: UiState; action: Action }
 
 /** The item keys the footer offers for the selection (at most 3, only those that would do something). */
 export function itemKeys(ui: UiState, ctx: DashCtx): Array<{ key: string; label: string }> {
-  if (ui.tab === 'board' || ui.timeline) return boardItemKeys(ui, ctx);
+  if (ui.tab === 'board' || ui.tab === 'day') return boardItemKeys(ui, ctx);
   if (ui.tab === 'gitlab') {
     const t = ctx.gl.find((x) => x.key === ui.glSel);
     if (ui.glLog?.focus) return [{ key: 'f', label: ui.glLog.follow ? 'unfollow' : 'follow' }, { key: '/', label: 'search' }, { key: '←', label: 'close' }];
@@ -344,6 +348,7 @@ export interface MenuEntry { label: string; key: string | null; cmd: Cmd }
 export function menuEntries(ui: UiState, ctx: DashCtx): MenuEntry[] {
   const out: MenuEntry[] = [];
   const e = (label: string, cmd: Cmd, key: string | null = null) => out.push({ label, key, cmd });
+  if (ui.tab === 'day') e('copy the end-of-day recap as markdown (stand-up: shipped, opened, sessions, reviews, to resume, cost)', 'copy-recap', 'y');
   if (ui.tab === 'gitlab') {
     const t = ctx.gl.find((x) => x.key === ui.glSel);
     const rc = ui.focus === 'detail' ? treeCursor(ui, ctx) : null;
@@ -379,7 +384,7 @@ export function menuEntries(ui: UiState, ctx: DashCtx): MenuEntry[] {
       e('pin / unpin its project (stays listed with 0 open MRs)', 'pin-project', 'P');
     } else if (t?.url) { e('open in the browser', 'open', 'o'); e('copy its url', 'copy-url', 'y'); }
     if (t && !t.mr && projectOfTarget(t)) e('pin / unpin ' + (projectOfTarget(t)!.split('/').pop() ?? '') + ' (stays listed with 0 open MRs)', 'pin-project', 'P');
-  } else {
+  } else if (ui.tab !== 'day') {
     const r = ctx.order.find((x) => x.s.id === ui.selectedId);
     const res = resumeSel(ui, ctx);
     if (res) {
@@ -509,7 +514,7 @@ export function reduceDash(ui0: UiState, key: Key, ctxIn: DashCtx | DashRow[], n
     case 'down': return move(1);
     case 'right': return onGl ? glRight(cleared, ctx) : onResFold ? expandResume(cleared) : right(cleared, sel, onFold);
     case 'left': return onGl ? glLeft(cleared, ctx) : onRes && ui.focus !== 'detail' ? foldResume(cleared) : left(cleared, sel, ctx);
-    case 'tab': return { ui: { ...cleared, tab: nextTab(ui.tab), focus: 'list', glLog: null }, action: null };
+    case 'tab': return { ui: nextTab(ui.tab) === 'day' ? toDay({ ...cleared, glLog: null }, ui.tab) : { ...cleared, tab: nextTab(ui.tab), focus: 'list', glLog: null }, action: null };
     case 'pgup': case 'pgdn': return { ui: cleared, action: null };
     case 'enter':
       if (onResFold) return expandResume(cleared);
@@ -783,6 +788,7 @@ function pinProject(ui: UiState, ctx: DashCtx): Reduced {
 
 /** One command for the selection, from a direct key (`ch`) or the menu (`ch` null). */
 export function runCmd(cmd: Cmd, ui: UiState, ctx: DashCtx, ch: string | null): Reduced {
+  if (cmd === 'copy-recap') return ui.tab === 'day' ? { ui, action: { t: 'copy-recap' } } : { ui: { ...ui, flash: 'the recap is on the Day tab (T)' }, action: null };
   if (cmd === 'log') return openLog(ui, ctx);
   if (cmd === 'log:auto') return toggleAutoLog(ui);
   if (cmd === 'jump') return jump(ui, ctx);

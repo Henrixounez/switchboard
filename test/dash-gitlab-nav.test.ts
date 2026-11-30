@@ -101,7 +101,9 @@ test('gitlab nav: the Agents cursor never walks into the GitLab lines; tab switc
   assert.equal(ui.glSel, 'master:' + PROJECT, 'clamped at the first line');
   assert.equal(ui.selectedId, 'id-3');
   ui = press(ui, gl, { t: 'tab' }).ui;
-  assert.equal(ui.tab, 'board', 'tab goes on to the Board');
+  assert.equal(ui.tab, 'day', 'tab goes on to the Day tab');
+  ui = press(ui, gl, { t: 'tab' }).ui;
+  assert.equal(ui.tab, 'board', 'then the Board');
   ui = press(ui, gl, { t: 'tab' }).ui;
   assert.equal(ui.tab, 'agents', 'and round to the Agents tab');
   assert.equal(ui.selectedId, 'id-3');

@@ -21,7 +21,7 @@ const GROUP: Record<Cmd, Exclude<PanelGroup, 'Keys'>> = {
   'ci:brief': 'MR / CI', 'ci:comments': 'MR / CI', 'ci:classifier': 'MR / CI', 'ci:retry': 'MR / CI', 'ci:merge': 'MR / CI', 'retry-job': 'MR / CI',
   'snooze:time': 'MR / CI', 'snooze:change': 'MR / CI', 'write:draft': 'MR / CI', 'write:reviewer': 'MR / CI', 'write:label-add': 'MR / CI',
   'write:label-remove': 'MR / CI', 'write:resolve': 'MR / CI', 'pin-project': 'MR / CI',
-  'job-grid': 'View', 'show-archived': 'View', group: 'View', quiet: 'View', settings: 'View',
+  'job-grid': 'View', 'copy-recap': 'Go', 'show-archived': 'View', group: 'View', quiet: 'View', settings: 'View',
 };
 const ORDER: Array<Exclude<PanelGroup, 'Keys'>> = ['Go', 'Session', 'MR / CI', 'View'];
 const OFF = /\s*\(gitlab\.writeActions off\)\s*$/;
@@ -38,7 +38,12 @@ export function panelEntries(ui: UiState, ctx: DashCtx): PanelEntry[] {
       out.push({ group: g, key: e.key ?? '', label, short: shortLabel(e.cmd, label), value: 'cmd:' + e.cmd, ...(off ? { disabled: 'writeActions off' } : {}) });
     }
   }
-  if (ui.tab !== 'gitlab') out.push({ group: 'Keys', key: 'T', label: 'day timeline (one lane per session today)', short: 'timeline', value: 'key:T' });
+  if (ui.tab === 'day') {
+    out.push({ group: 'Keys', key: '+/−', label: 'zoom the timeline in (day → 4h → 1h); − zooms out', short: 'zoom', value: 'key:+' });
+    out.push({ group: 'Keys', key: '←→', label: 'move a zoomed window', short: 'move', value: 'key:h' });
+    out.push({ group: 'Keys', key: '↑↓', label: 'scroll the Day tab (timeline, then the recap)', short: 'scroll', value: 'key:j' });
+  }
+  out.push({ group: 'Keys', key: 'T', label: ui.tab === 'day' ? 'back to the tab you came from' : 'the Day tab: timeline of today + end-of-day recap', short: ui.tab === 'day' ? 'back' : 'day', value: 'key:T' });
   out.push({ group: 'Keys', key: 'space', label: 'next thing that needs you', short: 'next', value: 'key: ' });
   out.push({ group: 'Keys', key: 'tab', label: 'switch tab', short: 'switch', value: 'tab' });
   out.push({ group: 'Keys', key: '?', label: 'all actions & keys (type to filter)', short: 'all', value: 'key:?' });
@@ -69,6 +74,7 @@ export function shortLabel(cmd: Cmd, label: string): string {
     case 'pin-project': return 'pin project';
     case 'job-grid': return /close/.test(label) ? 'close job grid' : 'job history grid';
     case 'settings': return 'settings';
+    case 'copy-recap': return 'copy recap (markdown)';
     case 'resume': return 'reopen (claude --resume)';
     case 'resume-all': return 'reopen all unfinished' + (label.match(/\(\d+\)/)?.[0] ? ' ' + label.match(/\(\d+\)/)![0] : '');
     case 'dismiss': return /undismiss/.test(label) ? 'undismiss' : 'dismiss';

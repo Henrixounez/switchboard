@@ -31,6 +31,7 @@ import { jobGridLines } from './jobgrid.ts';
 import { boardLines } from './board.ts';
 import { boardAs } from './board-keys.ts';
 import { timelineLines, type TimelineData } from './timeline.ts';
+import { dayLines, type Recap } from './recap.ts';
 import { PANEL_MAX_ROWS, PANEL_MIN_ROWS, panelEntries, type PanelEntry } from './actions-panel.ts';
 
 /** The lane of a GitLab tab line, when it is a pinned project's default-branch line (or its placeholder) with a release profile. */
@@ -84,8 +85,10 @@ export interface LayoutInput {
   glLogRunning?: boolean;
   /** The job the log pane shows has not started (created, pending, preparing…): no log yet, read again until there is one. */
   glLogWaiting?: boolean;
-  /** The day timeline's data (T), read by the runner while it is open. */
+  /** The Day tab's timeline data, read by the runner while the tab is shown. */
   timeline?: TimelineData | null;
+  /** The Day tab's end-of-day recap (recap.ts), read by the runner while the tab is shown. */
+  recap?: Recap | null;
   /** dashboard.actionsPanel: the ACTIONS panel under the list when it leaves room (default on). */
   actionsPanel?: boolean;
 }
@@ -230,7 +233,7 @@ export function headerLine(h: HeaderInput, cols: number, c: Paint): string {
 export interface RowOpts { /** a detail pane sits beside the list: the title takes all the free width and the inline detail is dropped */ beside?: boolean; unseen?: boolean; attention?: boolean; stale?: boolean; now?: number; /** the frame's column widths (see rowCols); alone, the row sizes them to itself */ cols?: RowCols }
 
 /** The widths of a list row's columns, computed once per frame over the rows shown so the columns line up and no blank cell is reserved. */
-export interface RowCols { numW: number; glyphW: number; /** 0: phases are off, no cell and no separator */ phaseW: number; ageW: number; /** some row shown has a merge request */ mr: boolean; /** the MR cell's width: its glyph, then "!iid+N" for a session that owns MRs (1 when no row has a link) */ mrW?: number; /** the ship track column (ci tr ma st): some row has one and the list is wide enough */ track?: boolean }
+export interface RowCols { numW: number; glyphW: number; /** 0: phases are off, no cell and no separator */ phaseW: number; ageW: number; /** some row shown has a merge request */ mr: boolean; /** the MR cell's width: its glyph, then "!iid+N" for a session that owns MRs (1 when no row has a link) */ mrW?: number; /** the ship track column (ci tr ma st): some row has one and the list is wide enough */ track?: boolean; /** the cost column ("$4.12", right-aligned): some row's transcript was read and the list is wide enough */ cost?: boolean; costW?: number }
 
 /** The ship track cell: four glyphs, two spaces apart ("✓  ✓  ✓  ⏸"), under the header "ci tr ma st". */
 export const TRACK_W = 10;
@@ -262,13 +265,14 @@ export function rowCols(rows: DashRow[], now?: number): RowCols {
     if ((r.ci ? r.ci.view.tone : r.pr ? r.pr.tone : null) || r.links?.length) cols.mr = true;
     cols.mrW = Math.max(cols.mrW ?? 1, visibleWidth(mrCell(r, plainPaint, false)));
     if (r.ship?.length) cols.track = true;
+    if (r.costUsd != null) { cols.cost = true; cols.costW = Math.max(cols.costW ?? 0, fmtUsd(r.costUsd).length); }
   }
   return cols;
 }
 
 /** The columns of a row that are not its title: dot, cursor, number, glyph, phase cell, age, MR column, one separator each and a right margin. */
 export function rowFixed(k: RowCols): number {
-  return 7 + k.numW + k.glyphW + k.ageW + (k.phaseW ? 1 + k.phaseW : 0) + (k.mr ? 1 + (k.mrW ?? 1) : 0) + (k.track ? 1 + TRACK_W : 0);
+  return 7 + k.numW + k.glyphW + k.ageW + (k.phaseW ? 1 + k.phaseW : 0) + (k.mr ? 1 + (k.mrW ?? 1) : 0) + (k.track ? 1 + TRACK_W : 0) + (k.cost ? 1 + (k.costW ?? 0) : 0);
 }
 
 /** The MR column: ✗ red · ● running or waiting · ✓ green · ⇡ on a merge train. */
@@ -334,7 +338,7 @@ export function rowLine(r: DashRow, selected: boolean, width: number, c: Paint, 
   const glyph = c(GLYPH_CODE[s.state] ?? '', cell(listGlyph(s), k.glyphW));
   // the lifecycle phase emoji, measured into its cell (no cell at all when phases are off)
   const phase = k.phaseW ? cell(s.phase?.emoji ?? '', k.phaseW) + ' ' : '';
-  const right = ' ' + padW(ageCell(r, c, o), k.ageW, true) + (k.mr ? ' ' + padW(mrCell(r, c, !!o.stale), k.mrW ?? 1) : '') + (k.track ? ' ' + trackCell(r, c, !!o.stale) : '') + ' ';
+  const right = ' ' + padW(ageCell(r, c, o), k.ageW, true) + (k.mr ? ' ' + padW(mrCell(r, c, !!o.stale), k.mrW ?? 1) : '') + (k.track ? ' ' + trackCell(r, c, !!o.stale) : '') + (k.cost ? ' ' + padW(r.costUsd != null ? c('90', fmtUsd(r.costUsd)) : '', k.costW ?? 0, true) : '') + ' ';
   const fixed = 3 + k.numW + 1 + k.glyphW + 1 + (k.phaseW ? k.phaseW + 1 : 0) + visibleWidth(right);
   const room = Math.max(4, width - fixed);
   let mid: string;
@@ -365,6 +369,8 @@ function listLines(items: Item[], ui: UiState, width: number, c: Paint, o: { kno
   const cols = rowCols(items.flatMap((it) => (it.kind === 'row' ? [it.row] : [])), o.now);
   // the track is the first column to go when the list is narrow
   if (cols.track && width - rowFixed(cols) < TRACK_TITLE_MIN) cols.track = false;
+  // then the cost column
+  if (cols.cost && width - rowFixed(cols) < TRACK_TITLE_MIN) cols.cost = false;
   let labelled = false;
   for (const it of items) {
     keys.push(it.kind === 'header' ? null : itemKey(it));
@@ -475,7 +481,7 @@ export function metersLine(r: DashRow, c: Paint): string {
   const ctxCode = r.ctxLevel === 'red' ? '1;31' : r.ctxLevel === 'ok' ? '' : ORANGE;
   if (r.ctxPct !== null) bits.push('ctx ' + c(ctxCode, meter(r.ctxPct) + ' ' + r.ctxPct + '%') + (r.ctxTokens !== null ? ' ' + fmtTokens(r.ctxTokens) : ''));
   else if (r.ctxTokens !== null) bits.push('ctx ' + c(ctxCode, fmtTokens(r.ctxTokens)));
-  if (r.costUsd !== null) bits.push(fmtUsd(r.costUsd));
+  if (r.costUsd !== null) bits.push(fmtUsd(r.costUsd) + (r.costToday ? ' (today ' + fmtUsd(r.costToday) + ')' : '') + (r.tokens ? c('90', ' ' + fmtTokens(r.tokens.in) + ' tok in · ' + fmtTokens(r.tokens.out) + ' out') : ''));
   if (r.coldMin !== null) bits.push(c('36', '❄ cold ' + (r.coldMin >= 60 ? Math.floor(r.coldMin / 60) + 'h' : r.coldMin + 'm')));
   else if (r.coldInMs != null) bits.push('cache warm ' + Math.ceil(r.coldInMs / 60_000) + 'm');
   const ds = r.info?.devStack;
@@ -758,7 +764,7 @@ function glGroupDetail(it: GlItem & { kind: 'group' }, d: GlTabData, w: number, 
 
 const GLOBAL_KEYS = [
   '↑↓/jk move · →/l detail · ←/h back · enter go there · space next attention',
-  'tab switch tab · / filter · ? this menu · esc back · q quit · 1-9 focus a session · m session ↔ MR (again: back) · T day timeline',
+  'tab switch tab · / filter · ? this menu · esc back · q quit · 1-9 focus a session · m session ↔ MR (again: back) · T Day tab (timeline + recap)',
 ];
 
 /** The GitLab tab's glyphs, in the ? menu (the list rows carry no inline legend). */
@@ -1037,7 +1043,7 @@ export function layoutFrame(inp: LayoutInput, ui: UiState, size: Size, color = t
 
   const top: string[] = [headerLine({ rows: allRows, queue: queue.length, pending: !!inp.pending, health, quota: inp.quota, now: inp.now }, cols, c)];
   if (inp.warning) top.push(' ' + c('33', inp.warning));
-  const tabNames: Array<{ tab: Tab; text: string }> = [{ tab: 'board', text: 'Board' }, { tab: 'agents', text: 'Agents' }, { tab: 'gitlab', text: 'GitLab' }];
+  const tabNames: Array<{ tab: Tab; text: string }> = [{ tab: 'board', text: 'Board' }, { tab: 'agents', text: 'Agents' }, { tab: 'gitlab', text: 'GitLab' }, { tab: 'day', text: 'Day' }];
   const tabPos: Geometry['tabs'] = [];
   let tabsText = '';
   let tx = 1;
@@ -1054,8 +1060,8 @@ export function layoutFrame(inp: LayoutInput, ui: UiState, size: Size, color = t
 
   const footer = [footerLine(ui, ctx, cols, c)];
   const h = Math.max(1, rows - top.length - footer.length);
-  // the Board and the day timeline are full width
-  const split = cols >= SPLIT_MIN_COLS && ui.tab !== 'board' && !ui.timeline;
+  // the Board and the Day tab are full width
+  const split = cols >= SPLIT_MIN_COLS && ui.tab !== 'board' && ui.tab !== 'day';
   const glTab = inp.glTab ?? null;
   const lw = split ? listWidth(cols, listNeed(ui.tab as 'agents' | 'gitlab', inp.items, inp.gitlab, glTab?.items), ui.tab === 'gitlab' && glTab ? GL_LIST_MAX : LIST_MAX) : cols;
   const dw = split ? cols - lw - 1 : cols;
@@ -1065,8 +1071,8 @@ export function layoutFrame(inp: LayoutInput, ui: UiState, size: Size, color = t
   const resSel = ui.tab === 'agents' && ui.selectedId?.startsWith(RESUME_PREFIX) ? ctx.resume?.find((e) => RESUME_PREFIX + e.id === ui.selectedId) ?? null : null;
   const resFold = ui.tab === 'agents' && ui.selectedId === RESUME_FOLD;
   const relLane = ui.tab === 'agents' && ui.selectedId?.startsWith(RELEASE_PREFIX) ? inp.glTab?.data.lanes?.[ui.selectedId.slice(RELEASE_PREFIX.length)] ?? null : null;
-  const list = ui.timeline
-    ? (() => { const tl = timelineLines(inp.timeline ?? { lanes: [], events: [], mrs: [], master: [], dayStart: inp.now }, { w: cols, h, now: inp.now, zoom: ui.timeline.zoom, endAt: ui.timeline.endAt, c }); return { lines: tl, sel: 0, keys: tl.map(() => null) as Array<string | null> }; })()
+  const list = ui.tab === 'day'
+    ? (() => { const tl = dayLines(inp.timeline ?? null, inp.recap ?? null, { w: cols, now: inp.now, zoom: ui.timeline?.zoom ?? 'day', endAt: ui.timeline?.endAt ?? null, c }); return { lines: tl, sel: 0, keys: tl.map(() => null) as Array<string | null> }; })()
     : ui.tab === 'board'
     ? boardLines(ctx.board ?? { rows: [], releases: [], keys: [] }, ui.boardSel ?? null, cols, c, { now: inp.now, stale })
     : ui.tab === 'agents'
@@ -1118,7 +1124,7 @@ export function layoutFrame(inp: LayoutInput, ui: UiState, size: Size, color = t
   const geo: Geometry = { cols, rows, tabRow: top.length - 1, tabs: tabPos, bodyY: top.length, bodyH: h, listW: null, detailX: null, listKeys: [], entries: [], overlay };
   // the ACTIONS box sits at the bottom of the left column, blank rows between it and the list (not over the timeline, nor
   // while the settings screen is up)
-  const panelOn = inp.actionsPanel !== false && !ui.timeline && overlay !== 'settings';
+  const panelOn = inp.actionsPanel !== false && ui.tab !== 'day' && overlay !== 'settings';
   const withPanel = (v: { lines: string[]; keys: Array<string | null>; start: number }, w: number) => {
     if (!panelOn || v.lines.length >= h) return v;
     const p = actionsPanelLines(panelEntries(ui, ctx), w, h - v.lines.length - 1, c);
@@ -1136,7 +1142,7 @@ export function layoutFrame(inp: LayoutInput, ui: UiState, size: Size, color = t
     geo.detailX = 0;
     geo.entries = d.entries;
   } else if (!split) {
-    if (overlay || (ui.focus === 'detail' && !ui.timeline && ui.tab !== 'board')) {
+    if (overlay || (ui.focus === 'detail' && ui.tab !== 'day' && ui.tab !== 'board')) {
       const d = detail(cols);
       body = d.lines;
       geo.detailX = 0;
@@ -1145,6 +1151,12 @@ export function layoutFrame(inp: LayoutInput, ui: UiState, size: Size, color = t
       geo.detailCells = overlay ? [] : detailCells;
       geo.graph = !overlay && graph;
       geo.log = !overlay && logH ? { y0: upH, h: logH } : null;
+    } else if (ui.tab === 'day') {
+      // the Day tab scrolls as one page (↑↓ move listOff): clamped here, the runner keeps what was drawn
+      listOff = Math.max(0, Math.min(listOff, list.lines.length - h));
+      body = list.lines.slice(listOff, listOff + h);
+      geo.listW = cols;
+      geo.listKeys = body.map(() => null);
     } else {
       const v = withPanel(scrollTo(list.lines, list.keys, list.sel, h, listOff), cols);
       listOff = v.start;

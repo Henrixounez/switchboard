@@ -144,7 +144,8 @@ test('board keys: ↑↓ move, enter goes to the session tab, → its Agents det
   const t1 = press(w, ui, { t: 'tab' }).ui;
   const t2 = press(w, t1, { t: 'tab' }).ui;
   const t3 = press(w, t2, { t: 'tab' }).ui;
-  assert.deepEqual([t1.tab, t2.tab, t3.tab], ['agents', 'gitlab', 'board']);
+  const t4 = press(w, t3, { t: 'tab' }).ui;
+  assert.deepEqual([t1.tab, t2.tab, t3.tab, t4.tab], ['agents', 'gitlab', 'day', 'board']);
   assert.deepEqual(itemKeys(ui, frame(w, ui)).map((k) => k.key), ['enter', '→', 'm']);
 });
 
@@ -181,7 +182,7 @@ test('landing tab: dashboard.landingTab picks the first tab (agents by default, 
   assert.equal(dashSettings(undefined).landingTab, 'agents');
   assert.equal(dashSettings({ dashboard: { landingTab: 'board' } } as never).landingTab, 'board');
   assert.equal(dashSettings({ dashboard: { landingTab: 'nope' } } as never).landingTab, 'agents');
-  assert.deepEqual(SETTINGS.find((s) => s.id === 'dashboard.landingTab')?.options, ['agents', 'board', 'gitlab']);
+  assert.deepEqual(SETTINGS.find((s) => s.id === 'dashboard.landingTab')?.options, ['agents', 'board', 'gitlab', 'day']);
 });
 
 /* ---------- the ACTIONS panel (actions-panel.ts) ---------- */
@@ -207,7 +208,7 @@ test('actions panel: its entries are the ? menu\'s for the same selection, on ev
   assert.equal(rev.disabled, 'writeActions off');
   assert.equal(rev.label, 'add a reviewer');
   assert.equal(panelEntries({ ...gl, writeActions: true }, cg).find((e) => e.value === 'cmd:write:reviewer')!.disabled, undefined);
-  assert.ok(!panelEntries(gl, cg).some((e) => e.key === 'T'), 'T says "not here" on the GitLab tab: not offered there');
+  assert.ok(panelEntries(gl, cg).some((e) => e.key === 'T' && e.short === 'day'), 'T opens the Day tab from the GitLab tab too');
   assert.deepEqual(panelEntries(agents, ca).filter((e) => e.group === 'Keys').map((e) => e.key), ['T', 'space', 'tab', '?']);
 });
 
@@ -249,11 +250,11 @@ test('actions panel: a box at the bottom of the left column, keyed entries in sh
   // the Board draws it too; the GitLab tab dims a write action that has a key, with (off)
   const bUi: UiState = { ...initialUi(), tab: 'board', boardSel: 'b:id-6' };
   const b = layoutFrame(inp, bUi, { cols: 160, rows: 44 }, false);
-  const ky = b.lines.findIndex((l) => /│ T timeline · space next · tab switch · \? all +│/.test(l));
+  const ky = b.lines.findIndex((l) => /│ T day · space next · tab switch · \? all +│/.test(l));
   assert.ok(ky > 0, 'wide enough: every global key on one dim line');
   const bclick = (x: number) => reduceMouse(bUi, { t: 'mouse', kind: 'press', x, y: ky }, frame(w, bUi), b.geo, NOW);
-  assert.ok(bclick(b.lines[ky].indexOf('T timeline')).ui.timeline, 'a global key runs as if pressed');
-  assert.equal(bclick(b.lines[ky].indexOf(' · tab') + 1).ui.timeline ?? null, null, 'between two keys: nothing');
+  assert.equal(bclick(b.lines[ky].indexOf('T day')).ui.tab, 'day', 'a global key runs as if pressed');
+  assert.equal(bclick(b.lines[ky].indexOf(' · tab') + 1).ui.tab, 'board', 'between two keys: nothing');
   assert.ok(b.lines.some((l) => /│ (Go|Session) +│/.test(l)) || b.lines.some((l) => /enter +go to its tab {2,}m +jump/.test(l)), 'two columns or group headings');
   const glUi: UiState = { ...initialUi(), tab: 'gitlab', glSel: ctx.gl.find((t) => t.ref.kind === 'mr' && t.ref.id === linkKey(CAISSE, 219).toLowerCase())!.key };
   const g = layoutFrame({ ...inp, ctx: frame(w, glUi) }, glUi, { cols: 160, rows: 60 }, false);

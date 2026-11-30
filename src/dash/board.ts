@@ -53,6 +53,8 @@ export interface BoardView {
   keys: string[];
   /** The TO RESUME group on top (folded to one line when the rows in flight need the room). */
   resume?: { entries: ResumeEntry[]; collapsed: boolean } | null;
+  /** One line on the pinned projects' merge trains, pointing at the GitLab tab's TRAINS section; null with no pinned project. */
+  trains?: { text: string; busy: boolean } | null;
 }
 
 /** The Board cursor id of a pinned project's release line. */
@@ -162,7 +164,23 @@ export function boardView(rows: DashRow[], gl: GlTabData | null | undefined, now
   });
   const res = resume?.entries.length ? resume : null;
   const resKeys = !res ? [] : res.collapsed ? [BOARD_RESFOLD] : groupByDay(res.entries, now).flatMap((d) => d.entries.map((e) => BOARD_RES + e.id));
-  return { rows: out, releases, keys: [...resKeys, ...out.map((r) => r.key), ...releases.map((r) => r.key)], resume: res };
+  return { rows: out, releases, keys: [...resKeys, ...out.map((r) => r.key), ...releases.map((r) => r.key)], resume: res, trains: trainsHint(gl) };
+}
+
+/** The Board's train hint: each pinned project's car count (and the user's own car's place), or "empty"; the diagram is the GitLab tab's. */
+export function trainsHint(gl: GlTabData | null | undefined): BoardView['trains'] {
+  const pins = gl?.pinned ?? [];
+  if (!pins.length) return null;
+  const parts: string[] = [];
+  for (const p of pins) {
+    const cars = Object.entries(gl?.trains ?? {}).find(([k]) => k.toLowerCase() === p.toLowerCase())?.[1] ?? [];
+    if (!cars.length) continue;
+    const mine = new Set((gl?.mrs ?? []).filter((m) => m.mr.projectPath.toLowerCase() === p.toLowerCase()).map((m) => m.mr.iid));
+    const sorted = [...cars].sort((a, b) => a.carId - b.carId);
+    const at = sorted.findIndex((c) => mine.has(c.iid));
+    parts.push((p.split('/').pop() || p) + ' ' + cars.length + ' car' + (cars.length === 1 ? '' : 's') + (at >= 0 ? ' (yours: !' + sorted[at].iid + ', #' + (at + 1) + ')' : ''));
+  }
+  return parts.length ? { text: '⇡ merge train: ' + parts.join(' · ') + ' — the diagram: GitLab tab → TRAINS', busy: true } : { text: 'merge trains: empty — GitLab tab → TRAINS shows them when cars ride', busy: false };
 }
 
 /** The cursor's row: the one chosen, else the first (a row that left the board hands the cursor to the top). */
@@ -281,6 +299,12 @@ export function boardLines(b: BoardView, sel: string | null, w: number, c: Paint
       lines.push(' ' + (on ? c('36', '▸') + ' ' : '  ') + c(r.tone === 'bad' ? '31' : r.tone === 'wait' ? '33' : '0', clipW(r.text, Math.max(1, w - 4))));
       keys.push(r.key);
     }
+  }
+  if (b.trains) {
+    lines.push('');
+    keys.push(null);
+    lines.push(' ' + c(b.trains.busy ? '33' : '90', clipW(b.trains.text, Math.max(1, w - 2))));
+    keys.push(null);
   }
   return { lines, keys, sel: at };
 }

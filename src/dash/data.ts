@@ -1,4 +1,7 @@
+import { statSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 import type { Config } from '../config.ts';
+import { localDay } from '../cost/transcript.ts';
 import { findTranscript, sessionCost, type CostIndex, type SessionCost } from '../cost/index.ts';
 import { harvestQuota, project, readQuotaHistory, type Projection } from '../cost/quota.ts';
 import { readStatusline } from '../cost/statusline.ts';
@@ -71,6 +74,28 @@ export interface EnrichDeps {
   links?: (id: string) => RowLink[];
 }
 
+/**
+ * A session's cost, kept while its transcript is unchanged: the key is the main transcript's mtime and size, the mtimes of its
+ * sub-agent folders (a new sub-agent file) and the day (today's share). An unchanged key reuses the last SessionCost without
+ * touching the index, so a refresh never re-reads (nor walks the sub-agent folders of) a transcript that did not move. A
+ * sub-agent writing into an existing file is picked up at the main transcript's next write (its result lands there).
+ */
+const costMemo = new Map<string, { key: string; cost: SessionCost }>();
+export function costOf(idx: CostIndex, id: string, path: string, now: number, compute: typeof sessionCost = sessionCost): SessionCost {
+  let key: string | null = null;
+  try {
+    const st = statSync(path);
+    key = path + ':' + st.mtimeMs + ':' + st.size + ':' + localDay(now);
+    const sub = join(dirname(path), basename(path, '.jsonl'));
+    for (const d of [sub, join(sub, 'subagents')]) { try { key += ':' + statSync(d).mtimeMs; } catch { key += ':-'; } }
+  } catch { key = null; }
+  const hit = costMemo.get(id);
+  if (key !== null && hit?.key === key) return hit.cost;
+  const cost = compute(idx, id, path, now);
+  if (key !== null) costMemo.set(id, { key, cost });
+  return cost;
+}
+
 /** Impure: read the statusline snapshot, the transcript cost and the prefs of every session into dashboard rows. */
 export function enrichSessions(sessions: Session[], d: EnrichDeps): DashRow[] {
   const settings: DashSettings = dashSettings(d.cfg);
@@ -84,7 +109,7 @@ export function enrichSessions(sessions: Session[], d: EnrichDeps): DashRow[] {
         path = findTranscript(s.id, { transcriptPath: s.transcriptPath, cwd: s.cwd });
         d.paths.set(s.id, path);
       }
-      if (path) cost = sessionCost(d.idx, s.id, path, d.now);
+      if (path) cost = costOf(d.idx, s.id, path, d.now);
     }
     return buildRow(s, { sl: snap?.data ?? null, slMtimeMs: snap?.mtimeMs, cost, info: d.info(s.id), pinned: prefs.pinned.includes(s.id), archived: prefs.archived.includes(s.id), settings, now: d.now, ci: d.ci?.(s.id) ?? null, etaAt: d.eta?.(s.id) ?? null, channel: d.channel?.(s) ?? null, links: d.links?.(s.id) ?? [] });
   });

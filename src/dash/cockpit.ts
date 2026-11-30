@@ -14,7 +14,7 @@ import { IDLE_FOLD_OVER, itemKey, layoutItems, selectableRows, type DashRow, typ
 import type { ResumeEntry } from '../history/resume.ts';
 import { resumeCollapsed, resumeItems, resumeLineCount, shownEntries } from './resume-view.ts';
 
-export type Tab = 'board' | 'agents' | 'gitlab';
+export type Tab = 'board' | 'agents' | 'gitlab' | 'day';
 
 /** After a key (or while a menu is open) the list keeps its order this long: a row never jumps under the cursor. */
 export const FREEZE_MS = 3000;
@@ -250,7 +250,7 @@ export function buildFrame(rows: DashRow[], gitlab: SectionLine[] | undefined, u
     if (rel.length) av = { ...av, items: [...av.items, { kind: 'header', label: 'RELEASES (pinned)', count: rel.length }, ...rel], nav: [...av.nav, ...rel.map(itemKey)] };
   }
   // the GitLab tab: MR rows, master, collapsed groups (glData from the runner); the flat section lines without it
-  const items = glData ? glItems(glData, ui.glOpen ?? []) : null;
+  const items = glData ? glItems(glData, ui.glOpen ?? [], now) : null;
   const all = items ? glTargets(items) : tabTargets(gitlab);
   const selMr = items && ui.glSel ? items.find((it) => it.kind === 'mr' && it.key === ui.glSel) : undefined;
   // a pinned project's default-branch line: its release lane is the detail, and the cursor walks its lines

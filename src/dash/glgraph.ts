@@ -12,6 +12,7 @@ import { fmtDuration, type CiTone } from '../gitlab/session.ts';
 import type { Job, PipelineNeeds, Stage } from '../gitlab/types.ts';
 import { childStages, collapseShards, DONE, DOT, jobGlyph, jobSeconds, jobTone, shardOf, type GlMr, type GlTabData } from './gltab.ts';
 import { clipW, padW, strWidth, truncateVisible } from './text.ts';
+import { isTestJob } from './shardcounts.ts';
 import { testProgressText, type TestProgress } from './testprogress.ts';
 
 /** A column is never narrower than this (room for "▸✓ test:unit:api…  ▰▰▱▱ 45%") nor wider than COL_MAX. */
@@ -72,7 +73,10 @@ export function progressCell(j: Pick<Job, 'name' | 'status' | 'startedAt'>, runs
 const clean = (s: string) => sanitize(s).replace(/\s+/g, ' ').trim();
 
 function jobCell(j: Job, key: string, runs: JobRun[] | null, now: number, tp?: GlTabData['testProgress']): GCell {
-  const prog = progressCell(j, runs, now, j.status === 'running' && typeof j.id === 'number' ? tp?.(j.id) : null);
+  const count = j.status === 'running' && typeof j.id === 'number' ? tp?.(j.id) ?? null : null;
+  let prog = progressCell(j, runs, now, count);
+  // a running test job whose count is not read yet: the time-based % is only a stand-in, drawn grey until the count arrives
+  if (prog && tp && !count && prog.tone === 'wait' && isTestJob(j.name)) prog = { ...prog, tone: 'none' };
   const secs = jobSeconds(j, now);
   const right = prog ? prog.text : j.status === 'manual' ? 'manual' : j.status === 'skipped' ? 'skipped' : secs !== null ? fmtDuration(secs) : j.status;
   return { key, glyph: jobGlyph(j), name: clean(j.name), right, rightTone: prog?.tone, tone: jobTone(j), names: [j.name] };

@@ -1,5 +1,5 @@
 /**
- * The day timeline (T on the Agents and Board tabs, esc closes): one lane per session active today, drawn from the hooks'
+ * The day timeline (the Day tab, T from any tab; T or esc go back): the legend first, then one lane per session active today, drawn from the hooks'
  * events.jsonl (working ▓, waiting on you ▒ with ✋ where it asked, done ░, idle ·, failed or stuck !), a line under it for its
  * MRs (created ══!N══, joined the train ⇡, merged ◆, from the link ledger, the fleet and merged.json), one lane per project's
  * default branch (the cached pipelines: ✓ ✗ ‖ ●), an hour ruler and a now marker, fitted to the width. Zoom: the day, 4 h, 1 h.
@@ -212,10 +212,10 @@ export function timelineLines(d: TimelineData, o: TimelineOpts): string[] {
   /** A session lane's label; "(ended hh:mm)" dim after it, the name clipped to leave it room. */
   const laneLab = (l: TlLane) => { const sfx = ended(l); return ' ' + padW(clipW(l.label, labelW - strWidth(sfx)) + (sfx ? c('90', sfx) : ''), labelW) + ' '; };
   const zooms = ZOOMS.map((z) => (z === o.zoom ? c('1;7', ' ' + z + ' ') : c('90', z))).join(' ');
-  const title = ' ' + c('1', 'TODAY') + c('90', ' ' + hhmm(win.start) + '–' + hhmm(win.end) + ' · ') + zooms + c('90', '  + / − zoom' + (o.zoom === 'day' ? '' : ' · ←→ move') + ' · T / esc close');
-  const out: string[] = [title, ''];
-  out.push(c('90', lab('') + rulerText(win, n, o.now, ascii)));
-  if (d.lanes.length > 0) out.push(c('90', clipW(' one lane per Claude session today · colour = what it was doing', o.w)));
+  const title = ' ' + c('1', 'TODAY') + c('90', ' ' + hhmm(win.start) + '–' + hhmm(win.end) + ' · ') + zooms + c('90', '  + / − zoom' + (o.zoom === 'day' ? '' : ' · ←→ move') + ' · T / esc back');
+  const out: string[] = [title];
+  const ruler: string[] = [c('90', lab('') + rulerText(win, n, o.now, ascii))];
+  if (d.lanes.length > 0) ruler.push(c('90', clipW(' one lane per Claude session today · colour = what it was doing', o.w)));
   const body: string[] = [];
   const seen = new Set<string>();
   let anyMr = false;
@@ -238,11 +238,15 @@ export function timelineLines(d: TimelineData, o: TimelineOpts): string[] {
   if (chips.length) legend.push(truncateVisible(' ' + chips.join(c('90', '  ')), o.w));
   if (anyMr) legend.push(truncateVisible(' ' + c('36', asciiOf('═', ascii) + c('1;36', '!N') + asciiOf('═', ascii)) + c('90', ' MR open  ') + c('33', asciiOf('⇡', ascii)) + c('90', ' merge train  ') + c('32', asciiOf('◆', ascii)) + c('90', ' merged'), o.w));
   if (projects.length) legend.push(truncateVisible(' ' + c('90', 'master: ') + c('32', asciiOf('✓', ascii)) + c('90', ' passed  ') + c('31', asciiOf('✗', ascii)) + c('90', ' failed  ') + c('33', asciiOf('‖', ascii)) + c('90', ' waiting on a manual job  ') + c('33', asciiOf('●', ascii)) + c('90', ' running'), o.w));
-  const room = Math.max(0, o.h - out.length - 1 - legend.length);
+  // the legend opens the view (owner: make it obvious): a LEGEND label on its first line, the marks it explains after it
+  if (legend.length) {
+    out.push(truncateVisible(' ' + c('1;7', ' LEGEND ') + legend[0], o.w));
+    for (const l of legend.slice(1)) out.push(truncateVisible(' ' + ' '.repeat(8) + l, o.w));
+  }
+  out.push('', ...ruler);
+  const room = Math.max(0, o.h - out.length);
   const shown = body.length > room ? [...body.slice(0, Math.max(0, room - 1)), c('90', lab('') + '… ' + (body.length - room + 1) + ' more lines')] : body;
   out.push(...shown);
-  out.push('');
-  out.push(...legend);
   return out.slice(0, o.h);
 }
 
