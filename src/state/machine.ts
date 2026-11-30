@@ -166,12 +166,14 @@ export function applyEvent(prev: HookRecord | null, ev: HookEvent): HookRecord {
       if (Array.isArray(p.background_tasks)) rec.workerIds = [];
       rec.backgroundTasks = countBackgroundTasks(p.background_tasks);
       rec.lastMessage = p.last_assistant_message ? clip(p.last_assistant_message, 300) : rec.lastMessage;
+      rec.lastTurnMs = rec.turnStartedAt ? ev.now - rec.turnStartedAt : null;
       rec.turnStartedAt = null;
       enter(rec, 'done', null, ev.now);
       break;
     case 'StopFailure': {
       const err = String(p.error ?? 'unknown');
       const detail = clip(p.last_assistant_message || p.error_details || err, 200);
+      rec.lastTurnMs = rec.turnStartedAt ? ev.now - rec.turnStartedAt : null;
       rec.turnStartedAt = null;
       enter(rec, 'failed', { kind: 'error', detail: err + (detail && detail !== err ? ': ' + detail : '') }, ev.now);
       break;

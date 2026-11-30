@@ -12,13 +12,34 @@ export interface Config {
   glyphGraceSeconds: number;
   notifications: {
     enabled: boolean;
-    /** auto = terminal-notifier when installed, otherwise osascript. */
-    backend: 'auto' | 'terminal-notifier' | 'osascript';
+    /** auto = alerter (action buttons) when installed, else terminal-notifier, else osascript. */
+    backend: 'auto' | 'alerter' | 'terminal-notifier' | 'osascript';
     /** Needs-you alerts stay on screen until acted on (see README for how each backend does it). */
     persistentNeedsYou: boolean;
-    sounds: { done: string | null; needsYou: string | null; failed: string | null };
+    sounds: NotifySounds;
     /** Seconds to wait before posting, so a state that flips straight back never alerts. */
     settleSeconds: number;
+    /** 0..1, afplay -v. */
+    volume: number;
+    /** Say a short phrase ("caisse refund needs you") for needs-you and its escalations (macOS say). */
+    speak: boolean;
+    /** Session alerts posted within this many seconds of each other fold into one summary banner; 0 = off. */
+    burstSeconds: number;
+    /** Re-post an unanswered needs-you (louder: sounds.escalation) at each of these minutes, then stop. */
+    escalate: boolean;
+    escalateMinutes: number[];
+    /** sb dash rings the terminal bell once on a needs-you (the Dock icon bounces). */
+    bell: boolean;
+    /** Seconds the one-line toast stays at the top of sb dash after a notification. 0 = no toast. */
+    toastSeconds: number;
+    /** Quiet by itself while macOS Focus / Do Not Disturb is on or the screen is shared (quietAllows still pass). */
+    smartQuiet: boolean;
+    /** A merge request waiting this many hours for your review gets one nudge a day; 0 = off. */
+    reviewNudgeHours: number;
+    /** Count only weekdays (Saturday and Sunday do not age a review request). */
+    reviewNudgeWorkingHours: boolean;
+    /** Lines kept in the inbox (inbox.jsonl). */
+    inboxKeep: number;
   };
   /** State kinds still alerting while quiet mode is on. */
   quietAllows: Array<'needs-you' | 'done' | 'failed'>;
@@ -42,6 +63,20 @@ export interface Config {
   gitlab?: GitlabConfig;
   /** Where the installed copy lives and where its `sb` launcher goes (env SWITCHBOARD_APP_DIR / SWITCHBOARD_BIN_DIR win). "~" allowed. */
   install?: { appDir?: string; binDir?: string };
+}
+
+/** Sound names: a macOS system sound (/System/Library/Sounds) or one of ~/Library/Sounds (.aiff, .wav, .m4a, .caf). Names only, never a path. */
+export interface NotifySounds {
+  done: string | null;
+  needsYou: string | null;
+  failed: string | null;
+  /** A pipeline of your MR failed (its first red job). */
+  pipelineFailed: string | null;
+  mrMerged: string | null;
+  deployedStaging: string | null;
+  releasedProduction: string | null;
+  /** A needs-you still unanswered (notifications.escalateMinutes). */
+  escalation: string | null;
 }
 
 export interface GitlabConfig {
@@ -191,8 +226,19 @@ export const DEFAULT_CONFIG: Config = {
     enabled: true,
     backend: 'auto',
     persistentNeedsYou: false,
-    sounds: { done: 'Glass', needsYou: 'Sosumi', failed: 'Basso' },
+    sounds: { done: 'Glass', needsYou: 'Sosumi', failed: 'Basso', pipelineFailed: 'Basso', mrMerged: 'Purr', deployedStaging: 'Pop', releasedProduction: 'Hero', escalation: 'Funk' },
     settleSeconds: 1.5,
+    volume: 1,
+    speak: false,
+    burstSeconds: 10,
+    escalate: true,
+    escalateMinutes: [3, 10],
+    bell: true,
+    toastSeconds: 5,
+    smartQuiet: true,
+    reviewNudgeHours: 24,
+    reviewNudgeWorkingHours: true,
+    inboxKeep: 200,
   },
   quietAllows: ['needs-you'],
   projects: {},

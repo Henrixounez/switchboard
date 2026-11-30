@@ -20,6 +20,8 @@ import { reconcile, type AgentRow } from '../reconcile.ts';
 import { formatList } from '../render.ts';
 import type { Session } from '../state/model.ts';
 import { readRuntime, writeLastList, writeRuntime } from '../state/runtime.ts';
+import { markInboxRead, readInbox, type InboxEntry } from '../notify/inbox.ts';
+import { newToast } from './toast.ts';
 import type { TerminalAdapter } from '../terminal/adapter.ts';
 import { applyTints } from '../terminal/tint.ts';
 import { enrichSessions, InfoCache, quotaView, type QuotaView } from './data.ts';
@@ -111,6 +113,8 @@ export class Collector {
   defs: SettingDef[] = SETTINGS;
   /** The TO RESUME group: ended sessions of the last working day that left work (history/resume.ts). */
   resume: ResumeEntry[] = [];
+  /** The notifications inbox, newest first (inbox.jsonl). */
+  inbox: InboxEntry[] = [];
   resumeReader = new ResumeReader();
 
   constructor(onInfo: () => void = () => {}) {
@@ -147,6 +151,12 @@ export class Collector {
     this.seq++;
     this.enrich(now);
     this.readResume(now);
+    this.readInbox();
+  }
+
+  /** The inbox, newest first. Never throws. */
+  readInbox(): void {
+    try { this.inbox = readInbox().reverse(); } catch { this.inbox = []; }
   }
 
   /** The owned MRs of a session with their status (link ledger, fleet, merged.json, ship track); the fleet is read once, on first need. */
@@ -575,7 +585,14 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
     }
     return recapCache.value;
   };
-  const frameNow = () => buildFrame(col.rows, col.gitlab, ui, Date.now(), snap, glShown(), col.resume);
+  const frameNow = () => {
+    const fr = buildFrame(col.rows, col.gitlab, ui, Date.now(), snap, glShown(), col.resume);
+    fr.ctx.inbox = col.inbox;
+    return fr;
+  };
+  /** Notifications posted before the dashboard opened never toast; each one after it toasts once. */
+  const toastSince = Date.now();
+  const toasted = new Set<string>();
   /** The ctx of the last draw(): keys reduce against what the user sees, not against a frame rebuilt with a later clock. */
   let drawnCtx: DashCtx | null = null;
   const ctxNow = (): DashCtx => keyContext(drawnCtx, () => frameNow().ctx);
@@ -842,6 +859,17 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
         } catch (e) { ui = { ...ui, flash: 'could not write the link: ' + (e as Error).message.slice(0, 80) }; return; }
       }
       ui = { ...ui, flash: r.flash };
+    } else if (a.t === 'inbox-open') {
+      markInboxRead([a.id]);
+      col.readInbox();
+      const s = a.session ? col.sessions.find((x) => x.id === a.session) : undefined;
+      if (s) await perform({ t: 'focus', id: s.id });
+      else if (a.url) await perform({ t: 'gl-link', kind: 'open', url: a.url, label: 'the notification\'s page' });
+      else ui = { ...ui, flash: a.session ? 'that session is gone' : 'nothing to open for this notification' };
+    } else if (a.t === 'inbox-read-all') {
+      const n = markInboxRead('all');
+      col.readInbox();
+      ui = { ...ui, flash: n ? n + ' marked read' : 'nothing unread' };
     } else if (a.t === 'quiet') {
       const rt = readRuntime();
       rt.quiet = !rt.quiet;
@@ -964,6 +992,9 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
       await col.refresh(adapter);
       // the shown MR's running test jobs, minus the one the log pane already follows
       counter.pump(shownTestJobs(col.glTab, ui.tab, ui.glSel).filter((j) => j.jobId !== (ui.tab === 'gitlab' ? ui.glLog?.jobId : undefined)));
+      const nt = newToast(col.inbox, toasted, toastSince, Date.now(), col.cfg.notifications);
+      if (nt.toast) ui = { ...ui, toast: nt.toast };
+      if (nt.bell) out.write('\x07');
       draw();
       if (!col.withCost) {
         // the first paint did not wait for the transcripts: read them now and paint again

@@ -166,7 +166,7 @@ test('enter / space: a bool flips, an enum cycles, a number opens the prompt; r 
 
 test('turning gitlab.writeActions ON asks y/N; OFF does not; anything but y drops it', () => {
   let ui = opened();
-  ui = press(ui, ...Array.from({ length: SETTINGS.length - 1 }, () => ch('j'))).ui;
+  ui = press(ui, ...Array.from({ length: SETTINGS.findIndex((d) => d.id === 'gitlab.writeActions') }, () => ch('j'))).ui;
   assert.equal(ui.settings?.at, 'gitlab.writeActions');
   const ask = press(ui, { t: 'enter' });
   assert.equal(ask.action, null, 'nothing written yet');
@@ -188,14 +188,16 @@ const input = (): LayoutInput => ({ items: [], quota: { five: null, seven: null 
 test('the screen marks values that differ from the default, explains the highlighted one, and is full width', () => {
   const values = settingValues({ autoName: 'haiku', gitlab: { todos: 'all' } });
   const ui = { ...opened(values), settingValues: values };
-  const f = layoutFrame(input(), ui, { cols: 90, rows: 24 }, false);
+  // tall enough for every setting (the Notifications section included): the window scrolls otherwise
+  const f = layoutFrame(input(), ui, { cols: 90, rows: 44 }, false);
   const text = f.lines.join('\n');
   assert.match(text, /▸ autoName\s+haiku\s+\*/);
   assert.match(text, /gitlab\.todos\s+all\s+\*/);
   assert.match(text, /dashboard\.tabTint\s+false\s{2,}[^*]/, 'a default value carries no mark');
   assert.match(text, /default true · values true \| false \| haiku · now haiku/);
   assert.match(text, /one Haiku call per new session/);
-  assert.ok(f.lines.every((l) => l.length <= 90) && f.lines.length <= 24);
+  assert.ok(f.lines.every((l) => l.length <= 90) && f.lines.length <= 44);
+  assert.match(text, /Notifications/, 'the notification settings sit under their own heading');
   assert.equal(f.geo.overlay, 'settings');
   assert.equal(f.geo.detailX, 0);
   assert.equal(f.geo.entries.length, SETTINGS.length);

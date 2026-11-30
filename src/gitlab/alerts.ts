@@ -1,7 +1,8 @@
 import { loadConfig, type Config } from '../config.ts';
 import { decide, type Decision } from '../notify/decide.ts';
 import type { NotifyBackend } from '../notify/backend.ts';
-import { playSound } from '../notify/sound.ts';
+import { deliver } from '../notify/deliver.ts';
+import { smartQuiet } from '../notify/smart-quiet.ts';
 import { readGitFs, type GitFs } from '../project/gitfs.ts';
 import { readRuntime, readShown, updateShown } from '../state/runtime.ts';
 import { listRecords, logError } from '../state/store.ts';
@@ -107,7 +108,7 @@ export async function processCiAlerts(deps: CiAlertDeps): Promise<Array<{ event:
       title: (owner ? owner.title + ' · ' : '') + '!' + mr.iid + ' CI',
       lastMessage: null,
       tabFrontmost: !!owner?.tty && owner.tty === front,
-      quiet: readRuntime().quiet || inQuietHours(now, cfg.gitlab?.quietHours),
+      quiet: readRuntime().quiet || inQuietHours(now, cfg.gitlab?.quietHours) || smartQuiet(cfg, now) !== null,
       cfg,
       shown: readShown()[key] ?? null,
     });
@@ -115,9 +116,13 @@ export async function processCiAlerts(deps: CiAlertDeps): Promise<Array<{ event:
     if (decision.action === 'post' && deps.backend) {
       const prev = readShown()[key];
       if (prev?.pid) await deps.backend.remove(key, prev.pid);
-      const { pid: alertPid } = await deps.backend.post({ group: key, title: decision.title, message: decision.message, persistent: false, ...(owner ? { focus: owner.id } : { open: mr.webUrl }) });
+      const jobUrl = typeof e.jobUrl === 'string' && e.jobUrl ? e.jobUrl : null;
+      const link = jobUrl ? { url: jobUrl, label: 'Open job' } : mr.webUrl ? { url: mr.webUrl, label: 'Open MR' } : null;
+      const { pid: alertPid } = await deliver(
+        { group: key, title: decision.title, message: decision.message, persistent: false, ...(owner ? { focus: owner.id } : { open: mr.webUrl }), ...(link ? { link } : {}), kind: 'ci-failed', sound: cfg.notifications.sounds.pipelineFailed ?? decision.sound },
+        { backend: deps.backend, cfg, now, ...(deps.sound ? { sound: deps.sound } : {}) },
+      );
       updateShown((m) => { m[key] = { kind: 'failed', since: e.at, backend: deps.backend!.name, pid: alertPid, postedAt: now }; });
-      (deps.sound ?? playSound)(decision.sound);
     }
   };
   for (const e of todo) {

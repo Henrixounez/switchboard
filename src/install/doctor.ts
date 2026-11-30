@@ -1,7 +1,8 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { accessSync, constants, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { loadConfig } from '../config.ts';
-import { findTerminalNotifier } from '../notify/backend.ts';
+import { findAlerter, findTerminalNotifier } from '../notify/backend.ts';
+import { probeSmartQuiet, smartQuietWhy, type SmartQuietProbe } from '../notify/smart-quiet.ts';
 import { ALERTS_ADVICE, NOTIFY_FIX, parseDiagnose, writeNotifyHealth, type Diagnose } from '../notify/health.ts';
 import { defaultSettingsPath, sbScriptPath, stateDir } from '../paths.ts';
 import { probeAccessibility, probeAutomation } from '../terminal/terminal-app.ts';
@@ -99,6 +100,22 @@ export function titleCheck(settings: any): Check | null {
   return { name: 'tab title', level: 'ok', detail: "Claude Code also writes its own title (installed with --keep-claude-title)" };
 }
 
+/** Pure: the doctor line for alerter (action buttons on banners). */
+export function alerterCheck(bin: string | null): Check {
+  return bin
+    ? { name: 'alerter', level: 'ok', detail: bin + ' (banners get Focus / Open MR / Open job buttons)' }
+    : { name: 'alerter', level: 'warn', detail: 'not installed: install alerter for action buttons: brew install vjeantet/tap/alerter' };
+}
+
+/** Pure: the doctor line for smart quiet (Focus / screen sharing). */
+export function smartQuietCheck(enabled: boolean, p: SmartQuietProbe): Check {
+  if (!enabled) return { name: 'smart quiet', level: 'ok', detail: 'off (notifications.smartQuiet)' };
+  const now = smartQuietWhy(p);
+  const state = now ? 'quiet now: ' + now : 'not quiet now';
+  if (p.focus === null) return { name: 'smart quiet', level: 'warn', detail: 'cannot read Focus state (' + (p.focusError ?? 'unreadable') + ': ~/Library/DoNotDisturb needs Full Disk Access for this terminal); screen sharing is still detected · ' + state };
+  return { name: 'smart quiet', level: 'ok', detail: 'Focus readable (a scheduled Focus is not seen, only one switched on), screen sharing from the process list · ' + state };
+}
+
 /** Pure: the doctor line for an Accessibility probe result. */
 export function accessibilityCheck(ax: { ok: boolean; denied: boolean; detail: string }): Check {
   if (ax.ok) return { name: 'Accessibility for new tabs', level: 'ok', detail: ax.detail };
@@ -121,6 +138,8 @@ export async function runDoctor(settingsPath: string = defaultSettingsPath()): P
     if (diag && diag.authorized !== null) writeNotifyHealth({ ok: diag.authorized, backend: 'terminal-notifier', reason: diag.authorized ? null : 'blocked by macOS (' + (diag.authorization ?? 'not authorized') + ')' });
     checks.push(notificationsCheck(diag, loadConfig().notifications.persistentNeedsYou));
   }
+  checks.push(alerterCheck(findAlerter()));
+  checks.push(smartQuietCheck(loadConfig().notifications.smartQuiet !== false, probeSmartQuiet()));
   const auto = await probeAutomation();
   checks.push({ name: 'Terminal.app scripting', level: auto.ok ? 'ok' : 'fail', detail: auto.detail });
   const ax = await probeAccessibility();

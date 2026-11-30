@@ -33,6 +33,8 @@ import { boardAs } from './board-keys.ts';
 import { timelineLines, type TimelineData } from './timeline.ts';
 import { dayLines, type Recap } from './recap.ts';
 import { PANEL_MAX_ROWS, PANEL_MIN_ROWS, panelEntries, type PanelEntry } from './actions-panel.ts';
+import { inboxCursor, type Toast } from './keys.ts';
+import { unreadCount, type InboxEntry } from '../notify/inbox.ts';
 
 /** The lane of a GitLab tab line, when it is a pinned project's default-branch line (or its placeholder) with a release profile. */
 function laneOf(d: GlTabData, l: SectionLine): LaneView | null {
@@ -178,6 +180,8 @@ export interface HeaderInput {
   health: GlHealth | null;
   quota: QuotaView;
   now: number;
+  /** Unread inbox entries: "✉ 3", never dropped. */
+  unread?: number;
 }
 
 /**
@@ -192,7 +196,7 @@ export function headerLine(h: HeaderInput, cols: number, c: Paint): string {
   const notFresh = !!g && g.stale !== 'fresh';
   const build = (drop: number): string => {
     const waiting = [need ? c('1;33', '✋' + need + ' need you') : null, h.queue ? c('1', '⎵' + h.queue) : null].filter((x): x is string => x !== null);
-    const left = (waiting.length ? waiting.join(' · ') : c('90', 'all clear')) + (h.pending ? c('36', ' ↻') : '');
+    const left = (waiting.length ? waiting.join(' · ') : c('90', 'all clear')) + (h.pending ? c('36', ' ↻') : '') + (h.unread ? ' ' + c('1;36', '✉ ' + h.unread) : '');
     const parts: string[] = [left];
     if ((g?.masters?.length ?? 0) > 1) parts.push(g!.masters!.map((m) => m.project + ' ' + paintGlyphs(drop < 4 ? m.glyphs : [...m.glyphs][0] ?? '', c, notFresh)).join('  '));
     else if (g?.master) parts.push('master ' + paintGlyphs(g.master.glyphs.replace(/\s+/g, ''), c, notFresh));
@@ -764,7 +768,7 @@ function glGroupDetail(it: GlItem & { kind: 'group' }, d: GlTabData, w: number, 
 
 const GLOBAL_KEYS = [
   '↑↓/jk move · →/l detail · ←/h back · enter go there · space next attention',
-  'tab switch tab · / filter · ? this menu · esc back · q quit · 1-9 focus a session · m session ↔ MR (again: back) · T Day tab (timeline + recap)',
+  'tab switch tab · / filter · ? this menu · esc back · q quit · 1-9 focus a session · m session ↔ MR (again: back) · T Day tab (timeline + recap) · N inbox',
 ];
 
 /** The GitLab tab's glyphs, in the ? menu (the list rows carry no inline legend). */
@@ -832,6 +836,59 @@ function pickerPane(ui: UiState, ctx: DashCtx, w: number, h: number, c: Paint): 
  * The settings screen: one line per curated setting (name, value, a `*` when it differs from the default, what it does), the
  * highlighted one explained under the list. Full width; each setting line is a clickable entry (its id).
  */
+const INBOX_GLYPH: Record<string, { g: string; code: string }> = {
+  'needs-you': { g: '✋', code: '33' }, escalation: { g: '✋', code: '1;33' }, done: { g: '✓', code: '32' }, failed: { g: '✗', code: '31' },
+  'ci-failed': { g: '✗', code: '31' }, 'release-failed': { g: '✗', code: '31' }, 'train-dropped': { g: '✗', code: '31' },
+  merged: { g: '✓', code: '32' }, release: { g: '🚀', code: '32' }, review: { g: '👀', code: '36' }, todo: { g: '•', code: '36' },
+};
+
+/** "14:02" today, else "3d". */
+function inboxAge(at: number, now: number): string {
+  return now - at < 20 * 3600_000 ? hhmm(at) : Math.max(1, Math.floor((now - at) / 86_400_000)) + 'd';
+}
+
+/** The toast: "● caisse-refund needs you · permission Bash: pnpm test…   ⏎ go  esc ✕", one line, coloured by kind. */
+export function toastLine(t: Toast, cols: number, c: Paint): string {
+  const tone = INBOX_GLYPH[t.kind]?.code ?? '36';
+  const keys = c('90', '  ' + (t.session || t.url ? '⏎ go  ' : '') + 'esc ✕');
+  const room = Math.max(8, cols - 2 - visibleWidth(keys));
+  const text = sanitize(t.title + (t.body ? ' · ' + t.body : '')).replace(/\s+/g, ' ');
+  return ' ' + c(tone, '● ') + c('1', clipW(text, room - 2)) + keys;
+}
+
+/**
+ * The inbox (N): every notification, newest first, unread in bold, the one under the cursor explained at the bottom.
+ * Full width; each line is a clickable entry (its id).
+ */
+export function inboxPane(ui: UiState, list: readonly InboxEntry[], w: number, h: number, c: Paint, now: number): Pane {
+  const tw = Math.max(10, w - 2);
+  const cur = ui.inbox ? inboxCursor(ui.inbox, { inbox: [...list] }) : null;
+  const unread = unreadCount(list);
+  const head = [
+    ' ' + c('1', 'inbox') + c('90', '  ' + list.length + ' notification' + (list.length === 1 ? '' : 's') + (unread ? ' · ' : '')) + (unread ? c('1;36', unread + ' unread') : ''),
+    ' ' + c('90', clipW('↑↓ move · enter go there (marks it read) · a mark all read · esc / N close', tw)),
+  ];
+  const foot = cur ? ['', ' ' + c('90', clipW(sanitize(cur.body || cur.title).replace(/\s+/g, ' '), tw)), ' ' + c('90', clipW(cur.session ? 'enter focuses its session' : cur.url ? 'enter opens ' + cur.url : 'nothing to open', tw))] : [];
+  const lines = [...head];
+  const entries: Entry[] = [];
+  if (!list.length) lines.push(' ' + c('90', 'no notification yet'));
+  const at = cur ? list.indexOf(cur) : 0;
+  const room = Math.max(1, h - head.length - foot.length);
+  const { start, end } = entryWindow(list.length, Math.max(0, at), room);
+  for (let k = start; k < end; k++) {
+    const e = list[k];
+    const gl = INBOX_GLYPH[e.kind] ?? { g: '•', code: '90' };
+    const sel = k === at;
+    const age = padW(inboxAge(e.at, now), 5);
+    const title = sanitize(e.title).replace(/\s+/g, ' ');
+    const bodyW = Math.max(0, tw - 4 - 6 - 3 - strWidth(title) - 3);
+    entries.push({ y: lines.length, value: e.id });
+    lines.push(' ' + (sel ? c('1;36', '▸ ') : '  ') + c('90', age) + ' ' + c(gl.code, padW(gl.g, 2)) + ' ' + (e.read ? title : c('1', title)) + (bodyW > 6 && e.body ? c('90', ' · ' + clipW(sanitize(e.body).replace(/\s+/g, ' '), bodyW)) : ''));
+  }
+  while (lines.length < h - foot.length) lines.push('');
+  return { lines: [...lines, ...foot].slice(0, h), entries: entries.filter((x) => x.y < h) };
+}
+
 function settingsPane(ui: UiState, w: number, h: number, c: Paint): Pane {
   const defs = defsOf(ui);
   const at = Math.max(0, defs.findIndex((d) => d.id === ui.settings?.at));
@@ -905,7 +962,7 @@ function footerLine(ui: UiState, ctx: DashCtx, cols: number, c: Paint): string {
   // a refused value (settings prompt) says why on the prompt's own line
   if (ui.prompt) return ' ' + c('33', ui.prompt.label.endsWith('@') ? ui.prompt.label : ui.prompt.label + ' ') + ui.prompt.buf + c('36', '▏') + (ui.flash ? '   ' + c('31', oneLineSafe(ui.flash)) : c('90', '   enter ok · esc cancel'));
   if (ui.confirm) return ' ' + c('33', oneLineSafe(ui.confirm.text)) + c('1', '  [y/N]');
-  if (ui.settings) {
+  if (ui.settings || ui.inbox) {
     const left = ' ' + (ui.flash ? c('33', oneLineSafe(ui.flash)) : '');
     const right = c('90', 'esc back  q quit ');
     return cols - visibleWidth(left) - visibleWidth(right) >= 2 ? left + ' '.repeat(cols - visibleWidth(left) - visibleWidth(right)) + right : left;
@@ -1041,8 +1098,9 @@ export function layoutFrame(inp: LayoutInput, ui: UiState, size: Size, color = t
   const stale = !!health && health.stale !== 'fresh';
   const allRows = ctx.visible.length ? ctx.visible : selectableRows(inp.items);
 
-  const top: string[] = [headerLine({ rows: allRows, queue: queue.length, pending: !!inp.pending, health, quota: inp.quota, now: inp.now }, cols, c)];
+  const top: string[] = [headerLine({ rows: allRows, queue: queue.length, pending: !!inp.pending, health, quota: inp.quota, now: inp.now, unread: unreadCount(ctx.inbox ?? []) }, cols, c)];
   if (inp.warning) top.push(' ' + c('33', inp.warning));
+  if (ui.toast && inp.now < ui.toast.until && !ui.inbox) top.push(toastLine(ui.toast, cols, c));
   const tabNames: Array<{ tab: Tab; text: string }> = [{ tab: 'board', text: 'Board' }, { tab: 'agents', text: 'Agents' }, { tab: 'gitlab', text: 'GitLab' }, { tab: 'day', text: 'Day' }];
   const tabPos: Geometry['tabs'] = [];
   let tabsText = '';
@@ -1112,7 +1170,7 @@ export function layoutFrame(inp: LayoutInput, ui: UiState, size: Size, color = t
     const data: LogData = inp.glLog ?? { lines: [], totalBytes: 0, truncated: false, fetchedAt: null, error: null, loading: true };
     return [...up.slice(0, upH), ...logPaneLines(ui.glLog, data, w, logH, inp.now, c, { running: !!inp.glLogRunning, waiting: !!inp.glLogWaiting })];
   };
-  const overlay: Geometry['overlay'] = ui.menu ? 'menu' : ui.picker ? 'picker' : ui.mrPick ? 'mrpick' : ui.settings ? 'settings' : null;
+  const overlay: Geometry['overlay'] = ui.inbox ? 'inbox' : ui.menu ? 'menu' : ui.picker ? 'picker' : ui.mrPick ? 'mrpick' : ui.settings ? 'settings' : null;
   const detail = (w: number): Pane => ui.menu
     ? menuPane(ui.tab === 'board' ? boardAs(ui, ctx) : ui, ctx, w, h, c)
     : ui.picker
@@ -1124,7 +1182,7 @@ export function layoutFrame(inp: LayoutInput, ui: UiState, size: Size, color = t
   const geo: Geometry = { cols, rows, tabRow: top.length - 1, tabs: tabPos, bodyY: top.length, bodyH: h, listW: null, detailX: null, listKeys: [], entries: [], overlay };
   // the ACTIONS box sits at the bottom of the left column, blank rows between it and the list (not over the timeline, nor
   // while the settings screen is up)
-  const panelOn = inp.actionsPanel !== false && ui.tab !== 'day' && overlay !== 'settings';
+  const panelOn = inp.actionsPanel !== false && ui.tab !== 'day' && overlay !== 'settings' && overlay !== 'inbox';
   const withPanel = (v: { lines: string[]; keys: Array<string | null>; start: number }, w: number) => {
     if (!panelOn || v.lines.length >= h) return v;
     const p = actionsPanelLines(panelEntries(ui, ctx), w, h - v.lines.length - 1, c);
@@ -1136,7 +1194,12 @@ export function layoutFrame(inp: LayoutInput, ui: UiState, size: Size, color = t
   };
   let body: string[];
   let listOff = ui.listOff ?? 0;
-  if (overlay === 'settings') {
+  if (overlay === 'inbox') {
+    const d = inboxPane(ui, ctx.inbox ?? [], cols, h, c, inp.now);
+    body = d.lines;
+    geo.detailX = 0;
+    geo.entries = d.entries;
+  } else if (overlay === 'settings') {
     const d = settingsPane(ui, cols, h, c);
     body = d.lines;
     geo.detailX = 0;

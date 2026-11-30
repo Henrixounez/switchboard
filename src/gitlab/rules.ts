@@ -208,6 +208,50 @@ export function reviewRequests(todos: Todo[]): Todo[] {
   return todos.filter((t) => t.state === 'pending' && t.targetType === 'MergeRequest' && REVIEW_ACTIONS.has(t.action));
 }
 
+/**
+ * Milliseconds between two instants, Saturdays and Sundays (local time) left out when `weekdaysOnly`: a review requested on
+ * Friday evening has not waited the weekend. Pure but for the local time zone (tzOffsetMin injects it).
+ */
+export function workingMs(from: number, to: number, weekdaysOnly: boolean, tzOffsetMin?: number): number {
+  if (!(to > from)) return 0;
+  if (!weekdaysOnly) return to - from;
+  const DAY = 86_400_000;
+  let total = 0;
+  let t = from;
+  while (t < to) {
+    const off = (tzOffsetMin ?? new Date(t).getTimezoneOffset()) * 60_000;
+    const local = t - off;
+    const dayEnd = Math.floor(local / DAY) * DAY + DAY + off; // next local midnight
+    const end = Math.min(to, dayEnd);
+    const wd = new Date(local).getUTCDay();
+    if (wd !== 0 && wd !== 6) total += end - t;
+    t = end;
+  }
+  return total;
+}
+
+/** "5h", "2d". */
+export function waitedText(ms: number): string {
+  const h = Math.floor(ms / 3_600_000);
+  return h < 48 ? Math.max(1, h) + 'h' : Math.floor(h / 24) + 'd';
+}
+
+/** Review requests (pending todos asking you to review an MR) that have waited at least `hours`, longest wait first. Pure. */
+export function reviewNudges(todos: Todo[], hours: number, weekdaysOnly: boolean, now: number, tzOffsetMin?: number): Array<{ todo: Todo; waitedMs: number }> {
+  if (!(hours > 0)) return [];
+  const seen = new Set<string>();
+  const out: Array<{ todo: Todo; waitedMs: number }> = [];
+  for (const t of reviewRequests(todos)) {
+    if (!t.createdAt) continue;
+    const key = t.projectPath + '!' + String(t.targetIid ?? t.id);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const waitedMs = workingMs(t.createdAt, now, weekdaysOnly, tzOffsetMin);
+    if (waitedMs >= hours * 3_600_000) out.push({ todo: t, waitedMs });
+  }
+  return out.sort((a, b) => b.waitedMs - a.waitedMs);
+}
+
 /** Which todos the user sees: 'own' = those on merge requests they wrote (an unknown user or target author matches nothing), 'all', or 'off'. */
 export function visibleTodos(todos: Todo[], mode: 'own' | 'all' | 'off', username: string): Todo[] {
   if (mode === 'off') return [];

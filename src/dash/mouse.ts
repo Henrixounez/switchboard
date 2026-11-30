@@ -27,7 +27,7 @@ export interface Geometry {
   listKeys: Array<string | null>;
   /** The menu, picker or settings entries drawn in the detail area, by body row; value is a Cmd (menu), a phase argument (picker) or a setting id (settings). */
   entries: Array<{ y: number; value: string }>;
-  overlay: 'menu' | 'picker' | 'settings' | 'mrpick' | null;
+  overlay: 'menu' | 'picker' | 'settings' | 'mrpick' | 'inbox' | null;
   /** GitLab tab: the job-tree line key of each drawn detail row, by body row (null on a heading, the triage block, a blank). */
   detailKeys?: Array<string | null>;
   /** GitLab stage columns: each drawn job cell, by body row and its column span [x0, x1) on screen. */
@@ -60,6 +60,16 @@ export function reduceMouse(ui0: UiState, k: MouseKey, ctx: DashCtx, geo: Geomet
     const hit = geo.entries.find((e) => e.y === by);
     if (!hit) return none;
     return ui0.settings.at === hit.value ? key('enter') : { ui: { ...ui, settings: { at: hit.value } }, action: null };
+  }
+  if (geo.overlay === 'inbox') {
+    // the inbox is full width too: a click selects an entry, a click on the selected one goes there (as enter would)
+    if (!ui0.inbox || !inBody) return none;
+    if (k.kind === 'wheel-up') return key('up');
+    if (k.kind === 'wheel-down') return key('down');
+    const hit = geo.entries.find((e) => e.y === by);
+    if (!hit) return none;
+    const at = ui0.inbox.at ?? ctx.inbox?.[0]?.id ?? null;
+    return at === hit.value ? key('enter') : { ui: { ...ui, inbox: { at: hit.value } }, action: null };
   }
   if (geo.overlay) {
     if (!inDetail || (geo.overlay === 'menu' ? !ui0.menu : geo.overlay === 'mrpick' ? !ui0.mrPick : !ui0.picker)) return none;

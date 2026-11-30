@@ -19,6 +19,7 @@ import type { BoardView } from './board.ts';
 import type { Zoom } from './timeline.ts';
 import { retryKey } from './retry-key.ts';
 import type { RetryTarget } from '../gitlab/retry.ts';
+import type { InboxEntry } from '../notify/inbox.ts';
 
 /** A mouse report (SGR 1006): 0-based cell, `press` is the left button, `other` is any other button, motion or a modified click. */
 export interface MouseKey { t: 'mouse'; kind: 'press' | 'release' | 'wheel-up' | 'wheel-down' | 'other'; x: number; y: number }
@@ -159,7 +160,14 @@ export interface UiState {
   timeline?: { zoom: Zoom; endAt: number | null } | null;
   /** The tab T (or esc) on the Day tab goes back to: the one T was pressed on. */
   dayFrom?: Tab | null;
+  /** The one-line banner on top after a notification (set by the runner from the inbox): enter goes there, esc dismisses. */
+  toast?: Toast | null;
+  /** The inbox (N): every notification, newest first; the cursor is an entry id (null = the first). */
+  inbox?: { at: string | null } | null;
 }
+
+/** A notification shown as the dashboard's top line until `until`. */
+export interface Toast { id: string; kind: string; title: string; body: string; session?: string; url?: string; until: number }
 
 /** `id` of a 'setting' prompt is the setting's id. */
 export interface Prompt { kind: Exclude<WriteKind, 'draft'> | 'rename' | 'setting' | 'reply' | 'link' | 'unlink'; id: string; label: string; buf: string }
@@ -217,6 +225,10 @@ export type Action =
   | { t: 'dismiss'; id: string; on: boolean }
   /** y on the Day tab: the end-of-day recap as stand-up markdown, on the clipboard. */
   | { t: 'copy-recap' }
+  /** A notification (toast or inbox entry): mark it read, then focus its session or open its page. */
+  | { t: 'inbox-open'; id: string; session: string | null; url: string | null }
+  /** a in the inbox: every entry read. */
+  | { t: 'inbox-read-all' }
   | null;
 
 export const DIGIT_WAIT_MS = 700;
@@ -244,6 +256,8 @@ export interface DashCtx {
   resume?: ResumeEntry[];
   /** Every unfinished session not dismissed (filter ignored): what "reopen all" reopens. */
   resumePending?: ResumeEntry[];
+  /** The inbox, newest first (the runner reads inbox.jsonl on each refresh). */
+  inbox?: InboxEntry[];
 }
 
 /** One command, reached by a key or a menu entry. */
@@ -254,13 +268,13 @@ export type Cmd =
   | 'write:draft' | 'write:reviewer' | 'write:label-add' | 'write:label-remove' | 'write:resolve'
   | 'log' | 'log:auto'
   | 'jump' | 'pin-project' | 'link-mr' | 'unlink-mr' | 'retry-job' | 'job-grid'
-  | 'resume' | 'resume-all' | 'dismiss' | 'show-dismissed' | 'copy-recap';
+  | 'resume' | 'resume-all' | 'dismiss' | 'show-dismissed' | 'copy-recap' | 'inbox';
 
 /** Direct item keys. The rest of the actions live in the ? menu only. */
 const DIRECT: Record<string, Cmd> = {
   s: 'ci:brief', C: 'ci:comments', c: 'ci:classifier', M: 'ci:merge', m: 'jump', P: 'pin-project',
   z: 'snooze:time', Z: 'snooze:change', o: 'open', y: 'copy-url',
-  p: 'pin', g: 'group', R: 'write:reviewer', t: 'write:resolve', e: 'phase', n: 'rename', v: 'log', V: 'log:auto',
+  p: 'pin', g: 'group', R: 'write:reviewer', t: 'write:resolve', e: 'phase', n: 'rename', v: 'log', V: 'log:auto', N: 'inbox',
 };
 /** Keys of the old footer whose action moved to the menu (a, d, r are kept free for allow / deny / reply). */
 const MOVED: Record<string, string> = { a: 'archive', A: 'show archived', d: 'draft', r: 'retry command', L: 'remove label' };
@@ -426,6 +440,7 @@ export function menuEntries(ui: UiState, ctx: DashCtx): MenuEntry[] {
   if (ui.showDismissed || (ctx.resume ?? []).some((x) => x.dismissed) || pending.length) e(ui.showDismissed ? 'hide dismissed sessions (TO RESUME)' : 'show dismissed sessions (TO RESUME; x brings one back)', 'show-dismissed');
   e(ui.showArchived ? 'hide archived sessions' : 'show archived sessions', 'show-archived');
   e('group by ' + (ui.group === 'state' ? 'project' : 'state'), 'group', 'g');
+  e('inbox… (every notification, newest first; enter goes there)', 'inbox', 'N');
   e('quiet mode on / off (only needs-you alerts)', 'quiet');
   e('settings… (config values, written to config.json)', 'settings', ',');
   return out;
@@ -447,6 +462,15 @@ export function reduceDash(ui0: UiState, key: Key, ctxIn: DashCtx | DashRow[], n
   const ctx = toCtx(ctxIn, gl);
   // the mouse is reduced against the drawn geometry (reduceMouse): as a key it does nothing, and never reaches a prompt or a filter
   if (key.t === 'mouse') return { ui: ui0, action: null };
+  const overlaid = !!(ui0.prompt || ui0.confirm || ui0.menu || ui0.picker || ui0.mrPick || ui0.settings || ui0.filter?.editing);
+  if (ui0.inbox && !ui0.prompt && !ui0.confirm) return inboxKey({ ...ui0, lastKeyAt: now }, ui0.inbox, key, ctx);
+  // the toast takes enter (go there) and esc (dismiss) while it shows; every other key carries on as usual
+  if (ui0.toast && !overlaid && (key.t === 'enter' || key.t === 'esc')) {
+    const t = ui0.toast;
+    const ui = { ...ui0, toast: null, lastKeyAt: now, flash: null };
+    if (now < t.until) return key.t === 'esc' ? { ui, action: null } : { ui, action: { t: 'inbox-open', id: t.id, session: t.session ?? null, url: t.url ?? null } };
+    ui0 = { ...ui0, toast: null };
+  }
   const board = boardKeys(ui0, key, ctx, now, reduceDash);
   if (board) return board;
   const ui: UiState = { ...ui0, lastKeyAt: now };
@@ -789,6 +813,7 @@ function pinProject(ui: UiState, ctx: DashCtx): Reduced {
 /** One command for the selection, from a direct key (`ch`) or the menu (`ch` null). */
 export function runCmd(cmd: Cmd, ui: UiState, ctx: DashCtx, ch: string | null): Reduced {
   if (cmd === 'copy-recap') return ui.tab === 'day' ? { ui, action: { t: 'copy-recap' } } : { ui: { ...ui, flash: 'the recap is on the Day tab (T)' }, action: null };
+  if (cmd === 'inbox') return { ui: { ...ui, inbox: { at: ctx.inbox?.[0]?.id ?? null }, toast: null }, action: null };
   if (cmd === 'log') return openLog(ui, ctx);
   if (cmd === 'log:auto') return toggleAutoLog(ui);
   if (cmd === 'jump') return jump(ui, ctx);
@@ -1011,6 +1036,40 @@ function settingsKey(ui: UiState, st: { at: string }, key: Key): Reduced {
       if (key.ch === ' ' || key.ch === 'l') return activateSetting(ui, d);
       if (key.ch === 'h' || key.ch === ',') return back;
       if (key.ch === 'r') return { ui: { ...ui, flash: null }, action: { t: 'setting', id: d.id, value: d.def, reset: true } };
+      if (key.ch === 'q') return { ui, action: { t: 'quit' } };
+      return { ui, action: null };
+    default: return { ui, action: null };
+  }
+}
+
+/** The inbox entry under the cursor: the one chosen, else the newest. */
+export function inboxCursor(st: { at: string | null }, ctx: Pick<DashCtx, 'inbox'>): InboxEntry | null {
+  const list = ctx.inbox ?? [];
+  return list.find((e) => e.id === st.at) ?? list[0] ?? null;
+}
+
+/** The inbox's keys: ↑↓ / jk move, enter goes there (and marks it read), a marks all read, esc / N / ← close, q quits. */
+function inboxKey(ui: UiState, st: { at: string | null }, key: Key, ctx: DashCtx): Reduced {
+  const list = ctx.inbox ?? [];
+  const cur = inboxCursor(st, ctx);
+  const i = cur ? list.indexOf(cur) : 0;
+  const to = (n: number): Reduced => ({ ui: { ...ui, flash: null, inbox: { at: list[Math.max(0, Math.min(n, list.length - 1))]?.id ?? null } }, action: null });
+  const close: Reduced = { ui: { ...ui, flash: null, inbox: null }, action: null };
+  switch (key.t) {
+    case 'cancel': return { ui, action: { t: 'quit' } };
+    case 'esc': case 'left': return close;
+    case 'up': return to(i - 1);
+    case 'down': return to(i + 1);
+    case 'pgup': return to(i - 10);
+    case 'pgdn': return to(i + 10);
+    case 'enter': case 'right':
+      if (!cur) return { ui: { ...ui, flash: 'the inbox is empty' }, action: null };
+      return { ui: { ...ui, flash: null, inbox: null }, action: { t: 'inbox-open', id: cur.id, session: cur.session ?? null, url: cur.url ?? null } };
+    case 'char':
+      if (key.ch === 'j') return to(i + 1);
+      if (key.ch === 'k') return to(i - 1);
+      if (key.ch === 'N' || key.ch === 'h') return close;
+      if (key.ch === 'a') return { ui: { ...ui, flash: null }, action: { t: 'inbox-read-all' } };
       if (key.ch === 'q') return { ui, action: { t: 'quit' } };
       return { ui, action: null };
     default: return { ui, action: null };

@@ -10,8 +10,10 @@ import { frontmostOf } from '../terminal/terminal-app.ts';
 import { maybeSummarize } from '../summary.ts';
 import { chooseBackend, type NotifyBackend } from './backend.ts';
 import { decide, type Decision } from './decide.ts';
-import { playSound } from './sound.ts';
+import { deliver } from './deliver.ts';
+import { smartQuiet } from './smart-quiet.ts';
 import { claudeTitleFor } from './titlefor.ts';
+import { readGitFs } from '../project/gitfs.ts';
 
 export interface NotifyDeps {
   adapter: TerminalAdapter;
@@ -19,7 +21,11 @@ export interface NotifyDeps {
   cfg?: Config;
   sleep?: (ms: number) => Promise<void>;
   sound?: (name: string | null) => void;
+  say?: (text: string) => void;
   ensureWatcher?: () => void;
+  /** The subtitle's branch; default reads .git under the session's cwd. */
+  branchOf?: (cwd: string) => string | null;
+  now?: () => number;
 }
 
 /**
@@ -30,7 +36,7 @@ export async function runNotify(sessionId: string, expectedSince: number | null,
   const cfg = deps.cfg ?? loadConfig();
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const backend = deps.backend ?? chooseBackend(cfg.notifications.backend);
-  const sound = deps.sound ?? playSound;
+  const branchOf = deps.branchOf ?? ((cwd: string) => { try { return readGitFs(cwd)?.branch ?? null; } catch { return null; } });
 
   await sleep(cfg.notifications.settleSeconds * 1000);
   const rec = readRecord(sessionId);
@@ -50,9 +56,10 @@ export async function runNotify(sessionId: string, expectedSince: number | null,
     title: claudeTitleFor(rec),
     lastMessage: rec.lastMessage,
     tabFrontmost: !!rec.tty && rec.tty === front,
-    quiet: readRuntime().quiet,
+    quiet: readRuntime().quiet || smartQuiet(cfg) !== null,
     cfg,
     shown: shownMap[sessionId] ?? null,
+    context: { project: rec.cwd.split('/').filter(Boolean).pop() ?? null, branch: branchOf(rec.cwd), turnMs: rec.turnStartedAt ? rec.since - rec.turnStartedAt : eff.state === 'done' || eff.state === 'failed' ? rec.lastTurnMs ?? null : null },
   });
 
   // tab tint follows the state even when no dashboard is open (off unless "dashboard.tabTint" is set)
@@ -72,10 +79,13 @@ export async function runNotify(sessionId: string, expectedSince: number | null,
   } else if (d.action === 'post') {
     const prev = shownMap[sessionId];
     if (prev?.pid) await backend.remove(sessionId, prev.pid);
-    const { pid } = await backend.post({ group: sessionId, title: d.title, message: d.message, persistent: d.persistent });
+    const name = claudeTitleFor(rec);
+    const { pid } = await deliver(
+      { group: sessionId, title: d.title, message: d.message, persistent: d.persistent, ...(d.subtitle ? { subtitle: d.subtitle } : {}), kind: d.kind, sound: d.sound, speak: d.kind === 'needs-you' ? name + ' needs you' : null, burst: { id: sessionId, name } },
+      { backend, cfg, now: deps.now?.() ?? Date.now(), ...(deps.sound ? { sound: deps.sound } : {}), ...(deps.say ? { say: deps.say } : {}) },
+    );
     // the map was read before the awaits above: re-read it and change only this session's key
-    updateShown((m) => { m[sessionId] = { kind: d.kind, since: rec.since, backend: backend.name, pid, postedAt: Date.now() }; });
-    sound(d.sound);
+    updateShown((m) => { m[sessionId] = { kind: d.kind, since: rec.since, backend: backend.name, pid, postedAt: Date.now(), ...(d.kind === 'needs-you' ? { title: d.title, message: d.message, ...(d.subtitle ? { subtitle: d.subtitle } : {}) } : {}) }; });
     deps.ensureWatcher?.();
   }
   return d;

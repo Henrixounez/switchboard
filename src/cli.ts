@@ -6,7 +6,7 @@ import { runInstall, runUninstall } from './install/commands.ts';
 import { runSetup } from './install/setup.ts';
 import { selfUpdate } from './install/app.ts';
 import { blockedWarning } from './notify/health.ts';
-import { chooseBackend } from './notify/backend.ts';
+import { chooseBackend, runAlertAct } from './notify/backend.ts';
 import { runNotify } from './notify/run.ts';
 import { ensureWatcher, sweepSeen, watchLoop } from './notify/watch.ts';
 import { GitlabPoller, gitlabEnabled } from './gitlab/poller.ts';
@@ -187,6 +187,10 @@ export async function main(cmd: string | undefined, args: string[]): Promise<num
       const { runChannelInstall } = await import('./channel/install.ts');
       return runChannelInstall(args.slice(1), (s) => console.log(s), (s) => console.error(s));
     }
+
+    case 'alert-act':
+      // started detached by the alerter backend: waits on the banner, then focuses or opens what the button asked
+      return runAlertAct(args[0] ?? '');
 
     case 'doctor': {
       const checks = await runDoctor(flag(args, '--settings') ?? defaultSettingsPath());

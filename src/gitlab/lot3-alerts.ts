@@ -1,6 +1,7 @@
 import { loadConfig, type Config } from '../config.ts';
 import type { NotifyBackend } from '../notify/backend.ts';
-import { playSound } from '../notify/sound.ts';
+import { deliver } from '../notify/deliver.ts';
+import { smartQuiet } from '../notify/smart-quiet.ts';
 import type { GitFs } from '../project/gitfs.ts';
 import { readRuntime } from '../state/runtime.ts';
 import { listRecords, logError } from '../state/store.ts';
@@ -8,9 +9,9 @@ import type { HookRecord } from '../state/model.ts';
 import type { TerminalAdapter } from '../terminal/adapter.ts';
 import { eventsAfter, ownerOf, type Owner } from './alerts.ts';
 import { readFleetCache, readFleetEvents } from './cache.ts';
-import { readBeyond, readLot3Cursor, readSnoozes, takeOnce, updateDropped, writeLot3Cursor } from './lot3-cache.ts';
+import { readBeyond, readLot3Cursor, readSnoozes, readTodos, takeOnce, updateDropped, writeLot3Cursor } from './lot3-cache.ts';
 import { gitlabProjects, projectFor, type GitlabProject } from './projects.ts';
-import { inQuietHours, inUtcWindow, isSnoozed, mergeCommandArgv, proofTokenDays, staleMrs, trainEtaSeconds } from './rules.ts';
+import { inQuietHours, inUtcWindow, isSnoozed, mergeCommandArgv, proofTokenDays, reviewNudges, staleMrs, trainEtaSeconds, waitedText } from './rules.ts';
 import { commandLine, fmtDuration, heuristicVerdict } from './session.ts';
 import { refreshTabTitle } from './title-refresh.ts';
 import type { Fleet, FleetEvent, Mr } from './types.ts';
@@ -70,7 +71,7 @@ export async function processLot3Alerts(deps: Lot3Deps): Promise<Lot3Alert[]> {
   let records: HookRecord[] | undefined;
   const recs = () => (records ??= deps.records ?? listRecords());
   const snoozes = readSnoozes();
-  const muted = readRuntime().quiet || inQuietHours(now, gl?.quietHours);
+  const muted = readRuntime().quiet || inQuietHours(now, gl?.quietHours) || smartQuiet(cfg, now) !== null;
   const out: Lot3Alert[] = [];
 
   const post = async (a: { event: FleetEvent | null; kind: string; title: string; message: string; mr: Mr | null; owner: Owner | null; open?: string; sound?: string | null; snoozeKey?: string }) => {
@@ -85,8 +86,11 @@ export async function processLot3Alerts(deps: Lot3Deps): Promise<Lot3Alert[]> {
     out.push(rec);
     if (why) return;
     const group = 'gl:' + a.kind + ':' + (a.mr?.key ?? a.event?.id ?? now);
-    await deps.backend!.post({ group, title: a.title, message: a.message, persistent: false, ...(a.owner ? { focus: a.owner.id } : a.open ? { open: a.open } : {}) });
-    if (a.sound !== undefined) (deps.sound ?? playSound)(a.sound);
+    const url = a.open ?? a.mr?.webUrl;
+    await deliver(
+      { group, title: a.title, message: a.message, persistent: false, ...(a.owner ? { focus: a.owner.id } : a.open ? { open: a.open } : {}), ...(url ? { link: { url, label: a.mr || a.kind === 'merged' || a.kind === 'review' ? 'Open MR' : 'Open' } } : {}), kind: a.kind, sound: a.sound ?? null },
+      { backend: deps.backend!, cfg, now, ...(deps.sound ? { sound: deps.sound } : {}) },
+    );
   };
 
   const todo = eventsAfter(events, cursor);
@@ -118,7 +122,7 @@ export async function processLot3Alerts(deps: Lot3Deps): Promise<Lot3Alert[]> {
         case 'mr-merge-confirmed': {
           if (!mr) break;
           updateDropped((m) => { delete m[mr.key]; });
-          await post({ event: e, kind: 'merged', mr: null, snoozeKey: mr.key, owner, open: mr.webUrl || undefined, title: label + ' merged ✅', message: String(e.title ?? '') + ' is on top of ' + String(e.targetBranch ?? 'master'), sound: cfg.notifications.sounds.done });
+          await post({ event: e, kind: 'merged', mr: null, snoozeKey: mr.key, owner, open: mr.webUrl || undefined, title: label + ' merged ✅', message: String(e.title ?? '') + ' is on top of ' + String(e.targetBranch ?? 'master'), sound: cfg.notifications.sounds.mrMerged ?? cfg.notifications.sounds.done });
           break;
         }
         case 'todo-new': {
@@ -133,7 +137,9 @@ export async function processLot3Alerts(deps: Lot3Deps): Promise<Lot3Alert[]> {
           const name = project.split('/').pop() || project;
           const url = typeof e.url === 'string' ? e.url : undefined;
           const where = e.env === 'production' ? 'in production' : 'deployed to staging';
-          if (e.type === 'release-deployed') await post({ event: e, kind: 'release', mr: null, owner: null, open: url, snoozeKey: 'release:' + project, title: name + ' ' + String(e.version ?? '') + ' ' + where, message: String(e.job ?? 'deploy') + ' succeeded', sound: cfg.notifications.sounds.done });
+          const sounds = cfg.notifications.sounds;
+          const deployed = e.env === 'production' ? sounds.releasedProduction : sounds.deployedStaging;
+          if (e.type === 'release-deployed') await post({ event: e, kind: 'release', mr: null, owner: null, open: url, snoozeKey: 'release:' + project, title: name + ' ' + String(e.version ?? '') + ' ' + where, message: String(e.job ?? 'deploy') + ' succeeded', sound: deployed === undefined ? sounds.done : deployed });
           else await post({ event: e, kind: 'release-failed', mr: null, owner: null, open: url, snoozeKey: 'release:' + project, title: name + ' ' + String(e.job ?? 'a release job') + ' failed', message: String(e.version ?? '') + ' → ' + String(e.env ?? '') + ' · ' + heuristicVerdict(typeof e.failureReason === 'string' ? e.failureReason : null).text, sound: cfg.notifications.sounds.failed });
           break;
         }
@@ -162,6 +168,16 @@ export async function processLot3Alerts(deps: Lot3Deps): Promise<Lot3Alert[]> {
       if (!takeOnce('stale:' + s.mr.key + ':' + day(now), now)) continue;
       const owner = ownerOf(s.mr, recs(), deps.gitFs);
       await post({ event: null, kind: 'stale', mr: s.mr, owner, open: s.mr.webUrl, title: '!' + s.mr.iid + ' has had no activity for ' + s.days + ' days', message: s.mr.title });
+    }
+    // review queue: an MR waiting for your review longer than notifications.reviewNudgeHours, once a day per MR
+    const n = cfg.notifications;
+    if (!muted && (n.reviewNudgeHours ?? 0) > 0 && gl?.todos !== 'off') {
+      for (const r of reviewNudges(readTodos()?.todos ?? [], n.reviewNudgeHours, n.reviewNudgeWorkingHours !== false, now)) {
+        const key = r.todo.projectPath + '!' + String(r.todo.targetIid ?? r.todo.id);
+        if (snoozes[key] && snoozes[key].until !== null && now < snoozes[key].until!) continue;
+        if (!takeOnce('review:' + key + ':' + day(now), now)) continue;
+        await post({ event: null, kind: 'review', mr: null, owner: null, open: r.todo.url || undefined, title: '!' + String(r.todo.targetIid ?? '?') + ' has waited ' + waitedText(r.waitedMs) + ' for your review', message: r.todo.title + (r.todo.author ? ' · @' + r.todo.author : '') + ' · ' + (r.todo.projectPath.split('/').pop() ?? '') });
+      }
     }
     for (const p of projects) {
       const pr = p.cfg.proof;

@@ -15,6 +15,7 @@ import type { GitlabPoller } from '../gitlab/poller.ts';
 import { logError } from '../state/store.ts';
 import { CI_ALERT_TTL_MS, CI_PREFIX, processCiAlerts } from '../gitlab/alerts.ts';
 import { processLot3Alerts } from '../gitlab/lot3-alerts.ts';
+import { processEscalations } from './escalate.ts';
 
 /**
  * "Cleared when seen": if the frontmost tab belongs to a session, mark it seen,
@@ -78,6 +79,11 @@ export async function watchLoop(deps: { adapter: TerminalAdapter; backend: Notif
       await sweepSeen(deps);
     } catch {
       /* keep watching */
+    }
+    try {
+      await processEscalations({ backend: deps.backend });
+    } catch (e) {
+      logError('escalate', e);
     }
     if (deps.gitlab) {
       try {

@@ -53,6 +53,16 @@ export const SETTINGS: SettingDef[] = [
     confirmOn: true,
     confirm: 'turn ON gitlab.writeActions? the dashboard may then change merge requests on GitLab (draft, reviewer, label, resolve)',
   }),
+  def('notifications.backend', 'enum', DEFAULT_CONFIG.notifications.backend, 'what posts the banners', { options: ['auto', 'alerter', 'terminal-notifier', 'osascript'], section: 'Notifications', note: 'auto = alerter (action buttons: brew install vjeantet/tap/alerter) when installed, else terminal-notifier, else osascript' }),
+  def('notifications.volume', 'number', DEFAULT_CONFIG.notifications.volume, 'sound volume, 0 (silent) to 1', { min: 0, max: 1, note: 'sound names: notifications.sounds in config.json (system sounds or ~/Library/Sounds)' }),
+  def('notifications.speak', 'bool', DEFAULT_CONFIG.notifications.speak, 'say "<session> needs you" out loud (needs-you and escalations)'),
+  def('notifications.burstSeconds', 'int', DEFAULT_CONFIG.notifications.burstSeconds, 'session alerts this close together fold into one summary banner (0 = off)', { min: 0, max: 120 }),
+  def('notifications.escalate', 'bool', DEFAULT_CONFIG.notifications.escalate, 'post an unanswered needs-you again, louder', { note: 'at notifications.escalateMinutes (default 3 and 10), then never again' }),
+  def('notifications.smartQuiet', 'bool', DEFAULT_CONFIG.notifications.smartQuiet, 'quiet while macOS Focus is on or the screen is shared (needs-you still pass)', { note: 'sb doctor says whether the Focus state can be read' }),
+  def('notifications.bell', 'bool', DEFAULT_CONFIG.notifications.bell, 'sb dash rings the bell on a needs-you (the Dock icon bounces)'),
+  def('notifications.toastSeconds', 'int', DEFAULT_CONFIG.notifications.toastSeconds, 'seconds the notification line stays on top of sb dash (0 = none)', { min: 0, max: 60 }),
+  def('notifications.reviewNudgeHours', 'int', DEFAULT_CONFIG.notifications.reviewNudgeHours, 'nudge once a day about an MR waiting this long for your review (0 = off)', { min: 0, max: 720 }),
+  def('notifications.reviewNudgeWorkingHours', 'bool', DEFAULT_CONFIG.notifications.reviewNudgeWorkingHours, 'weekends do not count toward the review wait'),
 ];
 
 export const findSetting = (id: string, defs: readonly SettingDef[] = SETTINGS): SettingDef | undefined => defs.find((d) => d.id === id);

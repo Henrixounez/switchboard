@@ -11,6 +11,12 @@ export interface ShownEntry {
   /** Pid of an osascript alert we started, so we can dismiss it. */
   pid?: number;
   postedAt: number;
+  /** What the banner said, so an escalation can say it again (needs-you only). */
+  title?: string;
+  message?: string;
+  subtitle?: string;
+  /** Escalations already posted for this needs-you (index into notifications.escalateMinutes). */
+  escalated?: number;
 }
 
 export interface DecideInput {
@@ -25,12 +31,14 @@ export interface DecideInput {
   quiet: boolean;
   cfg: Config;
   shown: ShownEntry | null;
+  /** The subtitle's parts: project folder, git branch, how long the turn ran. Absent = no subtitle. */
+  context?: { project?: string | null; branch?: string | null; turnMs?: number | null };
 }
 
 export type Decision =
   | { action: 'none' }
   | { action: 'remove' }
-  | { action: 'post'; kind: AlertKind; title: string; message: string; sound: string | null; persistent: boolean };
+  | { action: 'post'; kind: AlertKind; title: string; message: string; sound: string | null; persistent: boolean; subtitle?: string };
 
 const NEEDS_LABEL: Record<string, string> = {
   permission: 'permission',
@@ -43,7 +51,40 @@ const NEEDS_LABEL: Record<string, string> = {
 
 function firstLine(s: string | null, n = 140): string {
   const l = (s ?? '').split('\n').find((x) => x.trim()) ?? '';
+  return clip(l.trim(), n);
+}
+
+/** One line, at most n characters (an ellipsis marks the cut). */
+export function clip(s: string, n: number): string {
+  const l = s.replace(/\s+/g, ' ').trim();
   return l.length > n ? l.slice(0, n - 1) + '…' : l;
+}
+
+/** "14m", "1h05", "40s". */
+export function fmtTurn(ms: number): string {
+  const s = Math.max(0, Math.round(ms / 1000));
+  if (s < 60) return s + 's';
+  const m = Math.round(s / 60);
+  if (m < 60) return m + 'm';
+  return Math.floor(m / 60) + 'h' + String(m % 60).padStart(2, '0');
+}
+
+/** The banner's second line: "lokki-caisse · fix/refund-method · 14m turn". Empty parts are left out; null when nothing is known. */
+export function subtitleFor(ctx: DecideInput['context']): string | null {
+  if (!ctx) return null;
+  const parts = [ctx.project ? clip(ctx.project, 40) : null, ctx.branch ? clip(ctx.branch, 48) : null, typeof ctx.turnMs === 'number' && ctx.turnMs >= 1000 ? fmtTurn(ctx.turnMs) + ' turn' : null].filter((x): x is string => !!x);
+  return parts.length ? parts.join(' · ') : null;
+}
+
+/** What a needs-you wants: "permission · Bash: pnpm test:e2e --shard 3", "question · Which base branch?". */
+export function needsBody(reason: Reason | null): string {
+  const label = NEEDS_LABEL[reason?.kind ?? 'unknown'] ?? 'waiting';
+  const detail = reason?.detail ? clip(reason.detail, 160) : '';
+  if (!detail) return label;
+  const tool = reason?.tool;
+  // the PermissionRequest detail is the command or path alone: name the tool before it, unless the detail already does
+  if (tool && reason?.kind === 'permission' && !detail.startsWith(tool)) return label + ' · ' + tool + ': ' + detail;
+  return label + (reason?.tool ? ' · ' : ': ') + detail;
 }
 
 /**
@@ -65,19 +106,21 @@ export function decide(i: DecideInput): Decision {
   if (i.shown && i.shown.kind === kind && i.shown.since === i.since) return { action: 'none' };
 
   const sounds = i.cfg.notifications.sounds;
+  const sub = subtitleFor(i.context);
+  const subtitle = sub ? { subtitle: sub } : {};
   if (kind === 'needs-you') {
-    const label = NEEDS_LABEL[i.reason?.kind ?? 'unknown'] ?? 'waiting';
     return {
       action: 'post',
       kind,
       title: i.title + ' needs you',
-      message: label + (i.reason?.detail ? ': ' + i.reason.detail : ''),
+      message: needsBody(i.reason),
       sound: sounds.needsYou,
       persistent: i.cfg.notifications.persistentNeedsYou,
+      ...subtitle,
     };
   }
   if (kind === 'failed') {
-    return { action: 'post', kind, title: i.title + ' failed', message: i.reason?.detail ?? 'stopped on an error', sound: sounds.failed, persistent: false };
+    return { action: 'post', kind, title: i.title + ' failed', message: i.reason?.detail ? clip(i.reason.detail, 200) : 'stopped on an error', sound: sounds.failed, persistent: false, ...subtitle };
   }
-  return { action: 'post', kind, title: i.title + ' is done', message: firstLine(i.lastMessage) || 'finished its turn', sound: sounds.done, persistent: false };
+  return { action: 'post', kind, title: i.title + ' is done', message: firstLine(i.lastMessage) || 'finished its turn', sound: sounds.done, persistent: false, ...subtitle };
 }

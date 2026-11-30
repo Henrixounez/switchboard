@@ -116,6 +116,8 @@ export interface HookRecord {
   lastEventAt: number;
   startedAt: number;
   turnStartedAt: number | null;
+  /** How long the last finished turn ran (Stop / StopFailure), for the done banner's subtitle; absent on older records. */
+  lastTurnMs?: number | null;
   workerIds: string[];
   backgroundTasks: number;
   lastMessage: string | null;
