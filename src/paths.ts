@@ -37,6 +37,11 @@ export function sbScriptPath(): string {
   return fileURLToPath(new URL('../bin/sb.ts', import.meta.url));
 }
 
+/** Bundled images (assets/icons/*.png): the installed copy carries them too (sb self-update copies everything but RSYNC_EXCLUDES). */
+export function assetsDir(): string {
+  return fileURLToPath(new URL('../assets', import.meta.url));
+}
+
 /** Claude Code's own directory (~/.claude). */
 export function claudeDir(): string {
   return process.env.SWITCHBOARD_CLAUDE_DIR || join(home(), '.claude');

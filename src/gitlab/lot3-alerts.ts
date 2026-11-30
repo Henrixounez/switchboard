@@ -1,6 +1,7 @@
 import { loadConfig, type Config } from '../config.ts';
 import type { NotifyBackend } from '../notify/backend.ts';
 import { deliver } from '../notify/deliver.ts';
+import type { IconName } from '../notify/icons.ts';
 import { smartQuiet } from '../notify/smart-quiet.ts';
 import type { GitFs } from '../project/gitfs.ts';
 import { readRuntime } from '../state/runtime.ts';
@@ -74,7 +75,7 @@ export async function processLot3Alerts(deps: Lot3Deps): Promise<Lot3Alert[]> {
   const muted = readRuntime().quiet || inQuietHours(now, gl?.quietHours) || smartQuiet(cfg, now) !== null;
   const out: Lot3Alert[] = [];
 
-  const post = async (a: { event: FleetEvent | null; kind: string; title: string; message: string; mr: Mr | null; owner: Owner | null; open?: string; sound?: string | null; snoozeKey?: string }) => {
+  const post = async (a: { event: FleetEvent | null; kind: string; title: string; message: string; mr: Mr | null; owner: Owner | null; open?: string; sound?: string | null; snoozeKey?: string; icon?: IconName }) => {
     let why: string | undefined;
     const sz = a.snoozeKey ? snoozes[a.snoozeKey] : undefined;
     if (muted) why = 'quiet';
@@ -88,7 +89,7 @@ export async function processLot3Alerts(deps: Lot3Deps): Promise<Lot3Alert[]> {
     const group = 'gl:' + a.kind + ':' + (a.mr?.key ?? a.event?.id ?? now);
     const url = a.open ?? a.mr?.webUrl;
     await deliver(
-      { group, title: a.title, message: a.message, persistent: false, ...(a.owner ? { focus: a.owner.id } : a.open ? { open: a.open } : {}), ...(url ? { link: { url, label: a.mr || a.kind === 'merged' || a.kind === 'review' ? 'Open MR' : 'Open' } } : {}), kind: a.kind, sound: a.sound ?? null },
+      { group, title: a.title, message: a.message, persistent: false, ...(a.owner ? { focus: a.owner.id } : a.open ? { open: a.open } : {}), ...(url ? { link: { url, label: a.mr || a.kind === 'merged' || a.kind === 'review' ? 'Open MR' : 'Open' } } : {}), kind: a.kind, sound: a.sound ?? null, ...(a.icon ? { icon: a.icon } : {}) },
       { backend: deps.backend!, cfg, now, ...(deps.sound ? { sound: deps.sound } : {}) },
     );
   };
@@ -139,7 +140,7 @@ export async function processLot3Alerts(deps: Lot3Deps): Promise<Lot3Alert[]> {
           const where = e.env === 'production' ? 'in production' : 'deployed to staging';
           const sounds = cfg.notifications.sounds;
           const deployed = e.env === 'production' ? sounds.releasedProduction : sounds.deployedStaging;
-          if (e.type === 'release-deployed') await post({ event: e, kind: 'release', mr: null, owner: null, open: url, snoozeKey: 'release:' + project, title: name + ' ' + String(e.version ?? '') + ' ' + where, message: String(e.job ?? 'deploy') + ' succeeded', sound: deployed === undefined ? sounds.done : deployed });
+          if (e.type === 'release-deployed') await post({ event: e, kind: 'release', mr: null, owner: null, open: url, snoozeKey: 'release:' + project, title: name + ' ' + String(e.version ?? '') + ' ' + where, message: String(e.job ?? 'deploy') + ' succeeded', sound: deployed === undefined ? sounds.done : deployed, icon: e.env === 'production' ? 'released-production' : 'deployed-staging' });
           else await post({ event: e, kind: 'release-failed', mr: null, owner: null, open: url, snoozeKey: 'release:' + project, title: name + ' ' + String(e.job ?? 'a release job') + ' failed', message: String(e.version ?? '') + ' → ' + String(e.env ?? '') + ' · ' + heuristicVerdict(typeof e.failureReason === 'string' ? e.failureReason : null).text, sound: cfg.notifications.sounds.failed });
           break;
         }

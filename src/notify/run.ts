@@ -35,7 +35,7 @@ export interface NotifyDeps {
 export async function runNotify(sessionId: string, expectedSince: number | null, deps: NotifyDeps): Promise<Decision> {
   const cfg = deps.cfg ?? loadConfig();
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
-  const backend = deps.backend ?? chooseBackend(cfg.notifications.backend);
+  const backend = deps.backend ?? chooseBackend(cfg.notifications.backend, cfg.notifications.icons !== false);
   const branchOf = deps.branchOf ?? ((cwd: string) => { try { return readGitFs(cwd)?.branch ?? null; } catch { return null; } });
 
   await sleep(cfg.notifications.settleSeconds * 1000);

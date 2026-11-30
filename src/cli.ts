@@ -36,6 +36,7 @@ const HELP = `switchboard: juggle several Claude Code sessions (Terminal.app)
   sb setup [--settings P] [--statusline P] [--yes]   the first-run checklist any time: what is done, the exact action for what is not
   sb self-update [--force] [--dry-run]   copy this checkout to the installed copy (tests must pass; --force overrides)
   sb uninstall [--settings P] [--statusline P] [--purge [--yes]] [--dry-run]
+  sb notifier install [--dry-run]   build "Switchboard Notifier.app" (terminal-notifier with the Switchboard icon and name); --dry-run prints the steps
   sb doctor [--settings P] [--notify-test]
   sb channel                  the switchboard channel (an MCP server Claude Code starts; see README "Answer from the dashboard")
   sb channel install [--apply]   print (--apply: register) the MCP entry and the fish alias that load it
@@ -55,7 +56,7 @@ async function sessionsNow(adapter: TerminalApp, includeEnded = false): Promise<
   const snap = await takeSnapshot(adapter, { pruneEndedAfterMs: 24 * 3600_000 });
   const sessions = reconcile(snap, cfg);
   // "cleared when seen": every listing also clears what the user is already looking at
-  await sweepSeen({ adapter, backend: chooseBackend(cfg.notifications.backend), tabs: snap.tabs }).catch(() => []);
+  await sweepSeen({ adapter, backend: chooseBackend(cfg.notifications.backend, cfg.notifications.icons !== false), tabs: snap.tabs }).catch(() => []);
   return visibleSessions(sessions, includeEnded);
 }
 
@@ -64,7 +65,7 @@ async function jump(s: Session | null, adapter: TerminalApp, what: string): Prom
     console.error(what);
     return 1;
   }
-  const ok = await focusSession(s, { adapter, backend: chooseBackend(loadConfig().notifications.backend) });
+  const ok = await focusSession(s, { adapter, backend: chooseBackend(loadConfig().notifications.backend, loadConfig().notifications.icons !== false) });
   if (!ok) {
     console.error(s.tty ? 'could not find the Terminal tab for ' + s.title + ' (' + s.tty + ')' : s.title + ' has no terminal tab on this machine');
     return 1;
@@ -166,7 +167,7 @@ export async function main(cmd: string | undefined, args: string[]): Promise<num
       const cfg = loadConfig();
       const gl = cfg.gitlab ?? DEFAULT_GITLAB;
       const gitlab = gitlabEnabled(gl) ? new GitlabPoller(gl, {}, Date.now, { projects: () => gitlabProjects(loadConfig()) }) : null;
-      await watchLoop({ adapter, backend: chooseBackend(cfg.notifications.backend), gitlab }, { idleExit: args.includes('--idle-exit') });
+      await watchLoop({ adapter, backend: chooseBackend(cfg.notifications.backend, cfg.notifications.icons !== false), gitlab }, { idleExit: args.includes('--idle-exit') });
       return 0;
     }
 
@@ -186,6 +187,11 @@ export async function main(cmd: string | undefined, args: string[]): Promise<num
       if (args[0] !== 'install') { console.error('usage: sb channel (started by Claude Code) | sb channel install [--apply]'); return 2; }
       const { runChannelInstall } = await import('./channel/install.ts');
       return runChannelInstall(args.slice(1), (s) => console.log(s), (s) => console.error(s));
+    }
+
+    case 'notifier': {
+      const { runNotifier } = await import('./notify/notifier-app.ts');
+      return runNotifier(args);
     }
 
     case 'alert-act':

@@ -1,9 +1,10 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { accessSync, constants, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { loadConfig } from '../config.ts';
-import { findAlerter, findTerminalNotifier } from '../notify/backend.ts';
+import { findAlerter, findTerminalNotifier, notifierBin } from '../notify/backend.ts';
+import { findBrandedNotifier, isBrandedBin, NOTIFIER_BUNDLE_ID, NOTIFIER_DISPLAY_NAME } from '../notify/branded.ts';
 import { probeSmartQuiet, smartQuietWhy, type SmartQuietProbe } from '../notify/smart-quiet.ts';
-import { ALERTS_ADVICE, NOTIFY_FIX, parseDiagnose, writeNotifyHealth, type Diagnose } from '../notify/health.ts';
+import { alertsAdvice, notifyFix, parseDiagnose, writeNotifyHealth, type Diagnose } from '../notify/health.ts';
 import { defaultSettingsPath, sbScriptPath, stateDir } from '../paths.ts';
 import { probeAccessibility, probeAutomation } from '../terminal/terminal-app.ts';
 import { bakedNodePaths, isOurLauncher, launcherNode, launcherPath } from './app.ts';
@@ -36,17 +37,19 @@ export function hooksCheck(settings: any): Check {
 
 /** Post one real (visible) notification through terminal-notifier, report whether the OS accepted it, and record the health. */
 export function notifyTest(): Check {
-  const bin = findTerminalNotifier();
+  const bin = notifierBin(loadConfig().notifications.icons !== false);
   if (!bin) return { name: 'notification test', level: 'warn', detail: 'no terminal-notifier: osascript banners cannot be verified from here' };
+  const who = isBrandedBin(bin) ? NOTIFIER_DISPLAY_NAME : 'terminal-notifier';
+  const fix = isBrandedBin(bin) ? notifyFix(NOTIFIER_DISPLAY_NAME, NOTIFIER_BUNDLE_ID) : notifyFix();
   try {
     execFileSync(bin, ['-title', 'switchboard', '-message', 'notification test', '-group', 'switchboard-doctor'], { stdio: 'ignore', timeout: 8000 });
     execFileSync(bin, ['-remove', 'switchboard-doctor'], { stdio: 'ignore', timeout: 8000 });
     writeNotifyHealth({ ok: true, backend: 'terminal-notifier' });
-    return { name: 'notification test', level: 'ok', detail: 'terminal-notifier accepted it' };
+    return { name: 'notification test', level: 'ok', detail: who + ' accepted it' };
   } catch (e) {
     const code = (e as { status?: number }).status;
-    if (code === 3) writeNotifyHealth({ ok: false, backend: 'terminal-notifier', reason: 'blocked by macOS (terminal-notifier exit 3)' });
-    return { name: 'notification test', level: 'fail', detail: code === 3 ? 'notifications are off for terminal-notifier: ' + NOTIFY_FIX : 'terminal-notifier exited ' + code };
+    if (code === 3) writeNotifyHealth({ ok: false, backend: 'terminal-notifier', reason: 'blocked by macOS (' + who + ' exit 3)' });
+    return { name: 'notification test', level: 'fail', detail: code === 3 ? 'notifications are off for ' + who + ': ' + fix : who + ' exited ' + code };
   }
 }
 
@@ -59,11 +62,13 @@ export function runDiagnose(bin: string): Diagnose | null {
 }
 
 /** Pure: what the silent diagnose says, as a doctor line. `persistent` is the config's persistentNeedsYou. */
-export function notificationsCheck(diag: Diagnose | null, persistent: boolean): Check {
-  if (!diag || diag.authorized === null) return { name: 'notifications', level: 'warn', detail: 'cannot tell (terminal-notifier -diagnose gave no answer): "sb doctor --notify-test" posts a real one' };
-  if (!diag.authorized) return { name: 'notifications', level: 'fail', detail: 'blocked (' + (diag.authorization ?? 'not authorized') + '): ' + NOTIFY_FIX };
-  if (diag.alertStyle && diag.alertStyle !== 'alerts' && persistent) return { name: 'notifications', level: 'warn', detail: 'allowed, but ' + ALERTS_ADVICE };
-  return { name: 'notifications', level: 'ok', detail: 'allowed' + (diag.alertStyle ? ', style ' + (diag.alertStyle === 'alerts' ? 'Persistent' : diag.alertStyle === 'banners' ? 'Temporary (Persistent keeps a needs-you alert on screen)' : diag.alertStyle) : '') };
+export function notificationsCheck(diag: Diagnose | null, persistent: boolean, sender: { app: string; bundleId: string } | null = null): Check {
+  const name = sender ? 'notifications (' + sender.app + ')' : 'notifications';
+  const fix = sender ? notifyFix(sender.app, sender.bundleId) : notifyFix();
+  if (!diag || diag.authorized === null) return { name, level: 'warn', detail: 'cannot tell (' + (sender ? sender.app + ' notifier' : 'terminal-notifier') + ' -diagnose gave no answer): "sb doctor --notify-test" posts a real one' };
+  if (!diag.authorized) return { name, level: 'fail', detail: 'blocked (' + (diag.authorization ?? 'not authorized') + '): ' + fix + (sender ? ' (sb doctor --notify-test posts one and macOS asks)' : '') };
+  if (diag.alertStyle && diag.alertStyle !== 'alerts' && persistent) return { name, level: 'warn', detail: 'allowed, but ' + alertsAdvice(sender?.app) };
+  return { name, level: 'ok', detail: 'allowed' + (diag.alertStyle ? ', style ' + (diag.alertStyle === 'alerts' ? 'Persistent' : diag.alertStyle === 'banners' ? 'Temporary (Persistent keeps a needs-you alert on screen)' : diag.alertStyle) : '') };
 }
 
 /** The hooks exec an absolute node path that nvm may have removed (a hook with a missing binary fails on every event, silently). */
@@ -101,6 +106,15 @@ export function titleCheck(settings: any): Check | null {
 }
 
 /** Pure: the doctor line for alerter (action buttons on banners). */
+/** Pure: the doctor line for the branded sender (Switchboard's icon and name on banners). */
+export function brandedNotifierCheck(bin: string | null, icons: boolean, hasTerminalNotifier: boolean): Check {
+  const name = 'Switchboard notifier';
+  if (!icons) return { name, level: 'ok', detail: 'off (notifications.icons): banners look like terminal-notifier' };
+  if (bin) return { name, level: 'ok', detail: bin + ' (banners carry the Switchboard icon and name)' };
+  if (!hasTerminalNotifier) return { name, level: 'ok', detail: 'needs terminal-notifier first (brew install terminal-notifier), then: sb notifier install' };
+  return { name, level: 'warn', detail: 'not installed: banners show terminal-notifier\'s icon. Run: sb notifier install (then allow it once in System Settings > Notifications)' };
+}
+
 export function alerterCheck(bin: string | null): Check {
   return bin
     ? { name: 'alerter', level: 'ok', detail: bin + ' (banners get Focus / Open MR / Open job buttons)' }
@@ -133,10 +147,23 @@ export async function runDoctor(settingsPath: string = defaultSettingsPath()): P
   checks.push({ name: 'jq', level: jq ? 'ok' : 'warn', detail: jq ?? 'missing: only the optional statusline tee needs it' });
   const tn = findTerminalNotifier();
   checks.push({ name: 'terminal-notifier', level: tn ? 'ok' : 'warn', detail: tn ?? 'missing: osascript fallback has no click-to-focus and no replace/remove (brew install terminal-notifier)' });
+  const notif = loadConfig().notifications;
+  const icons = notif.icons !== false;
+  const branded = findBrandedNotifier();
+  // the sender that posts banners is the branded copy when it is installed: its permission is the one that counts for the health file
+  const record = (diag: Diagnose | null) => {
+    if (diag && diag.authorized !== null) writeNotifyHealth({ ok: diag.authorized, backend: 'terminal-notifier', reason: diag.authorized ? null : 'blocked by macOS (' + (diag.authorization ?? 'not authorized') + ')' });
+  };
   if (tn) {
     const diag = runDiagnose(tn);
-    if (diag && diag.authorized !== null) writeNotifyHealth({ ok: diag.authorized, backend: 'terminal-notifier', reason: diag.authorized ? null : 'blocked by macOS (' + (diag.authorization ?? 'not authorized') + ')' });
-    checks.push(notificationsCheck(diag, loadConfig().notifications.persistentNeedsYou));
+    if (!(icons && branded)) record(diag);
+    checks.push(notificationsCheck(diag, notif.persistentNeedsYou));
+  }
+  checks.push(brandedNotifierCheck(branded, icons, !!tn));
+  if (branded) {
+    const diag = runDiagnose(branded);
+    if (icons) record(diag);
+    checks.push(notificationsCheck(diag, notif.persistentNeedsYou, { app: NOTIFIER_DISPLAY_NAME, bundleId: NOTIFIER_BUNDLE_ID }));
   }
   checks.push(alerterCheck(findAlerter()));
   checks.push(smartQuietCheck(loadConfig().notifications.smartQuiet !== false, probeSmartQuiet()));

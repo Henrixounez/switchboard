@@ -51,9 +51,13 @@ export function parseDiagnose(text: string): Diagnose {
   return { authorized: auth === null ? null : /^(authorized|provisional|ephemeral)$/i.test(auth), authorization: auth, alertStyle: style };
 }
 
-/** How to get notifications back, shared by doctor and its notification test. */
-export const NOTIFY_FIX =
-  'System Settings > Notifications > terminal-notifier > Allow Notifications (if it is not listed, run: tccutil reset UserNotification fr.julienxx.oss.terminal-notifier, then post once). Alerts fall back to osascript until then';
+/** How to get notifications back for one sender (plain terminal-notifier, or the branded Switchboard copy). Shared by doctor, setup and the notification test. */
+export function notifyFix(app: string = 'terminal-notifier', bundleId: string = 'fr.julienxx.oss.terminal-notifier'): string {
+  return 'System Settings > Notifications > ' + app + ' > Allow Notifications (if it is not listed, run: tccutil reset UserNotification ' + bundleId + ', then post once). Alerts fall back to osascript until then';
+}
+export const NOTIFY_FIX = notifyFix();
 
-export const ALERTS_ADVICE =
-  'alert style is Temporary: a needs-you alert disappears after a few seconds. For one that stays until dismissed set System Settings > Notifications > terminal-notifier > Alert Style > Persistent';
+export function alertsAdvice(app: string = 'terminal-notifier'): string {
+  return 'alert style is Temporary: a needs-you alert disappears after a few seconds. For one that stays until dismissed set System Settings > Notifications > ' + app + ' > Alert Style > Persistent';
+}
+export const ALERTS_ADVICE = alertsAdvice();

@@ -40,6 +40,8 @@ export interface Config {
     reviewNudgeWorkingHours: boolean;
     /** Lines kept in the inbox (inbox.jsonl). */
     inboxKeep: number;
+    /** A picture per kind of banner (assets/icons) and, once `sb notifier install` has run, Switchboard's own icon and name as the sender. */
+    icons: boolean;
   };
   /** State kinds still alerting while quiet mode is on. */
   quietAllows: Array<'needs-you' | 'done' | 'failed'>;
@@ -239,6 +241,7 @@ export const DEFAULT_CONFIG: Config = {
     reviewNudgeHours: 24,
     reviewNudgeWorkingHours: true,
     inboxKeep: 200,
+    icons: true,
   },
   quietAllows: ['needs-you'],
   projects: {},

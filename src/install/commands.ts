@@ -3,6 +3,7 @@ import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { loadConfig } from '../config.ts';
 import { chooseBackend } from '../notify/backend.ts';
 import { configDir, defaultSettingsPath, sbScriptPath, stateDir, watcherPidFile } from '../paths.ts';
 import { readShown } from '../state/runtime.ts';
@@ -200,7 +201,7 @@ async function defaultResetTabs(): Promise<string[]> {
 
 async function defaultClearNotifications(): Promise<number> {
   const shown = readShown();
-  const backend = chooseBackend('auto');
+  const backend = chooseBackend('auto', loadConfig().notifications.icons !== false);
   let n = 0;
   for (const [group, e] of Object.entries(shown)) {
     try {

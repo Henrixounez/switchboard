@@ -1,6 +1,7 @@
 import type { Config } from '../config.ts';
 import type { NotifyBackend, PostArgs } from './backend.ts';
 import { BURST_GROUP, burstSummary, recordBurst } from './burst.ts';
+import { type IconName, imageFor } from './icons.ts';
 import { appendInbox, INBOX_KEEP } from './inbox.ts';
 import { playSound, speak } from './sound.ts';
 
@@ -16,6 +17,8 @@ export interface Outgoing extends PostArgs {
   speak?: string | null;
   /** Session alerts only: may fold into the burst summary (name = the session's name). */
   burst?: { id: string; name: string } | null;
+  /** Badge shown in the banner when the kind alone does not say it (a release: staging or production). Default: by kind. */
+  icon?: IconName;
 }
 
 export interface DeliverDeps {
@@ -43,7 +46,9 @@ export async function deliver(o: Outgoing, deps: DeliverDeps): Promise<Delivered
   const url = o.open ?? o.link?.url;
   appendInbox({ at: now, kind: o.kind, title: o.title, body: [o.message, o.subtitle].filter(Boolean).join(' · '), ...(session ? { session } : {}), ...(url ? { url } : {}) }, n.inboxKeep ?? INBOX_KEEP);
   const windowMs = Math.max(0, (n.burstSeconds ?? 0) * 1000);
-  const { kind: _k, sound: snd, speak: phrase, burst, ...args } = o;
+  const { kind: _k, sound: snd, speak: phrase, burst, icon, ...rest } = o;
+  const image = imageFor(o.kind, deps.cfg, icon);
+  const args: PostArgs = { ...rest, ...(image ? { image } : {}) };
   let posted: Delivered['posted'] = 'single';
   let pid: number | undefined;
   let sounded = true;
@@ -54,7 +59,10 @@ export async function deliver(o: Outgoing, deps: DeliverDeps): Promise<Delivered
       posted = 'summary';
       for (const g of step.removeGroups) await deps.backend.remove(g).catch(() => {});
       const s = burstSummary(step.next.items);
-      await deps.backend.post({ group: BURST_GROUP, title: s.title, message: s.message, persistent: false, focus: s.focus });
+      const kinds = step.next.items.map((i) => i.kind);
+      const top = kinds.some((k) => k === 'needs-you' || k === 'escalation') ? 'needs-you' : kinds.includes('failed') ? 'failed' : 'done';
+      const sImage = imageFor(top, deps.cfg);
+      await deps.backend.post({ group: BURST_GROUP, title: s.title, message: s.message, persistent: false, focus: s.focus, ...(sImage ? { image: sImage } : {}) });
     }
   }
   if (posted === 'single') pid = (await deps.backend.post(args)).pid;

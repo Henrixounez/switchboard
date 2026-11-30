@@ -59,6 +59,7 @@ export const SETTINGS: SettingDef[] = [
   def('notifications.burstSeconds', 'int', DEFAULT_CONFIG.notifications.burstSeconds, 'session alerts this close together fold into one summary banner (0 = off)', { min: 0, max: 120 }),
   def('notifications.escalate', 'bool', DEFAULT_CONFIG.notifications.escalate, 'post an unanswered needs-you again, louder', { note: 'at notifications.escalateMinutes (default 3 and 10), then never again' }),
   def('notifications.smartQuiet', 'bool', DEFAULT_CONFIG.notifications.smartQuiet, 'quiet while macOS Focus is on or the screen is shared (needs-you still pass)', { note: 'sb doctor says whether the Focus state can be read' }),
+  def('notifications.icons', 'bool', DEFAULT_CONFIG.notifications.icons, 'a picture per kind of banner, and the Switchboard sender icon', { note: 'the sender icon needs "sb notifier install" once; off = plain terminal-notifier look' }),
   def('notifications.bell', 'bool', DEFAULT_CONFIG.notifications.bell, 'sb dash rings the bell on a needs-you (the Dock icon bounces)'),
   def('notifications.toastSeconds', 'int', DEFAULT_CONFIG.notifications.toastSeconds, 'seconds the notification line stays on top of sb dash (0 = none)', { min: 0, max: 60 }),
   def('notifications.reviewNudgeHours', 'int', DEFAULT_CONFIG.notifications.reviewNudgeHours, 'nudge once a day about an MR waiting this long for your review (0 = off)', { min: 0, max: 720 }),

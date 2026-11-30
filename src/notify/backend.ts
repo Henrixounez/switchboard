@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import { sbScriptPath } from '../paths.ts';
 import { logError } from '../state/store.ts';
+import { findBrandedNotifier, isBrandedBin } from './branded.ts';
 import { writeNotifyHealth } from './health.ts';
 
 export interface PostArgs {
@@ -18,6 +19,8 @@ export interface PostArgs {
   subtitle?: string;
   /** A page beside the focus: alerter shows it as an action button ("Open MR", "Open job"). */
   link?: { url: string; label: string };
+  /** Absolute path of a PNG shown inside the banner (-contentImage of terminal-notifier and alerter); osascript has no such thing. */
+  image?: string;
 }
 
 export interface NotifyBackend {
@@ -80,11 +83,12 @@ export class TerminalNotifierBackend implements NotifyBackend {
     // -group replaces an earlier notification of the same session; persistence is the user's Alerts style for terminal-notifier.
     if (process.env.NODE_TEST_CONTEXT && this.run === defaultRun) return {};
     const click = a.open && !a.focus ? ['-open', a.open] : ['-execute', focusCommand(a.focus ?? a.group)];
-    const code = this.run(this.bin, ['-title', a.title, '-message', a.message || ' ', '-group', a.group, ...click, ...(a.subtitle ? ['-subtitle', a.subtitle] : [])]);
+    const code = this.run(this.bin, ['-title', a.title, '-message', a.message || ' ', '-group', a.group, ...click, ...(a.subtitle ? ['-subtitle', a.subtitle] : []), ...(a.image ? ['-contentImage', a.image] : [])]);
     if (typeof code === 'number' && code !== 0) {
-      // exit 3: macOS blocks notifications for terminal-notifier. Other codes (no GUI session, timeout) say nothing about permission.
-      if (code === 3) writeNotifyHealth({ ok: false, backend: this.name, reason: 'blocked by macOS (terminal-notifier exit 3)' });
-      logError('terminal-notifier exit ' + code, 'falling back to osascript; run "sb doctor"');
+      // exit 3: macOS blocks notifications for this bundle. Other codes (no GUI session, timeout) say nothing about permission.
+      const who = isBrandedBin(this.bin) ? 'Switchboard notifier' : 'terminal-notifier';
+      if (code === 3) writeNotifyHealth({ ok: false, backend: this.name, reason: 'blocked by macOS (' + who + ' exit 3)' });
+      logError(who + ' exit ' + code, 'falling back; run "sb doctor"');
       return this.fallback.post(a);
     }
     writeNotifyHealth({ ok: true, backend: this.name });
@@ -93,6 +97,8 @@ export class TerminalNotifierBackend implements NotifyBackend {
 
   async remove(group: string): Promise<void> {
     this.run(this.bin, ['-remove', group]);
+    // a banner the fallback posted (the branded copy was blocked) is that backend's to take down
+    await this.fallback.remove(group).catch(() => {});
   }
 }
 
@@ -155,6 +161,8 @@ export interface AlertAct {
   focus?: string;
   /** The page the link button (or, without a session, a click) opens. */
   link?: { url: string; label: string };
+  /** PNG shown inside the banner. */
+  image?: string;
   persistent: boolean;
 }
 
@@ -164,6 +172,7 @@ export function alerterArgs(a: AlertAct): string[] {
   return [
     '-title', a.title, '-message', a.message || ' ', '-group', a.group,
     ...(a.subtitle ? ['-subtitle', a.subtitle] : []),
+    ...(a.image ? ['-contentImage', a.image] : []),
     ...(actions.length ? ['-actions', actions.join(',')] : []),
     '-closeLabel', 'Dismiss',
     ...(a.persistent ? [] : ['-timeout', '600']),
@@ -203,7 +212,7 @@ export class AlerterBackend implements NotifyBackend {
     const focus = a.focus ?? (a.open || a.group.includes(':') ? undefined : a.group);
     const url = safeUrl(a.link?.url ?? a.open);
     const link = url ? { url, label: a.link?.label ?? 'Open' } : undefined;
-    this.launch({ bin: this.bin, group: a.group, title: a.title, message: a.message, persistent: a.persistent, ...(a.subtitle ? { subtitle: a.subtitle } : {}), ...(focus ? { focus } : {}), ...(link ? { link } : {}) });
+    this.launch({ bin: this.bin, group: a.group, title: a.title, message: a.message, persistent: a.persistent, ...(a.subtitle ? { subtitle: a.subtitle } : {}), ...(a.image ? { image: a.image } : {}), ...(focus ? { focus } : {}), ...(link ? { link } : {}) });
     writeNotifyHealth({ ok: true, backend: this.name });
     return {};
   }
@@ -255,14 +264,26 @@ export function runAlertAct(arg: string, deps: { run?: (bin: string, args: strin
   return 0;
 }
 
-export function chooseBackend(pref: 'auto' | 'alerter' | 'terminal-notifier' | 'osascript'): NotifyBackend {
+/**
+ * The terminal-notifier binary banners go through: the branded copy (`sb notifier install`: Switchboard's icon and name) when it is
+ * installed and notifications.icons is not off, else the plain one. Groups are per bundle, so post and remove must agree on it.
+ */
+export function notifierBin(icons: boolean = true): string | null {
+  return (icons ? findBrandedNotifier() : null) ?? findTerminalNotifier();
+}
+
+export function chooseBackend(pref: 'auto' | 'alerter' | 'terminal-notifier' | 'osascript', icons: boolean = true): NotifyBackend {
   if (pref === 'auto' || pref === 'alerter') {
     const al = findAlerter();
     if (al) return new AlerterBackend(al);
   }
   if (pref !== 'osascript') {
-    const bin = findTerminalNotifier();
-    if (bin) return new TerminalNotifierBackend(bin);
+    const bin = notifierBin(icons);
+    if (bin) {
+      // the branded copy asks for its own notification permission: while it is blocked, the plain terminal-notifier still posts
+      const plain = isBrandedBin(bin) ? findTerminalNotifier() : null;
+      return new TerminalNotifierBackend(bin, defaultRun, plain ? new TerminalNotifierBackend(plain) : new OsascriptBackend());
+    }
   }
   return new OsascriptBackend();
 }

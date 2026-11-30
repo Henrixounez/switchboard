@@ -1,6 +1,7 @@
 import { loadConfig, type Config } from './config.ts';
 import { liveSessions } from './gather.ts';
 import { chooseBackend, type NotifyBackend } from './notify/backend.ts';
+import { imageFor } from './notify/icons.ts';
 import { claudeTitleFor } from './notify/titlefor.ts';
 import { readPrefs } from './prefs.ts';
 import { readGitFs, type GitFs } from './project/gitfs.ts';
@@ -34,7 +35,8 @@ export async function notifyMerged(repoRoot: string, branch: string, deps: Merge
   if (due.length === 0) return [];
   const quiet = readRuntime().quiet || !cfg.notifications.enabled;
   const sessions = quiet ? [] : await (deps.sessions ?? (() => liveSessions(deps.adapter, cfg, { agents: false })))();
-  const backend = quiet ? null : deps.backend ?? chooseBackend(cfg.notifications.backend);
+  const backend = quiet ? null : deps.backend ?? chooseBackend(cfg.notifications.backend, cfg.notifications.icons !== false);
+  const image = imageFor('merged', cfg);
   const done: string[] = [];
   for (const rec of due) {
     // claim the notification first: two refreshes finishing together must not post it twice
@@ -53,6 +55,7 @@ export async function notifyMerged(repoRoot: string, branch: string, deps: Merge
       title: (s?.title ?? claudeTitleFor(rec)) + ' is merged',
       message: s ? 'merged — archive? sb archive ' + s.number : 'merged — archive? sb archive ' + rec.sessionId.slice(0, 8),
       persistent: false,
+      ...(image ? { image } : {}),
     });
   }
   return done;

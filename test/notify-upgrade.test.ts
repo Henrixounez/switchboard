@@ -195,6 +195,8 @@ test('gitlab sounds: deployed to staging, released to production and merged each
   assert.match(nudges[0].title, /^!9781 has waited \d+[dh] for your review$/);
   assert.equal(nudges[0].open, 'https://gitlab.com/g/caisse/-/merge_requests/9781');
   assert.deepEqual(b.posts[0].link, { url: 'https://gitlab.com/g/caisse/-/jobs/1', label: 'Open' });
+  assert.deepEqual(b.posts.slice(0, 3).map((p) => (p.image ?? '').split('/').pop()), ['deployed-staging.png', 'released-production.png', 'merged.png'], 'each GitLab banner carries the badge of what happened');
+  assert.equal((nudges[0].image ?? '').split('/').pop(), 'review.png');
   await processLot3Alerts({ ...d, now: NOW + 3600_000 });
   assert.equal(b.posts.filter((p) => /for your review/.test(p.title)).length, 1, 'once a day per MR');
   assert.deepEqual(readInbox().map((e) => e.kind), ['release', 'release', 'merged', 'review'], 'every GitLab banner reaches the inbox');
