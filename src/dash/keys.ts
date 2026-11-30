@@ -381,6 +381,7 @@ export function menuEntries(ui: UiState, ctx: DashCtx): MenuEntry[] {
     e('next sub-view: heatmap, lead time, CI, cost, swimlanes, releases (←→ or [ ] walk them' + (v === 'swimlane' ? '; ←→ are off on swimlanes' : '') + ')', 'insights:view', ']');
     e('period: 7, 14 or 30 days (+ longer, − shorter)', 'insights:period', '+');
     if (v === 'heatmap') e('heatmap mode: sessions working ↔ time they waited on you', 'insights:mode', 'm');
+    if (v === 'burn') e('burn mode: fresh tokens ↔ cost; ↑↓ pick the 5h window (current, earlier, last 24h)', 'insights:mode', 'm');
     e('back to the tab you came from (esc does too)', 'insights:go', 'I');
   }
   if (ui.tab === 'gitlab') {

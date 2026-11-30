@@ -44,7 +44,7 @@ export function panelEntries(ui: UiState, ctx: DashCtx): PanelEntry[] {
     out.push({ group: 'Keys', key: '←→', label: 'move a zoomed window', short: 'move', value: 'key:h' });
     out.push({ group: 'Keys', key: '↑↓', label: 'scroll the Day tab (timeline, then the recap)', short: 'scroll', value: 'key:j' });
   }
-  if (ui.tab === 'insights') out.push({ group: 'Keys', key: '↑↓', label: (ui.insights ?? INSIGHTS_DEFAULT).view === 'swimlane' ? 'pick a session' : 'scroll the page', short: (ui.insights ?? INSIGHTS_DEFAULT).view === 'swimlane' ? 'pick' : 'scroll', value: 'key:j' });
+  if (ui.tab === 'insights') out.push({ group: 'Keys', key: '↑↓', label: (ui.insights ?? INSIGHTS_DEFAULT).view === 'swimlane' ? 'pick a session' : (ui.insights ?? INSIGHTS_DEFAULT).view === 'burn' ? 'pick a 5h window' : 'scroll the page', short: ['swimlane', 'burn'].includes((ui.insights ?? INSIGHTS_DEFAULT).view) ? 'pick' : 'scroll', value: 'key:j' });
   out.push({ group: 'Keys', key: 'T', label: ui.tab === 'day' ? 'back to the tab you came from' : 'the Day tab: timeline of today + end-of-day recap', short: ui.tab === 'day' ? 'back' : 'day', value: 'key:T' });
   out.push({ group: 'Keys', key: 'space', label: 'next thing that needs you', short: 'next', value: 'key: ' });
   out.push({ group: 'Keys', key: 'tab', label: 'switch tab (shift+tab: back)', short: 'switch', value: 'tab' });

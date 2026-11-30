@@ -416,7 +416,7 @@ test('frame: the Insights tab draws its strip, legend and view full width; the s
     const { lines, geo } = layoutFrame(input, ui, { cols, rows: 40 }, false);
     assert.ok(lines.every((l) => visibleWidth(l) <= cols), 'fits ' + cols);
     assert.match(lines[geo.tabRow], /Board.*Agents.*GitLab.*Day.* Insights/);
-    assert.match(lines[geo.bodyY], /Heatmap.*Lead time.*CI.*Cost.*Swimlanes.*Releases/, 'the sub-view strip heads the page');
+    assert.match(lines[geo.bodyY], /Heatmap.*Lead time.*CI.*Cost.*Swimlanes.*Releases.*Burn/, 'the sub-view strip heads the page');
     assert.ok(geo.insights, 'the geometry carries the strip');
     assert.ok(lines.slice(geo.bodyY).some((l) => /^ (Mo|Tu|We|Th|Fr|Sa|Su) \d\d/.test(l)), 'the view is drawn');
     assert.equal(geo.listW, cols, 'full width');
@@ -442,7 +442,7 @@ test('insights frame: the legend is one line, an unread view (null data) degrade
   assert.equal(periodOf('cost', 30), 30);
   const out = insightsView('swimlane', null, opts());
   assert.match(out.lines.join(''), /not enough data/);
-  assert.equal(f.strip.length, 6);
+  assert.equal(f.strip.length, 7);
 });
 
 test('sb dash --once --tab insights: the whole path (collector, frame, tab) draws the chosen sub-view over the data read from disk, at the chosen period, with a fake terminal', async () => {
@@ -454,4 +454,12 @@ test('sb dash --once --tab insights: the whole path (collector, frame, tab) draw
   assert.match(lines[tabs + 1], /Heatmap.*Lead time.*CI.*Cost.*Swimlanes.*Releases.*7d.*14d.*30d/, 'the strip sits under the tab bar');
   assert.ok(lines.every((l) => visibleWidth(l) <= 140));
   assert.equal(lines.slice(tabs + 2).filter((l) => /^ (Mo|Tu|We|Th|Fr|Sa|Su) \d\d/.test(l)).length, 14, 'the heatmap read the events through the runner: a row per day of the period');
+});
+
+test('every legend is one line that fits 120 columns', () => {
+  const list = [ev(at(9), 's', 'UserPromptSubmit', 'working'), ev(at(10), 's', 'Stop', 'done')];
+  const hm = heatmapData(spansOf(list, NOW), NOW, 7, 3);
+  const sw: SwimlaneData = { sessions: swimSessions(list, NOW, 7, new Map()), lanes: () => sessionLanes(list, null, NOW), recorded: 3 };
+  const lt = leadtimeView({ mrs: [], recorded: 2, now: NOW }, opts());
+  for (const l of [heatmapView(hm, opts()).legend, heatmapView(hm, opts({ mode: 'waiting' })).legend, swimlaneView(sw, opts()).legend, lt.legend]) assert.ok(visibleWidth(l) <= 118, visibleWidth(l) + ': ' + l);
 });

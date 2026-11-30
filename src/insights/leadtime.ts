@@ -194,7 +194,7 @@ export function readLeadtime(d: ReadDeps): LeadtimeData {
 /* ---------- renderer ---------- */
 
 export function leadtimeView(d: LeadtimeData, o: ViewOpts): ViewOut {
-  const legend = (Object.keys(SEG_NAME) as Array<Exclude<Ms, 'start'>>).map((k) => o.c(SEG_GLYPH[k].code, SEG_GLYPH[k].g.repeat(2)) + ' ' + SEG_NAME[k]).join('  ') + o.c('90', '   ·  pending stretch drawn dim  ·  bars scale to the longest');
+  const legend = (Object.keys(SEG_NAME) as Array<Exclude<Ms, 'start'>>).map((k) => o.c(SEG_GLYPH[k].code, SEG_GLYPH[k].g.repeat(2)) + ' ' + SEG_NAME[k]).join('  ') + o.c('90', '  · dim = still pending');
   if (!d.mrs.length) return { lines: [' ' + o.c('90', notEnough(d.recorded, 'a lead-time flow') + ' · no merge request of mine in the last ' + o.days + ' days')], legend };
   const rows = d.mrs.slice(0, Math.max(5, Math.min(30, o.h - 6)));
   const segsOf = rows.map((m) => segments(m, d.now));

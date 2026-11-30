@@ -62,8 +62,8 @@ export function heatmapView(d: HeatmapData, o: ViewOpts): ViewOut {
   const waitingMode = o.mode === 'waiting';
   const grid = waitingMode ? d.waiting : d.working;
   const legend = waitingMode
-    ? 'rows = days, columns = hours · shade = time sessions waited on you (needs-you), ░ a little … █ most · m: back to sessions working'
-    : 'rows = days, columns = hours · shade = sessions working at once, ░ under a quarter … █ one or more · m: time they waited on you';
+    ? 'rows = days, columns = hours · shade = time sessions waited on you (needs-you) · m: sessions working'
+    : 'rows = days, columns = hours · shade = sessions working at once (░ a quarter … █ one or more) · m: time waited on you';
   const sumWork = d.working.flat().reduce((a, b) => a + b, 0);
   const sumWait = d.waiting.flat().reduce((a, b) => a + b, 0);
   const active = d.days.filter((_, i) => d.working[i].some((v) => v > 0) || d.waiting[i].some((v) => v > 0)).length;

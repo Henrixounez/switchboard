@@ -4,6 +4,7 @@
  */
 import { strWidth, visibleWidth } from '../dash/text.ts';
 import type { Paint } from '../dash/timeline.ts';
+import { readBurn, burnView } from './burn.ts';
 import { readCi, ciView } from './ci.ts';
 import { readCost, costView } from './cost.ts';
 import { readHeatmap, heatmapView } from './heatmap.ts';
@@ -22,6 +23,7 @@ export function readInsights(view: InsightsView, d: ReadDeps): unknown {
       case 'cost': return readCost(d);
       case 'swimlane': return readSwimlane(d);
       case 'releases': return readReleases(d);
+      case 'burn': return readBurn(d);
     }
   } catch { return null; }
 }
@@ -36,6 +38,7 @@ export function insightsView(view: InsightsView, data: unknown, o: ViewOpts): Vi
     case 'cost': return costView(data as never, o);
     case 'swimlane': return swimlaneView(data as never, o);
     case 'releases': return releasesView(data as never, o);
+    case 'burn': return burnView(data as never, o);
   }
 }
 

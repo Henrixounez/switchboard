@@ -13,7 +13,7 @@ import { tintPass } from './terminal/tint-pass.ts';
 
 export const LOT2_COMMANDS = new Set(['dash', 'cost', 'report', 'recap', 'insights', 'menubar', 'tint']);
 
-export const LOT2_HELP = `  sb | sb dash [--once [--cols N] [--rows N] [--peek] [--group state|project] [--tab board|agents|gitlab|day|insights [--view heatmap|leadtime|ci|cost|swimlane|releases] [--days 7|14|30]] [--select !IID|master:GROUP/PROJECT [--job NAME [--log]]] [--settings] [--color [off]]]
+export const LOT2_HELP = `  sb | sb dash [--once [--cols N] [--rows N] [--peek] [--group state|project] [--tab board|agents|gitlab|day|insights [--view heatmap|leadtime|ci|cost|swimlane|releases|burn] [--days 7|14|30]] [--select !IID|master:GROUP/PROJECT [--job NAME [--log]]] [--settings] [--color [off]]]
                               live dashboard (Board | Agents | GitLab | Day | Insights tabs, T the Day tab, I the Insights tab): ↑↓ move, → detail, enter go there, space next attention, tab switch, / filter, ? actions & keys, , settings, q quit
                               (--once --select / --job / --log: an MR of the GitLab tab, or a pinned project's default-branch line "master:group/project" with its release pipeline as stage columns; a job under the cursor, its log pane read once)
   sb cost [--today|--all] [--top N] [--json]
@@ -22,8 +22,8 @@ export const LOT2_HELP = `  sb | sb dash [--once [--cols N] [--rows N] [--peek] 
                               the day: sessions, cost, time working and time waiting for you
   sb recap [--date YYYY-MM-DD] [--markdown]
                               end-of-day recap from the caches (no GitLab call): shipped, opened, sessions, reviews, to resume, cost; --markdown for a stand-up
-  sb insights [--view heatmap|leadtime|ci|cost|swimlane|releases] [--days 7|14|30] [--cols N] [--mode working|waiting] [--sel N] [--refresh]
-                              the Insights tab as text, from the caches: week heatmap, MR lead-time flow, CI health, cost & usage, session swimlanes, release calendar (--refresh: the hourly GitLab reads, read-only)
+  sb insights [--view heatmap|leadtime|ci|cost|swimlane|releases|burn] [--days 7|14|30] [--cols N] [--mode working|waiting] [--sel N] [--refresh]
+                              the Insights tab as text, from the caches: week heatmap, MR lead-time flow, CI health, cost & usage, session swimlanes, release calendar, token burn (--refresh: the hourly GitLab reads, read-only)
   sb menubar [install [--dir P] [--dry-run] | uninstall [--dir P]]
                               SwiftBar menu bar output; install links the plugin into SwiftBar's plugin folder (and, only when SwiftBar has none, creates and sets one)
   sb tint [status|apply [--force]|restore]

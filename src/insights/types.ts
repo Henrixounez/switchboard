@@ -8,7 +8,7 @@ import type { GlabDeps } from '../gitlab/glab.ts';
 import type { LinkIndex } from '../gitlab/links.ts';
 import type { Paint } from '../dash/timeline.ts';
 
-export type InsightsView = 'heatmap' | 'leadtime' | 'ci' | 'cost' | 'swimlane' | 'releases';
+export type InsightsView = 'heatmap' | 'leadtime' | 'ci' | 'cost' | 'swimlane' | 'releases' | 'burn';
 
 export interface ViewInfo { id: InsightsView; label: string; /** What the sub-tab strip shows. */ short: string }
 /** The sub-views in the order ←→ / [ ] walk them. */
@@ -19,6 +19,7 @@ export const VIEWS: ViewInfo[] = [
   { id: 'cost', label: 'Cost & usage', short: 'Cost' },
   { id: 'swimlane', label: 'Session swimlanes', short: 'Swimlanes' },
   { id: 'releases', label: 'Release calendar', short: 'Releases' },
+  { id: 'burn', label: 'Token burn', short: 'Burn' },
 ];
 export const VIEW_IDS: InsightsView[] = VIEWS.map((v) => v.id);
 
@@ -30,9 +31,9 @@ export type Period = (typeof PERIODS)[number];
 export interface InsightsUi {
   view: InsightsView;
   days: Period;
-  /** Heatmap: m flips sessions working concurrently / time sessions waited on you. */
+  /** Heatmap: m flips sessions working concurrently / time sessions waited on you; Burn: tokens / cost. */
   mode: 'working' | 'waiting';
-  /** Swimlanes: the picked session, an index into that view's list (↑↓). */
+  /** Swimlanes: the picked session; Burn: the picked window (0 = the current 5h one); an index into that view's list (↑↓). */
   sel: number;
 }
 export const INSIGHTS_DEFAULT: InsightsUi = { view: 'heatmap', days: 7, mode: 'working', sel: 0 };
@@ -76,7 +77,7 @@ export interface ViewOut {
   lines: string[];
   /** The one-line legend under the strip. */
   legend: string;
-  /** Swimlanes: how many sessions ↑↓ can pick. */
+  /** Swimlanes and Burn: how many entries ↑↓ can pick. */
   count?: number;
 }
 

@@ -234,7 +234,7 @@ export function boardKeys(ui0: UiState, key: Key, ctx: DashCtx, now: number, red
 export function boardItemKeys(ui: UiState, ctx: DashCtx): Array<{ key: string; label: string }> {
   if (ui.tab === 'insights') {
     const v = (ui.insights ?? INSIGHTS_DEFAULT).view;
-    return [{ key: v === 'swimlane' ? '↑↓' : '←→', label: v === 'swimlane' ? 'pick session' : 'view' }, { key: '+/−', label: 'period' }, ...(v === 'heatmap' ? [{ key: 'm', label: 'mode' }] : [{ key: '[ ]', label: 'view' }]), { key: 'I', label: 'back' }].slice(0, 4);
+    return [{ key: v === 'swimlane' || v === 'burn' ? '↑↓' : '←→', label: v === 'swimlane' ? 'pick session' : v === 'burn' ? 'pick window' : 'view' }, ...(v === 'burn' ? [] : [{ key: '+/−', label: 'period' }]), ...(v === 'heatmap' || v === 'burn' ? [{ key: 'm', label: 'mode' }] : [{ key: '[ ]', label: 'view' }]), { key: 'I', label: 'back' }].slice(0, 4);
   }
   if (ui.tab === 'day') return [{ key: '+/−', label: 'zoom' }, ...(ui.timeline && ui.timeline.zoom !== 'day' ? [{ key: '←→', label: 'move' }] : []), { key: '↑↓', label: 'scroll' }, { key: 'y', label: 'copy recap' }, { key: 'T', label: 'back' }];
   if (relOf(ui, ctx)) return [{ key: 'm', label: 'release lane' }];

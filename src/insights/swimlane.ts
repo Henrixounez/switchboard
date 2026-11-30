@@ -197,7 +197,7 @@ export function busyCells(iv: Iv[], from: number, to: number, n: number): number
 const PALETTE = ['33', '32', '34', '35', '36', '31'];
 
 export function swimlaneView(d: SwimlaneData, o: ViewOpts): ViewOut {
-  const legend = 'lanes over the session: thinking (the model writing), tools by kind, waiting on you (needs-you), sub-agents · shade = share of the cell busy · ↑↓ pick a session · [ ] change view';
+  const legend = 'lanes: thinking · tools by kind · waiting on you · sub-agents; shade = share of the cell busy · ↑↓ pick a session';
   if (!d.sessions.length) return { lines: [' ' + o.c('90', notEnough(d.recorded, 'swimlanes'))], legend, count: 0 };
   const sel = Math.max(0, Math.min(d.sessions.length - 1, o.sel));
   const lines: string[] = [];
