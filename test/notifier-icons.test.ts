@@ -5,7 +5,8 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { DEFAULT_CONFIG, resolveConfig } from '../src/config.ts';
 import { RSYNC_EXCLUDES } from '../src/install/app.ts';
-import { brandedNotifierCheck, notificationsCheck } from '../src/install/doctor.ts';
+import { brandedNotifierCheck, notificationsCheck, notifyTest } from '../src/install/doctor.ts';
+import type { Diagnose } from '../src/notify/health.ts';
 import { AlerterBackend, alerterArgs, chooseBackend, TerminalNotifierBackend, type AlertAct, type NotifyBackend, type PostArgs } from '../src/notify/backend.ts';
 import { findBrandedNotifier, isBrandedBin, NOTIFIER_BUNDLE_ID, notifierBinOf } from '../src/notify/branded.ts';
 import { deliver } from '../src/notify/deliver.ts';
@@ -243,4 +244,49 @@ test('fallback wording tells what the backend does: branded -> plain terminal-no
   assert.match(notifyFix(), /fall back to osascript until then/, 'plain terminal-notifier hands over to osascript directly');
   assert.match(notifyFix('Switchboard', NOTIFIER_BUNDLE_ID, true), /plain terminal-notifier \(and osascript/);
   assert.match(PERMISSION_STEP, /fall back to plain terminal-notifier \(and osascript when that is blocked too\)/);
+});
+
+
+// ---- sb doctor --notify-test on the branded copy ----
+
+test('notify-test starts the branded app through LaunchServices (open -n -a), then reads the answer from -diagnose, waiting for the prompt', () => {
+  const prev = process.env.SWITCHBOARD_STATE_DIR;
+  process.env.SWITCHBOARD_STATE_DIR = mkdtempSync(join(tmpdir(), 'sb-nt-'));
+  try {
+    const app = '/x/Switchboard Notifier.app';
+    const bin = notifierBinOf(app);
+    const seq = (...ds: Diagnose[]) => { let i = 0; return () => ds[Math.min(i++, ds.length - 1)]; };
+    const undecidedD: Diagnose = { authorized: false, authorization: 'not requested yet', alertStyle: null };
+    const allowed: Diagnose = { authorized: true, authorization: 'authorized', alertStyle: 'banners' };
+    const denied: Diagnose = { authorized: false, authorization: 'denied', alertStyle: 'banners' };
+    const launches: string[][] = [];
+    const slept: number[] = [];
+    const base = { bin, launch: (a: string, args: string[]) => { launches.push([a, ...args]); }, sleep: (ms: number) => { slept.push(ms); } };
+
+    // the prompt is answered a few seconds after the launch
+    const ok = notifyTest({ ...base, diagnose: seq(undecidedD, undecidedD, undecidedD, allowed) });
+    assert.equal(ok.level, 'ok');
+    assert.equal(launches.length, 1);
+    assert.deepEqual(launches[0].slice(0, 1), [app], 'the .app bundle, not the inner binary');
+    assert.equal(slept.length, 3, 'polled until answered');
+
+    // denied: reported with the fix, after a short settle only (no 30 s wait)
+    slept.length = 0;
+    const no = notifyTest({ ...base, diagnose: seq(denied) });
+    assert.equal(no.level, 'fail');
+    assert.match(no.detail, /Allow Notifications/);
+    assert.doesNotMatch(no.detail, /tccutil/, 'tccutil cannot reset notification permissions on recent macOS');
+    assert.ok(slept.length <= 3);
+
+    // nobody answered the prompt: says so instead of calling it blocked
+    const nobody = notifyTest({ ...base, waitMs: 2000, diagnose: seq(undecidedD) });
+    assert.equal(nobody.level, 'fail');
+    assert.match(nobody.detail, /click Allow/);
+
+    // open itself failing is reported
+    const bad = notifyTest({ ...base, launch: () => { throw new Error('no open'); }, diagnose: seq(allowed) });
+    assert.match(bad.detail, /could not start/);
+  } finally {
+    if (prev === undefined) delete process.env.SWITCHBOARD_STATE_DIR; else process.env.SWITCHBOARD_STATE_DIR = prev;
+  }
 });

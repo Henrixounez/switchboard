@@ -6,6 +6,7 @@ import { findAlerter, findTerminalNotifier, notifierBin } from '../notify/backen
 import { findBrandedNotifier, isBrandedBin, NOTIFIER_BUNDLE_ID, NOTIFIER_DISPLAY_NAME } from '../notify/branded.ts';
 import { probeSmartQuiet, smartQuietWhy, type SmartQuietProbe } from '../notify/smart-quiet.ts';
 import { alertsAdvice, notifyFix, parseDiagnose, writeNotifyHealth, type Diagnose } from '../notify/health.ts';
+import { dirname } from 'node:path';
 import { defaultSettingsPath, sbScriptPath, stateDir } from '../paths.ts';
 import { probeAccessibility, probeAutomation } from '../terminal/terminal-app.ts';
 import { bakedNodePaths, isOurLauncher, launcherNode, launcherPath } from './app.ts';
@@ -36,12 +37,63 @@ export function hooksCheck(settings: any): Check {
   return { name: 'hooks installed', level: 'ok', detail: have.length + ' events' };
 }
 
+export interface NotifyTestDeps {
+  bin?: string | null;
+  /** Start the branded app the way Finder does (`open -n -a`). */
+  launch?: (app: string, args: string[]) => void;
+  diagnose?: (bin: string) => Diagnose | null;
+  sleep?: (ms: number) => void;
+  /** How long to wait for the user to answer macOS's permission prompt. */
+  waitMs?: number;
+}
+
+const sleepSync = (ms: number): void => void Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+/** "not requested yet" / "not determined": macOS has not been asked, or the prompt is still on screen. */
+const undecided = (d: Diagnose | null): boolean => !d || d.authorization === null || /not\s*(requested|determined)/i.test(d.authorization);
+
+/**
+ * The branded copy must be started through LaunchServices: run as a child of a shell or a hook, macOS refuses its permission request
+ * ("Notifications are not allowed for this application", no prompt, the app never shows in System Settings > Notifications).
+ * `open` returns before the app posts, so the answer is read back from `-diagnose`, giving the prompt time to be clicked.
+ */
+export function brandedNotifyTest(bin: string, deps: NotifyTestDeps = {}): Check {
+  const name = 'notification test';
+  const fix = notifyFix(NOTIFIER_DISPLAY_NAME, NOTIFIER_BUNDLE_ID, true);
+  const app = dirname(dirname(dirname(bin)));
+  const launch = deps.launch ?? ((a, args) => void execFileSync('open', ['-n', '-a', a, '--args', ...args], { stdio: 'ignore', timeout: 8000 }));
+  const diagnose = deps.diagnose ?? runDiagnose;
+  const sleep = deps.sleep ?? sleepSync;
+  try {
+    launch(app, ['-title', 'switchboard', '-message', 'notification test', '-group', 'switchboard-doctor']);
+  } catch (e) {
+    return { name, level: 'fail', detail: 'could not start ' + app + ' through macOS (open): ' + (e as Error).message };
+  }
+  const deadline = (deps.waitMs ?? 30_000);
+  let waited = 0;
+  let d = diagnose(bin);
+  // a decided answer is read after a short settle; an undecided one waits for the prompt to be answered
+  while (!d?.authorized && waited < (undecided(d) ? deadline : 3000)) {
+    sleep(1000);
+    waited += 1000;
+    d = diagnose(bin);
+  }
+  if (d?.authorized) {
+    writeNotifyHealth({ ok: true, backend: 'terminal-notifier' });
+    return { name, level: 'ok', detail: NOTIFIER_DISPLAY_NAME + ' accepted it (' + (d.alertStyle ?? 'style unknown') + ')' };
+  }
+  if (undecided(d)) return { name, level: 'fail', detail: 'macOS has not been answered yet for ' + NOTIFIER_DISPLAY_NAME + ': click Allow on its prompt, then run this again' };
+  writeNotifyHealth({ ok: false, backend: 'terminal-notifier', reason: 'blocked by macOS (' + NOTIFIER_DISPLAY_NAME + ' ' + (d?.authorization ?? 'not authorized') + ')' });
+  return { name, level: 'fail', detail: 'notifications are off for ' + NOTIFIER_DISPLAY_NAME + ': ' + fix };
+}
+
 /** Post one real (visible) notification through terminal-notifier, report whether the OS accepted it, and record the health. */
-export function notifyTest(): Check {
-  const bin = notifierBin(loadConfig().notifications.icons !== false);
+export function notifyTest(deps: NotifyTestDeps = {}): Check {
+  const bin = deps.bin !== undefined ? deps.bin : notifierBin(loadConfig().notifications.icons !== false);
   if (!bin) return { name: 'notification test', level: 'warn', detail: 'no terminal-notifier: osascript banners cannot be verified from here' };
-  const who = isBrandedBin(bin) ? NOTIFIER_DISPLAY_NAME : 'terminal-notifier';
-  const fix = isBrandedBin(bin) ? notifyFix(NOTIFIER_DISPLAY_NAME, NOTIFIER_BUNDLE_ID, true) : notifyFix();
+  if (isBrandedBin(bin)) return brandedNotifyTest(bin, deps);
+  const who = 'terminal-notifier';
+  const fix = notifyFix();
   try {
     execFileSync(bin, ['-title', 'switchboard', '-message', 'notification test', '-group', 'switchboard-doctor'], { stdio: 'ignore', timeout: 8000 });
     execFileSync(bin, ['-remove', 'switchboard-doctor'], { stdio: 'ignore', timeout: 8000 });

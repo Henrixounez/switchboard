@@ -61,7 +61,7 @@ export const FALLBACK_PLAIN = 'osascript';
 
 /** How to get notifications back for one sender (plain terminal-notifier, or the branded Switchboard copy). Shared by doctor, setup and the notification test. */
 export function notifyFix(app: string = 'terminal-notifier', bundleId: string = 'fr.julienxx.oss.terminal-notifier', branded: boolean = false): string {
-  return 'System Settings > Notifications > ' + app + ' > Allow Notifications (if it is not listed, run: tccutil reset UserNotification ' + bundleId + ', then post once). Alerts fall back to ' + (branded ? FALLBACK_BRANDED : FALLBACK_PLAIN) + ' until then';
+  return 'System Settings > Notifications > ' + app + ' > Allow Notifications (if it is not listed, run: sb doctor --notify-test' + (branded ? ' (it starts ' + app + ' through macOS so it registers; ' + bundleId + ')' : '') + ', then reopen System Settings). Alerts fall back to ' + (branded ? FALLBACK_BRANDED : FALLBACK_PLAIN) + ' until then';
 }
 export const NOTIFY_FIX = notifyFix();
 
