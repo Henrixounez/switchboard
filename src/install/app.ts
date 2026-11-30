@@ -125,7 +125,8 @@ export function parseRsyncChanges(out: string): RsyncChanges {
   return r;
 }
 
-export const RSYNC_EXCLUDES = ['/.git', '/node_modules', '/test', '.DS_Store', SOURCE_MARKER];
+// /.claude: session scratch (HANDOFF.md) and agent worktrees, whole checkouts that must never ride into the installed copy
+export const RSYNC_EXCLUDES = ['/.git', '/.claude', '/node_modules', '/test', '.DS_Store', SOURCE_MARKER];
 
 export interface SelfUpdateDeps {
   runTests: (repo: string) => { code: number | null; tail: string };
