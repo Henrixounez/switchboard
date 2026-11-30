@@ -6,7 +6,7 @@ import { foldLinks } from '../src/gitlab/links.ts';
 import { initialUi, itemKeys, menuEntries, reduceDash, type UiState } from '../src/dash/keys.ts';
 import { layoutFrame } from '../src/dash/layout.ts';
 import { reduceMouse } from '../src/dash/mouse.ts';
-import { visibleWidth } from '../src/dash/text.ts';
+import { strWidth, visibleWidth } from '../src/dash/text.ts';
 
 const H = 3600_000;
 const M = 60_000;
@@ -284,4 +284,40 @@ test('an MR lane sits under its session, labelled: !iid and open / on the train 
   assert.ok(l[i + 3].startsWith(' Tests') && l[i + 4].startsWith('   └ !235 on the train '), l.join('\n'));
   assert.ok(!l.some((x) => /═!\d+═/.test(x)), 'no unlabelled full-width MR line');
   assert.match(l[0], /◆ merged {2}⇡ train/, 'the legend names the MR marks');
+});
+test('every lane row (session with emoji, its MR, master) sits on the ruler\'s grid: same origin, same cell for the same time, now under the ▼', () => {
+  const now = at(10, 2);
+  const d: TimelineData = {
+    lanes: [{ id: 's-a', label: '📦 Switchboard upgrades' }, { id: 's-b', label: '🧾 Fees' }, { id: 's-c', label: '🧪 Tests' }],
+    // s-a and s-b carry a state in from before midnight (idle dots from the origin on); s-a and s-c start working at 09:12
+    events: [{ t: DAY - H, session: 's-a', state: 'working' }, { t: DAY - H, session: 's-b', state: 'done' }, { t: at(9, 12), session: 's-a', state: 'working' }, { t: at(10), session: 's-a', state: 'working' }, { t: at(9, 12), session: 's-c', state: 'working' }],
+    mrs: [{ session: 's-a', iid: 235, createdAt: at(9, 12), trainAt: null, mergedAt: null }],
+    master: [{ project: 'p/lokki-caisse', at: at(9, 12), status: 'success' }],
+    dayStart: DAY,
+  };
+  const win = timeWindow(d, 'day', now);
+  assert.equal(win.start, at(9, 10), 'the window starts on 09:10: the ruler has its 09:10 label in cell 0');
+  const l = timelineLines(d, { w: 115, h: 30, now, zoom: 'day', c: plain, totals: null });
+  const nameW = strWidth('📦 Switchboard upgrades'); // the longest name (emoji = 2 cells): 23
+  const origin = 1 + nameW + 1;
+  const n = 115 - origin - 1;
+  const per = (win.end - win.start) / n;
+  const cell = (t: number) => origin + Math.floor((t - win.start) / per);
+  /** Display columns (emoji = 2) of the characters of `row` that match `re`. */
+  const cols = (row: string, re: RegExp) => { let col = 0; const hit: number[] = []; for (const ch of [...row]) { if (col >= 1 && re.test(ch)) hit.push(col); col += strWidth(ch); } return hit; };
+  const row = (k: string) => l.find((x) => (k === 'master' ? x.startsWith(' master · ') : x.includes(k)) && !x.includes('▼'))!;
+  const ruler = l.find((x) => x.includes('▼'))!;
+  assert.deepEqual([...ruler].slice(0, 5).join('').trim(), '', 'nothing of the ruler in the name column');
+  assert.equal(ruler.slice(origin, origin + 5), '09:10', 'ruler origin label');
+  assert.equal(cols(ruler, /▼/)[0], cell(now), 'now');
+  for (const k of ['📦', '🧾', '└', 'master']) assert.equal(strWidth(row(k)), strWidth(ruler), 'one grid width: ' + k);
+  // the same time lands in the same display column on every kind of row
+  assert.equal(cols(row('📦'), /[·▓]/)[0], origin, 'a carried-in state starts on the origin');
+  assert.equal(cols(row('🧾'), /[·░]/)[0], origin);
+  assert.equal(cols(row('📦'), /▓/)[0], cell(at(9, 12)), 'working from 09:12');
+  assert.equal(cols(row('🧪'), /▓/)[0], cell(at(9, 12)), 'the emoji of the name does not shift it');
+  assert.equal(cols(row('└'), /═/)[0], cell(at(9, 12)), 'the MR lane starts where its MR was created');
+  assert.equal(cols(row('master'), /✓/)[0], cell(at(9, 12)), 'so does the master pipeline');
+  assert.equal(cols(row('📦'), /▓/).pop(), cell(now), 'a working lane ends under the now marker');
+  assert.equal(cols(row('└'), /═/).pop(), cell(now), 'so does the MR lane');
 });
