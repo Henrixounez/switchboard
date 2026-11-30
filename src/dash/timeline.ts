@@ -1,15 +1,17 @@
 /**
- * The day timeline (the Day tab, T from any tab; T or esc go back): the legend first, then one lane per session active today, drawn from the hooks'
- * events.jsonl (working ▓, waiting on you ▒ with ✋ where it asked, done ░, idle ·, failed or stuck !), a line under it for its
- * MRs (created ══!N══, joined the train ⇡, merged ◆, from the link ledger, the fleet and merged.json), one lane per project's
- * default branch (the cached pipelines: ✓ ✗ ‖ ●), an hour ruler and a now marker, fitted to the width. Zoom: the day, 4 h, 1 h.
+ * The day timeline (the Day tab, T from any tab; T or esc go back): a one-line header (the window, the zoom, the legend of what this
+ * frame draws), then one lane per session active today, drawn from the hooks' events.jsonl (working ▓, waiting on you ▒ with ✋ where
+ * it asked, done ░, idle ·, failed or stuck !) between a fixed name column and a fixed totals column (working time, cost today); under
+ * its session one labelled line per MR (═ from created to merged, ⇡ joined the train, ◆ merged, from the link ledger, the fleet and
+ * merged.json), one lane per project's default branch (the cached pipelines: ✓ ✗ ‖ ●), an hour ruler and a now marker. The window
+ * of the day zoom fits the activity (first event to now, a small pad, rounded) so the bars fill the width; 4h and 1h end at now.
  * The layout is pure; timelineData folds the caches the dashboard already reads.
  */
 import type { ReportEvent } from '../cost/report.ts';
 import type { LinkIndex } from '../gitlab/links.ts';
 import type { MergedEntry } from '../gitlab/lot3-cache.ts';
 import type { Mr, PipelineRef } from '../gitlab/types.ts';
-import { clipW, padW, strWidth, truncateVisible } from './text.ts';
+import { clipW, padW, strWidth, truncateVisible, visibleWidth } from './text.ts';
 
 export type Paint = (code: string, s: string) => string;
 export type Zoom = 'day' | '4h' | '1h';
@@ -41,17 +43,32 @@ export function dayStartOf(now: number): number {
   return d.getTime();
 }
 
-/** Pure: the window a zoom shows. The day: from the hour of the first activity (an hour back at least) to the next hour; 4h and 1h end at `endAt` (now, rounded up to 15 min, when null). */
+/** The first thing that happened today (an event, an MR mark, a master pipeline), or null on an empty day. */
+export function firstActivity(d: Pick<TimelineData, 'events' | 'dayStart' | 'mrs' | 'master'>, now: number): number | null {
+  const ts = [...d.events.map((e) => e.t), ...d.mrs.flatMap((m) => [m.createdAt, m.trainAt, m.mergedAt]).filter((x): x is number => x !== null), ...d.master.map((p) => p.at)].filter((x) => x >= d.dayStart && x <= now);
+  return ts.length ? Math.min(...ts) : null;
+}
+
+/**
+ * Pure: the window a zoom shows. The day fits the activity: from a little before the first event to a little after now (the pad is
+ * 4% of the span, 2 to 10 minutes), both rounded (from local midnight) to a grid of 5 minutes that grows with the span, at least 30 minutes wide, so the bars fill the
+ * width. 4h and 1h end at `endAt` (now, rounded up to 15 min, when null).
+ */
 export function timeWindow(d: Pick<TimelineData, 'events' | 'dayStart' | 'mrs' | 'master'>, zoom: Zoom, now: number, endAt: number | null = null): { start: number; end: number } {
   const q = 15 * 60_000;
   if (zoom !== 'day') {
     const end = endAt ?? Math.ceil(now / q) * q;
     return { start: end - SPAN[zoom], end };
   }
-  const firsts = [...d.events.map((e) => e.t), ...d.mrs.flatMap((m) => [m.createdAt, m.trainAt, m.mergedAt]).filter((x): x is number => x !== null), ...d.master.map((p) => p.at)].filter((t) => t >= d.dayStart && t <= now);
-  const first = Math.min(now - HOUR, ...firsts);
-  const start = Math.max(d.dayStart, Math.floor(first / HOUR) * HOUR);
-  const end = Math.max(start + HOUR, Math.ceil(now / HOUR) * HOUR);
+  const MIN = 60_000;
+  const first = firstActivity(d, now) ?? now - 30 * MIN;
+  const pad = Math.min(10 * MIN, Math.max(2 * MIN, (now - first) * 0.04));
+  const a = first - pad;
+  const b = now + pad;
+  const grid = b - a <= 2 * HOUR ? 5 * MIN : b - a <= 5 * HOUR ? 10 * MIN : b - a <= 10 * HOUR ? 30 * MIN : HOUR;
+  // rounded from local midnight, so the grid follows the local clock
+  const start = Math.max(d.dayStart, d.dayStart + Math.floor((a - d.dayStart) / grid) * grid);
+  const end = Math.max(d.dayStart + Math.ceil((b - d.dayStart) / grid) * grid, start + 30 * MIN);
   return { start, end };
 }
 
@@ -120,7 +137,7 @@ function paintCells(cells: Array<{ g: string; code: string }>, c: Paint, ascii: 
   return s;
 }
 
-/** Pure: a session's MR line: ═ from creation to merge (or now) with !iid inside, ⇡ where it joined the train, ◆ at the merge. Null when none shows in the window. */
+/** Pure: an MR line: ═ from creation to merge (or now), ⇡ where it joined the train, ◆ at the merge (the !iid is in the name column). Null when none shows in the window. */
 export function mrCells(mrs: TlMr[], win: { start: number; end: number }, n: number, now: number): Array<{ g: string; code: string }> | null {
   const per = (win.end - win.start) / n;
   const at = (t: number) => Math.floor((t - win.start) / per);
@@ -135,10 +152,6 @@ export function mrCells(mrs: TlMr[], win: { start: number; end: number }, n: num
     const a = Math.max(0, at(from));
     const b = Math.min(n - 1, at(Math.min(to, win.end - 1)));
     for (let i = a; i <= b; i++) cells[i] = { g: '═', code: '36' };
-    const label = '!' + m.iid;
-    const room = b - a + 1;
-    const off = room >= label.length + 2 ? a + Math.floor((room - label.length) / 2) : from >= win.start && a + label.length < n ? a : -1;
-    if (off >= 0) for (let j = 0; j < label.length && off + j < n; j++) cells[off + j] = { g: label[j], code: '1;36' };
     if (m.trainAt !== null && m.trainAt >= win.start && m.trainAt < win.end) cells[at(m.trainAt)] = { g: '⇡', code: '33' };
     if (m.mergedAt !== null && m.mergedAt >= win.start && m.mergedAt < win.end) cells[at(m.mergedAt)] = { g: '◆', code: '32' };
   }
@@ -165,15 +178,20 @@ export function pipeCells(pipes: TlPipe[], win: { start: number; end: number }, 
 
 const hhmm = (ms: number) => new Date(ms).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 
-/** Pure: the hour ruler ("09:00" at each hour that has room; quarter hours at the 1h zoom) with ▼ over now. */
+/** Ruler labels sit this many cells apart at least (a "09:00" and a gap). */
+const LABEL_CELLS = 14;
+const RULER_STEPS = [5, 10, 15, 30, 60, 120, 240].map((m) => m * 60_000);
+
+/** Pure: the ruler ("09:00" every 5 min to 4 h, the smallest step that leaves each label room) with ▼ over now. */
 export function rulerText(win: { start: number; end: number }, n: number, now: number, ascii = false): string {
   const per = (win.end - win.start) / n;
-  const span = win.end - win.start;
-  const step = span <= 1.5 * HOUR ? 15 * 60_000 : span <= 3 * HOUR ? 30 * 60_000 : HOUR;
+  const step = RULER_STEPS.find((s) => s / per >= LABEL_CELLS) ?? RULER_STEPS[RULER_STEPS.length - 1];
   const row = Array.from({ length: n }, () => ' ');
   const nowAt = now >= win.start && now < win.end ? Math.min(n - 1, Math.floor((now - win.start) / per)) : -1;
   let free = 0;
-  for (let t = Math.ceil(win.start / step) * step; t < win.end; t += step) {
+  // ticks fall on the local clock (from local midnight), not on the epoch
+  const base = dayStartOf(win.start);
+  for (let t = base + Math.ceil((win.start - base) / step) * step; t < win.end; t += step) {
     const i = Math.round((t - win.start) / per);
     const label = hhmm(t);
     // a label never runs into the next one nor under the now marker
@@ -185,68 +203,128 @@ export function rulerText(win: { start: number; end: number }, n: number, now: n
   return row.join('');
 }
 
-/** Legend entries by the glyph a lane cell shows. */
-const LEGEND: Array<{ g: string; state: string; word: string; wide: boolean }> = [
-  { g: '▓', state: 'working', word: 'working', wide: true },
-  { g: '▒', state: 'needs-you', word: 'waiting for you', wide: true },
-  { g: '░', state: 'done', word: 'done', wide: true },
-  { g: '·', state: 'idle', word: 'idle', wide: false },
-  { g: '!', state: 'failed', word: 'failed', wide: false },
+/** Legend chips by the glyph a lane cell shows. */
+const LEGEND: Array<{ g: string; state: string; word: string }> = [
+  { g: '▓', state: 'working', word: 'working' },
+  { g: '▒', state: 'needs-you', word: 'waiting on you' },
+  { g: '░', state: 'done', word: 'done' },
+  { g: '·', state: 'idle', word: 'idle' },
+  { g: '!', state: 'failed', word: 'failed' },
+];
+const MARKS: Array<{ g: string; code: string; word: string }> = [
+  { g: '◆', code: '32', word: 'merged' },
+  { g: '⇡', code: '33', word: 'train' },
+];
+const PIPE_MARKS: Array<{ g: string; code: string; word: string }> = [
+  { g: '✓', code: '32', word: 'passed' },
+  { g: '✗', code: '31', word: 'failed' },
+  { g: '‖', code: '33', word: 'manual job' },
+  { g: '●', code: '33', word: 'running' },
 ];
 const asciiOf = (s: string, ascii: boolean) => (ascii ? [...s].map((ch) => ASCII[ch] ?? ch).join('') : s);
+const plainPaint: Paint = (_c, s) => s;
 
-export interface TimelineOpts { w: number; h: number; now: number; zoom: Zoom; endAt?: number | null; c: Paint; ascii?: boolean }
+/** A lane's totals, already formatted: the working time and the cost today ("" = unknown). */
+export interface TlTotals { work: string; cost: string }
+export interface TimelineOpts {
+  w: number;
+  h: number;
+  now: number;
+  zoom: Zoom;
+  endAt?: number | null;
+  c: Paint;
+  ascii?: boolean;
+  /** Per session id: the right-hand totals column (the Day tab passes the recap's); none = no column. */
+  totals?: Record<string, TlTotals> | null;
+}
 
-/** Pure: the timeline's lines, at most `h`, none wider than `w`. */
+/**
+ * Pure: the timeline's lines, at most `h`, none wider than `w`. Columns: a name column (the longest lane name, 12 to 30 cells, never
+ * just "…"), the bars (all the rest), the totals column. The header holds the window, the zoom and the legend of what is drawn.
+ */
 export function timelineLines(d: TimelineData, o: TimelineOpts): string[] {
   const { c } = o;
   const ascii = !!o.ascii;
   const win = timeWindow(d, o.zoom, o.now, o.endAt ?? null);
-  const ended = (l: TlLane) => (l.endedAt != null ? ' (ended ' + hhmm(l.endedAt) + ')' : '');
+  const endedSfx = (l: TlLane) => (l.endedAt != null ? ' (ended ' + hhmm(l.endedAt) + ')' : '');
   const projects = [...new Set(d.master.map((p) => p.project))];
   const masterLabel = (p: string) => 'master · ' + (p.split('/').pop() ?? p);
-  const cap = Math.min(40, Math.max(20, Math.floor(o.w / 3)));
-  const labelW = Math.max(8, Math.min(cap, Math.max(...d.lanes.map((l) => strWidth(l.label + ended(l))), ...projects.map((p) => strWidth(masterLabel(p))), 10)));
-  const n = Math.max(10, o.w - labelW - 3);
-  const lab = (s: string) => ' ' + padW(clipW(s, labelW), labelW) + ' ';
-  /** A session lane's label; "(ended hh:mm)" dim after it, the name clipped to leave it room. */
-  const laneLab = (l: TlLane) => { const sfx = ended(l); return ' ' + padW(clipW(l.label, labelW - strWidth(sfx)) + (sfx ? c('90', sfx) : ''), labelW) + ' '; };
-  const zooms = ZOOMS.map((z) => (z === o.zoom ? c('1;7', ' ' + z + ' ') : c('90', z))).join(' ');
-  const title = ' ' + c('1', 'TODAY') + c('90', ' ' + hhmm(win.start) + '–' + hhmm(win.end) + ' · ') + zooms + c('90', '  + / − zoom' + (o.zoom === 'day' ? '' : ' · ←→ move') + ' · T / esc back');
-  const out: string[] = [title];
-  const ruler: string[] = [c('90', lab('') + rulerText(win, n, o.now, ascii))];
-  if (d.lanes.length > 0) ruler.push(c('90', clipW(' one lane per Claude session today · colour = what it was doing', o.w)));
+  const mrBody = (m: TlMr) => '└ !' + m.iid + ' ' + (m.mergedAt !== null ? 'merged ' + hhmm(m.mergedAt) : m.trainAt !== null ? 'on the train' : 'open');
+  const mrLabel = (m: TlMr) => '  ' + mrBody(m);
+  const laneW = (l: TlLane) => strWidth(l.label) + (l.endedAt != null ? 2 + strWidth(endedSfx(l)) : 0);
+  const cap = Math.max(14, Math.min(36, Math.floor(o.w * 0.22)));
+  const labelW = Math.max(12, Math.min(cap, Math.max(...d.lanes.map(laneW), ...projects.map((p) => strWidth(masterLabel(p))), ...d.mrs.map((m) => strWidth(mrLabel(m))), 12)));
+  const tot = o.totals ?? null;
+  const workW = tot ? Math.max(4, ...Object.values(tot).map((x) => strWidth(x.work))) : 0;
+  const costW = tot ? Math.max(4, ...Object.values(tot).map((x) => strWidth(x.cost))) : 0;
+  const totW = tot ? workW + 2 + costW : 0;
+  const n = Math.max(10, o.w - 1 - labelW - 1 - (totW ? totW + 2 : 0) - 1);
+  const cellOf = (s: string) => ' ' + padW(s, labelW) + ' ';
+  /** A session lane's name: ended ones start with a dim "·" and end with "(ended hh:mm)"; the name is clipped to leave that room, and keeps its emoji. */
+  const laneName = (l: TlLane) => {
+    if (l.endedAt == null) return cellOf(clipW(l.label, labelW));
+    const sfx = endedSfx(l);
+    const room = labelW - 2 - strWidth(sfx);
+    // too long: the "(unnamed)" goes first, then the name is clipped (its emoji and start stay)
+    const name = strWidth(l.label) > room ? l.label.replace(/ \(unnamed\)$/, '') : l.label;
+    return cellOf(c('90', '· ' + (room >= 6 ? clipW(name, room) + sfx : clipW(l.label, labelW - 2))));
+  };
+  const totalsOf = (id: string) => {
+    const x = tot?.[id];
+    return totW ? '  ' + (x ? padW(x.work, workW, true) + '  ' + c('90', padW(x.cost, costW, true)) : ' '.repeat(totW)) : '';
+  };
+  const ruler = cellOf('') + c('90', rulerText(win, n, o.now, ascii)) + (totW ? '  ' + c('90', padW('work', workW, true) + '  ' + padW('cost', costW, true)) : '');
   const body: string[] = [];
   const seen = new Set<string>();
-  let anyMr = false;
   for (const l of d.lanes) {
     const cells = laneCells(d.events, l.id, win, n, o.now);
     for (const x of cells) if (x.g !== ' ') seen.add(x.g);
-    body.push(laneLab(l) + paintCells(cells, c, ascii));
-    const mine = d.mrs.filter((m) => m.session === l.id);
-    const mc = mine.length ? mrCells(mine, win, n, o.now) : null;
-    if (mc) { anyMr = true; body.push(lab('') + paintCells(mc, c, ascii)); }
+    body.push(laneName(l) + paintCells(cells, c, ascii) + totalsOf(l.id));
+    // one labelled line per MR of the session, under it
+    for (const m of d.mrs.filter((x) => x.session === l.id)) {
+      const mc = mrCells([m], win, n, o.now);
+      if (!mc) continue;
+      for (const x of mc) if (x.g !== ' ') seen.add(x.g);
+      body.push(cellOf(c('36', '  ' + clipW(mrBody(m), labelW - 2))) + paintCells(mc, c, ascii) + (totW ? '  ' + ' '.repeat(totW) : ''));
+    }
   }
-  if (d.lanes.length === 0) body.push(c('90', lab('') + 'no session activity recorded today (events.jsonl)'));
-  for (const p of projects) body.push(lab(masterLabel(p)) + paintCells(pipeCells(d.master.filter((x) => x.project === p), win, n), c, ascii));
-  // the legend names only what this frame draws: states, then MR marks, then master marks
-  const legend: string[] = [];
-  const chips = LEGEND.filter((e) => seen.has(e.g) || (e.state === 'needs-you' && seen.has('✋'))).map((e) => {
-    const g = g1(e.g, ascii);
-    return c(CODE[e.state], e.wide ? g + g : g) + c('90', ' ' + e.word + (e.state === 'needs-you' && seen.has('✋') ? ' (' + asciiOf('✋', ascii) + ' where it asked)' : ''));
-  });
-  if (chips.length) legend.push(truncateVisible(' ' + chips.join(c('90', '  ')), o.w));
-  if (anyMr) legend.push(truncateVisible(' ' + c('36', asciiOf('═', ascii) + c('1;36', '!N') + asciiOf('═', ascii)) + c('90', ' MR open  ') + c('33', asciiOf('⇡', ascii)) + c('90', ' merge train  ') + c('32', asciiOf('◆', ascii)) + c('90', ' merged'), o.w));
-  if (projects.length) legend.push(truncateVisible(' ' + c('90', 'master: ') + c('32', asciiOf('✓', ascii)) + c('90', ' passed  ') + c('31', asciiOf('✗', ascii)) + c('90', ' failed  ') + c('33', asciiOf('‖', ascii)) + c('90', ' waiting on a manual job  ') + c('33', asciiOf('●', ascii)) + c('90', ' running'), o.w));
-  // the legend opens the view (owner: make it obvious): a LEGEND label on its first line, the marks it explains after it
-  if (legend.length) {
-    out.push(truncateVisible(' ' + c('1;7', ' LEGEND ') + legend[0], o.w));
-    for (const l of legend.slice(1)) out.push(truncateVisible(' ' + ' '.repeat(8) + l, o.w));
+  if (d.lanes.length === 0) body.push(c('90', cellOf('') + 'no session activity recorded today (events.jsonl)'));
+  for (const p of projects) {
+    const cells = pipeCells(d.master.filter((x) => x.project === p), win, n);
+    for (const x of cells) if (x.g !== ' ') seen.add(x.g);
+    body.push(cellOf(c('90', clipW(masterLabel(p), labelW))) + paintCells(cells, c, ascii) + (totW ? '  ' + ' '.repeat(totW) : ''));
   }
-  out.push('', ...ruler);
+
+  // the header: the window, the zoom, then the legend of what this frame draws (on the same line when it fits, else under it)
+  const build = (p: Paint) => {
+    const zooms = ZOOMS.map((z) => (z === o.zoom ? p('1;7', ' ' + z + ' ') : p('90', z))).join(p('90', '·'));
+    const first = o.zoom === 'day' ? firstActivity(d, o.now) : null;
+    const span = o.zoom === 'day' ? hhmm(first ?? win.start) + ' → ' + hhmm(o.now) + ' now' : hhmm(win.start) + ' → ' + hhmm(win.end);
+    const title = ' ' + p('1', 'TODAY') + p('90', ' ' + span + '   zoom: ') + zooms + p('90', ' (+/−' + (o.zoom === 'day' ? '' : ' ←→ move') + ')');
+    const groups: string[] = [];
+    const states = LEGEND.filter((e) => seen.has(e.g) || (e.state === 'needs-you' && seen.has('✋'))).map((e) => p(CODE[e.state], g1(e.g, ascii)) + p('90', ' ' + e.word));
+    if (seen.has('✋')) states.splice(states.findIndex((s) => s.includes('waiting')) + 1, 0, p('1;33', asciiOf('✋', ascii)) + p('90', ' asked'));
+    if (states.length) groups.push(states.join('  '));
+    const marks = MARKS.filter((m) => seen.has(m.g)).map((m) => p(m.code, asciiOf(m.g, ascii)) + p('90', ' ' + m.word));
+    if (marks.length) groups.push(marks.join('  '));
+    const pipes = PIPE_MARKS.filter((m) => seen.has(m.g)).map((m) => p(m.code, asciiOf(m.g, ascii)) + p('90', ' ' + m.word));
+    if (pipes.length) groups.push(p('90', 'master ') + pipes.join('  '));
+    return { title, groups };
+  };
+  const plainB = build(plainPaint);
+  const paintB = build(c);
+  const sep = '    ';
+  const fitsOne = visibleWidth(plainB.title) + sep.length + visibleWidth(plainB.groups.join(sep)) <= o.w;
+  const out: string[] = [];
+  const tt = truncateVisible(paintB.title, o.w);
+  if (!plainB.groups.length) out.push(tt);
+  else if (fitsOne) out.push(paintB.title + sep + paintB.groups.join(sep));
+  else if (1 + visibleWidth(plainB.groups.join(sep)) <= o.w) out.push(tt, ' ' + paintB.groups.join(sep));
+  else out.push(tt, ...paintB.groups.map((g) => truncateVisible(' ' + g, o.w)));
+  out.push(truncateVisible(ruler, o.w));
   const room = Math.max(0, o.h - out.length);
-  const shown = body.length > room ? [...body.slice(0, Math.max(0, room - 1)), c('90', lab('') + '… ' + (body.length - room + 1) + ' more lines')] : body;
-  out.push(...shown);
+  const shown = body.length > room ? [...body.slice(0, Math.max(0, room - 1)), c('90', cellOf('') + '… ' + (body.length - room + 1) + ' more lines')] : body;
+  out.push(...shown.map((l) => truncateVisible(l, o.w)));
   return out.slice(0, o.h);
 }
 
@@ -264,7 +342,7 @@ export function timelineData(i: { events: ReportEvent[]; now: number; sessions: 
     const s = byId.get(id);
     const dir = (last.get(id)?.cwd ?? '').split('/').filter(Boolean).pop() ?? id.slice(0, 8);
     // an unnamed session says so (its title is then just the directory); one with no session record is shown by its directory
-    const label = s ? s.number + ' ' + s.title + (s.name === null ? ' (unnamed)' : '') : dir + ' (unnamed)';
+    const label = s ? s.title + (s.name === null ? ' (unnamed)' : '') : dir + ' (unnamed)';
     return { id, label, endedAt: endedAt(id) };
   });
   const events = i.events.filter((e) => today.has(e.session) && e.t <= i.now).sort((a, b) => a.t - b.t);

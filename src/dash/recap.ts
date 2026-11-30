@@ -1,5 +1,5 @@
 /**
- * The end-of-day recap (the Day tab under the timeline, and `sb recap`): what shipped today (MRs merged, releases to staging /
+ * The end-of-day recap (the Day tab under the timeline, as boxes side by side, and `sb recap`): what shipped today (MRs merged, releases to staging /
  * production), MRs opened, the sessions worked and how long each was active, what waits on review (mine on others, others' on
  * me), what is left to resume tomorrow, and the day's cost. Pure: recap-read.ts folds the files already on disk (events.jsonl,
  * the link ledger, the fleet, merged.json, the watcher's own events, todos, the TO RESUME rules, the transcripts). No GitLab call.
@@ -9,8 +9,8 @@ import type { LinkIndex } from '../gitlab/links.ts';
 import type { MergedEntry } from '../gitlab/lot3-cache.ts';
 import type { FleetEvent, Mr, Todo } from '../gitlab/types.ts';
 import { dayLabel, type ResumeEntry } from '../history/resume.ts';
-import { stretches, timelineLines, type Paint, type TimelineData, type Zoom } from './timeline.ts';
-import { clipW, truncateVisible } from './text.ts';
+import { stretches, timelineLines, type Paint, type TimelineData, type TlTotals, type Zoom } from './timeline.ts';
+import { clipW, padW, truncateVisible } from './text.ts';
 
 export interface RecapInput {
   dayStart: number;
@@ -201,11 +201,72 @@ export function recapLines(r: Recap, w: number, c: Paint, now: number): string[]
   return out;
 }
 
-/** Pure: the Day tab: the timeline (legend first) whole, then the recap. The tab scrolls as one page. */
+/** One item of a recap box: a glyph, its text (clipped to the box, never the item's tail), a dim second line, a dim right-hand tail. */
+interface BoxItem { g: string; code: string; text: string; sub?: string; tail?: string }
+const BOX_CAP = 6;
+
+/** A box's lines at `colW` cells: its title with the count, then its items (at most BOX_CAP; the rest as "+N more"), each cut to the box. */
+function boxLines(c: Paint, colW: number, title: string, items: BoxItem[], empty: string, count: number = items.length): string[] {
+  const out = [c('1', clipW(title, Math.max(4, colW - String(count).length - 3))) + c('90', ' (' + count + ')')];
+  if (!items.length) out.push(c('90', clipW(empty, colW)));
+  for (const it of items.slice(0, BOX_CAP)) {
+    const tail = it.tail ? ' ' + it.tail : '';
+    out.push(c(it.code, it.g) + ' ' + clipW(it.text, Math.max(4, colW - 2 - tail.length)) + (tail ? c('90', tail) : ''));
+    if (it.sub) out.push('  ' + c('90', clipW(it.sub, Math.max(4, colW - 2))));
+  }
+  if (items.length > BOX_CAP) out.push(c('90', '+' + (items.length - BOX_CAP) + ' more'));
+  return out;
+}
+
+/** Pure: the recap's boxes (what shipped and opened, what waits on review, what to resume) at `w` cells: 3 side by side from 160, 2 from 120, stacked below. */
+export function recapBoxes(r: Recap, w: number, c: Paint): string[] {
+  const cols = w >= 160 ? 3 : w >= 120 ? 2 : 1;
+  const colW = Math.floor((w - 1 - 3 * (cols - 1)) / cols);
+  const box = (title: string, items: BoxItem[], empty: string, count?: number) => boxLines(c, colW, title, items, empty, count);
+  const shipped = box('SHIPPED', [
+    ...r.merged.map((m): BoxItem => ({ g: '◆', code: '32', text: m.ref + ' ' + m.title, tail: m.at !== null ? hhmm(m.at) : '' })),
+    ...r.releases.map((x): BoxItem => ({ g: '▲', code: x.env === 'production' ? '1;32' : '32', text: x.env + ' ' + short(x.project) + ' ' + x.version, tail: hhmm(x.at) })),
+  ], 'nothing merged or released', r.merged.length + r.releases.length);
+  const opened = box('OPENED', r.opened.map((m): BoxItem => ({ g: '+', code: '36', text: m.ref + ' ' + m.title, tail: m.at !== null ? hhmm(m.at) : '' })), 'no MR opened by a session');
+  const waiting = box('WAITING ON REVIEW', [
+    ...r.mineWaiting.map((m): BoxItem => ({ g: '⧗', code: '33', text: 'mine: ' + m.ref + ' ' + m.title, sub: m.why })),
+    ...r.forMe.map((t): BoxItem => ({ g: '!', code: '1;33', text: 'asked of me: ' + t.ref + ' ' + t.title, sub: t.author ? 'by ' + t.author : undefined })),
+  ], 'nothing', r.mineWaiting.length + r.forMe.length);
+  const resume = box('TO RESUME TOMORROW', r.resume.map((x): BoxItem => ({ g: x.live ? '●' : '↻', code: x.live ? '32' : '36', text: x.title, sub: x.why })), 'nothing left open');
+  const stack = (...bs: string[][]) => bs.flatMap((b, i) => (i ? ['', ...b] : b));
+  const columns = cols === 3 ? [stack(shipped, opened), waiting, resume] : cols === 2 ? [stack(shipped, opened), stack(waiting, resume)] : [stack(shipped, opened, waiting, resume)];
+  const h = Math.max(...columns.map((b) => b.length));
+  const out: string[] = [];
+  for (let i = 0; i < h; i++) out.push(' ' + columns.map((b) => padW(b[i] ?? '', colW)).join(c('90', ' │ ')));
+  return out.map((l) => truncateVisible(l.replace(/ +$/, ''), w));
+}
+
+/** Pure: the Day tab's recap: a titled rule, the boxes, a rule, the one-line totals. No line wider than `w`. */
+export function recapPanel(r: Recap, w: number, c: Paint, now: number): string[] {
+  const title = ' ' + dayLabel(r.dayStart, now) + ' ';
+  const out = [truncateVisible(c('90', '── ') + c('1', 'RECAP') + c('90', ' ·' + title + '─'.repeat(Math.max(2, w - 10 - title.length))), w)];
+  out.push(...recapBoxes(r, w, c));
+  out.push(c('90', '─'.repeat(w)));
+  const bits = [
+    c('1', fmtSpan(r.activeMs)) + c('90', ' working'),
+    r.costUsd !== null ? c('1', usd(r.costUsd)) + c('90', ' today') : c('90', 'cost not read yet'),
+    c('90', r.sessions.length + ' session' + (r.sessions.length === 1 ? '' : 's')),
+    c('90', 'y copy stand-up · sb recap --markdown'),
+  ];
+  out.push(truncateVisible(' ' + bits.join(c('90', ' · ')), w));
+  return out;
+}
+
+/** The right-hand columns of the timeline's lanes: each session's working time and cost today. */
+export function laneTotals(r: Recap): Record<string, TlTotals> {
+  return Object.fromEntries(r.sessions.map((s) => [s.id, { work: fmtSpan(s.activeMs), cost: s.costUsd != null ? usd(s.costUsd) : '' }]));
+}
+
+/** Pure: the Day tab: the timeline (its header holds the legend) with its totals column, then the recap's boxes. The tab scrolls as one page. */
 export function dayLines(tl: TimelineData | null, recap: Recap | null, o: { w: number; now: number; zoom: Zoom; endAt: number | null; c: Paint }): string[] {
   const data = tl ?? { lanes: [], events: [], mrs: [], master: [], dayStart: o.now };
-  const out = timelineLines(data, { w: o.w, h: 10_000, now: o.now, zoom: o.zoom, endAt: o.endAt, c: o.c });
+  const out = timelineLines(data, { w: o.w, h: 10_000, now: o.now, zoom: o.zoom, endAt: o.endAt, c: o.c, totals: recap ? laneTotals(recap) : null });
   out.push('');
-  out.push(...(recap ? recapLines(recap, o.w, o.c, o.now) : [o.c('90', ' recap: reading…')]));
+  out.push(...(recap ? recapPanel(recap, o.w, o.c, o.now) : [o.c('90', ' recap: reading…')]));
   return out;
 }

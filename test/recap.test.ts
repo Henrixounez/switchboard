@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { buildRecap, dayLines, fmtSpan, recapLines, recapMarkdown, type RecapInput } from '../src/dash/recap.ts';
-import { dayStartOf } from '../src/dash/timeline.ts';
+import { buildRecap, dayLines, fmtSpan, recapBoxes, recapLines, recapMarkdown, type RecapInput } from '../src/dash/recap.ts';
+import { dayStartOf, type TimelineData } from '../src/dash/timeline.ts';
 import { foldLinks } from '../src/gitlab/links.ts';
 import type { MergedEntry } from '../src/gitlab/lot3-cache.ts';
 import type { FleetEvent, Todo, TrainCarInfo } from '../src/gitlab/types.ts';
@@ -117,6 +117,50 @@ test('recap on the Day tab: under the timeline, every section titled, no line wi
   assert.ok(d.findIndex((x) => x.includes('TODAY')) < d.findIndex((x) => x.includes('RECAP')));
   assert.equal(fmtSpan(30_000), '<1m');
   assert.equal(fmtSpan(125 * 60_000), '2h 5m');
+});
+
+test('recap boxes: 3 side by side from 160 columns, 2 from 120, stacked below; every row cut to its box, a resume name kept with one line of what is next', () => {
+  const next = 'ship it, then ' + 'a very long sentence about everything else to do tomorrow '.repeat(6);
+  const r = buildRecap(input({ live: [{ id: 's-a', title: 'Absences and fees', state: 'idle', next }] }));
+  for (const w of [60, 100, 119, 120, 159, 160, 256]) for (const x of recapBoxes(r, w, plain)) assert.ok(visibleWidth(x) <= w, w + ': ' + x);
+  const wide = recapBoxes(r, 200, plain);
+  assert.ok(/SHIPPED \(2\).*│.*WAITING ON REVIEW \(2\).*│.*TO RESUME TOMORROW \(2\)/.test(wide[0]), wide[0]);
+  const two = recapBoxes(r, 130, plain);
+  assert.ok(/SHIPPED \(2\).*│.*WAITING ON REVIEW \(2\)/.test(two[0]) && !two[0].includes('TO RESUME') && two.some((x) => x.includes('TO RESUME TOMORROW')), two.join('\n'));
+  const stacked = recapBoxes(r, 100, plain);
+  assert.ok(!stacked.some((x) => x.includes('│')));
+  assert.deepEqual(['SHIPPED', 'OPENED', 'WAITING ON REVIEW', 'TO RESUME TOMORROW'].map((t) => stacked.findIndex((x) => x.includes(t)) > -1), [true, true, true, true]);
+  // the resume item: its name whole, then ONE dim line (what is next), cut at the box edge with an ellipsis
+  const i = wide.findIndex((x) => x.includes('● Absences and fees'));
+  assert.ok(i > 0 && wide[i + 1].includes('still open · idle · next: ship it, then') && wide[i + 1].trimEnd().endsWith('…'), wide[i] + '\n' + wide[i + 1]);
+  assert.ok(visibleWidth(wide[i + 1].split('│').pop()!) <= 66, 'inside its box');
+  assert.ok(!wide.slice(i + 2).some((x) => x.includes('on and on') || x.includes('everything else to do tomorrow a very')), 'the paragraph is not dumped');
+  // a box shows at most 6 items and counts the rest
+  const busy = buildRecap(input({ fleet: Array.from({ length: 8 }, (_, i) => caisseMr(undefined, { iid: 300 + i, key: CAISSE + '!' + (300 + i), approvalsLeft: 1, reviewers: [] })) }));
+  assert.ok(recapBoxes(busy, 200, plain).some((x) => x.includes('+3 more')), recapBoxes(busy, 200, plain).join('\n'));
+  // the empty boxes say so
+  const none = recapBoxes(buildRecap(input({ merged: {}, fleetEvents: [], links: foldLinks([]), fleet: [], reviewsForMe: [], resume: [], live: [] })), 200, plain).join('\n');
+  assert.match(none, /SHIPPED \(0\)[^\n]*\n nothing merged or released/);
+  assert.ok(none.includes('nothing left open') && none.includes('no MR opened by a session'));
+});
+
+test('the Day tab: the recap\'s working time and cost sit in the lanes\' right column (no SESSIONS section), the footer sums the day', () => {
+  const r = buildRecap(input());
+  const tl: TimelineData = {
+    lanes: [{ id: 's-a', label: 'Absences and fees' }, { id: 's-b', label: 'shop (unnamed)', endedAt: at(14, 10) }],
+    events: [{ t: at(10), session: 's-a', state: 'working' }, { t: at(14), session: 's-b', state: 'working' }],
+    mrs: [],
+    master: [],
+    dayStart: DAY,
+  };
+  const d = dayLines(tl, r, { w: 200, now: NOW, zoom: 'day', endAt: null, c: plain });
+  assert.ok(!d.some((x) => x.includes('SESSIONS')));
+  assert.ok(d.some((x) => x.startsWith(' Absences and fees') && x.endsWith('1h 5m  $8.25')), d.join('\n'));
+  assert.ok(d.some((x) => x.startsWith(' · shop (unnamed) (ended 14:10)') && x.endsWith('10m  $4.25')));
+  assert.equal(d[d.length - 1], ' 1h 15m working · $12.50 today · 2 sessions · y copy stand-up · sb recap --markdown');
+  assert.ok(d.some((x) => x.startsWith('── RECAP · Today · Monday 30 Nov ─')));
+  const reading = dayLines(tl, null, { w: 120, now: NOW, zoom: 'day', endAt: null, c: plain });
+  assert.ok(reading[reading.length - 1].includes('recap: reading') && !reading.some((x) => /work {4}cost/.test(x)));
 });
 
 test('cost per session: an unchanged transcript is never read again; a write, a new sub-agent folder or a new day reads it', () => {
