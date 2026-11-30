@@ -67,6 +67,24 @@ export interface Config {
   gitlab?: GitlabConfig;
   /** Where the installed copy lives and where its `sb` launcher goes (env SWITCHBOARD_APP_DIR / SWITCHBOARD_BIN_DIR win). "~" allowed. */
   install?: { appDir?: string; binDir?: string };
+  /** Update check against the checkout's origin/main (src/update/): off, notify (header chip + inbox) or auto (apply when safe). */
+  update?: UpdateConfig;
+}
+
+export interface UpdateConfig {
+  mode: 'off' | 'notify' | 'auto';
+  /** The watcher and the dashboard check at most this often. */
+  everyHours: number;
+}
+
+export const DEFAULT_UPDATE: UpdateConfig = { mode: 'notify', everyHours: 6 };
+
+/** The update settings in effect: an unknown mode or a bad interval falls back to the default. */
+export function updateConfig(cfg: { update?: Partial<UpdateConfig> } | undefined): UpdateConfig {
+  const u = cfg?.update;
+  const mode = u?.mode === 'off' || u?.mode === 'notify' || u?.mode === 'auto' ? u.mode : DEFAULT_UPDATE.mode;
+  const everyHours = typeof u?.everyHours === 'number' && Number.isFinite(u.everyHours) && u.everyHours > 0 ? u.everyHours : DEFAULT_UPDATE.everyHours;
+  return { mode, everyHours };
 }
 
 /** Sound names: a macOS system sound (/System/Library/Sounds) or one of ~/Library/Sounds (.aiff, .wav, .m4a, .caf). Names only, never a path. */
@@ -256,6 +274,7 @@ export const DEFAULT_CONFIG: Config = {
   autoNameHaiku: true,
   phases: DEFAULT_PHASES,
   gitlab: DEFAULT_GITLAB,
+  update: DEFAULT_UPDATE,
 };
 
 function merge<T>(base: T, over: unknown): T {

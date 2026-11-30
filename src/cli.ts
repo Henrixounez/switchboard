@@ -16,6 +16,8 @@ import { defaultSettingsPath, sbScriptPath } from './paths.ts';
 import { reconcile, nextTarget } from './reconcile.ts';
 import { runPicker } from './picker.ts';
 import { shippingTick } from './dash/shipping-watch.ts';
+import { updateTick } from './update/cycle.ts';
+import { readCodeStamp } from './update/state.ts';
 import { formatList, formatRow } from './render.ts';
 import type { Session } from './state/model.ts';
 import { readRecent, readRuntime, writeLastList, writeRuntime } from './state/runtime.ts';
@@ -36,6 +38,7 @@ const HELP = `switchboard: juggle several Claude Code sessions (Terminal.app)
   sb install [--settings P] [--statusline P] [--keep-claude-title] [--sync-all] [--no-launcher] [--dry-run] [--yes]   ends with the setup checklist
   sb setup [--settings P] [--statusline P] [--yes]   the first-run checklist any time: what is done, the exact action for what is not
   sb self-update [--force] [--dry-run]   copy this checkout to the installed copy (tests must pass; --force overrides)
+  sb update [--check] [--yes]   look for new commits on the checkout's origin/main (a git fetch); plain: lists them, asks y/N, then pull --ff-only, tests, copy to the installed copy; --check only reports; --yes does not ask. update.mode in config: off | notify (default: header ⬆ + inbox) | auto
   sb uninstall [--settings P] [--statusline P] [--purge [--yes]] [--dry-run]
   sb notifier install [--dry-run]   build "Switchboard Notifier.app" (terminal-notifier with the Switchboard icon and name); --dry-run prints the steps
   sb doctor [--settings P] [--notify-test]
@@ -168,7 +171,7 @@ export async function main(cmd: string | undefined, args: string[]): Promise<num
       const cfg = loadConfig();
       const gl = cfg.gitlab ?? DEFAULT_GITLAB;
       const gitlab = gitlabEnabled(gl) ? new GitlabPoller(gl, {}, Date.now, { projects: () => gitlabProjects(loadConfig()) }) : null;
-      await watchLoop({ adapter, backend: chooseBackend(cfg.notifications.backend, cfg.notifications.icons !== false), gitlab, shipping: () => { shippingTick(loadConfig()); } }, { idleExit: args.includes('--idle-exit') });
+      await watchLoop({ adapter, backend: chooseBackend(cfg.notifications.backend, cfg.notifications.icons !== false), gitlab, shipping: () => { shippingTick(loadConfig()); }, update: (startup) => updateTick(loadConfig(), Date.now(), { startup: !!startup }), codeStamp: readCodeStamp }, { idleExit: args.includes('--idle-exit') });
       return 0;
     }
 
@@ -183,6 +186,11 @@ export async function main(cmd: string | undefined, args: string[]): Promise<num
 
     case 'self-update':
       return selfUpdate(args, (s) => console.log(s), (s) => console.error(s));
+
+    case 'update': {
+      const { runUpdate } = await import('./update/cli.ts');
+      return runUpdate(args);
+    }
 
     case 'channel': {
       if (args[0] !== 'install') { console.error('usage: sb channel (started by Claude Code) | sb channel install [--apply]'); return 2; }

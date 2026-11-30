@@ -13,7 +13,7 @@ import { tintPass } from './terminal/tint-pass.ts';
 
 export const LOT2_COMMANDS = new Set(['dash', 'cost', 'report', 'recap', 'insights', 'menubar', 'tint']);
 
-export const LOT2_HELP = `  sb | sb dash [--once [--cols N] [--rows N] [--peek] [--group state|project] [--tab board|agents|gitlab|day|insights [--view heatmap|leadtime|ci|cost|swimlane|releases|burn] [--days 7|14|30]] [--select !IID|master:GROUP/PROJECT|train:GROUP/PROJECT[#IID] [--job NAME [--log]]] [--settings] [--color [off]]]
+export const LOT2_HELP = `  sb | sb dash [--once [--cols N] [--rows N] [--peek] [--group state|project] [--tab board|agents|gitlab|day|insights [--view heatmap|leadtime|ci|cost|swimlane|releases|burn] [--days 7|14|30]] [--select !IID|master:GROUP/PROJECT|train:GROUP/PROJECT[#IID] [--job NAME [--log]]] [--settings [--update] [--color [off]]]
                               live dashboard (Board | Agents | GitLab | Day | Insights tabs, T the Day tab, I the Insights tab): ↑↓ move, → detail, enter go there, space next attention, tab switch, / filter, ? actions & keys, , settings, q quit
                               (--once --select / --job / --log: an MR of the GitLab tab, or a pinned project's default-branch line "master:group/project" with its release pipeline as stage columns, or its merge train "train:group/project" ("#IID" puts the cursor on that car, whose pipeline is drawn as stage columns); a job under the cursor, its log pane read once)
   sb cost [--today|--all] [--top N] [--json]
@@ -48,6 +48,7 @@ export async function runLot2(cmd: string, args: string[], adapter: TerminalAdap
           tab: flag(args, '--tab') === 'gitlab' ? 'gitlab' : flag(args, '--tab') === 'board' ? 'board' : flag(args, '--tab') === 'day' ? 'day' : flag(args, '--tab') === 'insights' ? 'insights' : 'agents',
           insights: { ...(isView(flag(args, '--view')) ? { view: flag(args, '--view') as InsightsView } : {}), ...(periodArg(flag(args, '--days')) ? { days: periodArg(flag(args, '--days'))! } : {}) },
           settings: args.includes('--settings'),
+          update: args.includes('--update'),
           gl: flag(args, '--select') ? { select: flag(args, '--select')!, job: flag(args, '--job') ?? undefined, log: args.includes('--log') } : undefined,
           // "--color" alone turns colour on; "--color off" (or false / 0 / never) keeps it off
           color: args.includes('--color') && !['off', 'false', '0', 'never', 'no'].includes(flag(args, '--color') ?? ''),

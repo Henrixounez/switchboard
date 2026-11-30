@@ -75,6 +75,11 @@ import { appendFleetEvents, readFleetCache, setFocus, touchDashAlive, writeKick 
 import { retryJob } from '../gitlab/retry.ts';
 import { gridInputs } from './jobgrid.ts';
 import { ensureWatcher } from '../notify/watch.ts';
+import { updateConfig } from '../config.ts';
+import { readCodeStamp, readUpdateState, stampChanged, type CodeStamp, type UpdateState } from '../update/state.ts';
+import { runUpdateChild, updateTick } from '../update/cycle.ts';
+import type { UpdateView } from './update-pane.ts';
+import { spawnSync } from 'node:child_process';
 import { gitlabEnabled } from '../gitlab/poller.ts';
 import { runAction } from '../project/actions.ts';
 import { channelFor, channelProven, readChannels, type ChannelInfo } from '../channel/state.ts';
@@ -120,6 +125,13 @@ export class Collector {
   resume: ResumeEntry[] = [];
   /** The notifications inbox, newest first (inbox.jsonl). */
   inbox: InboxEntry[] = [];
+  /** The update check's cache (update.json), re-read every refresh. */
+  update: UpdateState | null = null;
+  /** A check or an apply this dashboard started is running (the overlay says so, U / c refuse a second). */
+  updateBusy = false;
+  /** The installed copy's version stamp when this dashboard started: a later one means its code in memory is old. */
+  stamp0: CodeStamp | null = readCodeStamp();
+  codeChanged = false;
   resumeReader = new ResumeReader();
 
   constructor(onInfo: () => void = () => {}) {
@@ -157,6 +169,19 @@ export class Collector {
     this.enrich(now);
     this.readResume(now);
     this.readInbox();
+    this.readUpdate();
+  }
+
+  /** The update cache and whether the installed copy was replaced under this process. Never throws. */
+  readUpdate(): void {
+    try {
+      this.update = readUpdateState();
+      this.codeChanged = stampChanged(this.stamp0, readCodeStamp());
+    } catch { /* keep the last */ }
+  }
+
+  updateView(): UpdateView {
+    return { mode: updateConfig(this.cfg).mode, state: this.update, busy: this.updateBusy, reload: this.codeChanged };
   }
 
   /** The inbox, newest first. Never throws. */
@@ -458,7 +483,7 @@ export interface OnceGl {
 }
 
 /** One frame of the dashboard as plain lines, for `sb dash --once` and for tests of the whole path. `peek` is accepted and ignored: the detail always shows. */
-export async function renderOnce(adapter: TerminalAdapter, opts: { cols: number; rows: number; peek?: boolean; group?: 'state' | 'project'; color?: boolean; tab?: 'board' | 'agents' | 'gitlab' | 'day' | 'insights'; settings?: boolean; gl?: OnceGl; insights?: Partial<InsightsUi> }): Promise<string[]> {
+export async function renderOnce(adapter: TerminalAdapter, opts: { cols: number; rows: number; peek?: boolean; group?: 'state' | 'project'; color?: boolean; tab?: 'board' | 'agents' | 'gitlab' | 'day' | 'insights'; settings?: boolean; update?: boolean; gl?: OnceGl; insights?: Partial<InsightsUi> }): Promise<string[]> {
   const col = new Collector();
   col.withCost = true;
   col.writesShipped = false;
@@ -468,7 +493,7 @@ export async function renderOnce(adapter: TerminalAdapter, opts: { cols: number;
   await new Promise((r) => setTimeout(r, 30));
   col.enrich();
   const now = Date.now();
-  let ui: UiState = { ...initialUi(opts.group ?? dashSettings(col.cfg).grouping), tab: opts.tab ?? 'agents', ...(opts.tab === 'insights' ? { insights: { ...INSIGHTS_DEFAULT, ...opts.insights } } : {}), listRoom: Math.max(1, opts.rows - 3), settingDefs: col.defs, ...(opts.settings ? { settings: { at: col.defs[0].id }, settingValues: settingValues(col.cfg, col.defs) } : {}) };
+  let ui: UiState = { ...initialUi(opts.group ?? dashSettings(col.cfg).grouping), tab: opts.tab ?? 'agents', ...(opts.tab === 'insights' ? { insights: { ...INSIGHTS_DEFAULT, ...opts.insights } } : {}), listRoom: Math.max(1, opts.rows - 3), settingDefs: col.defs, ...(opts.settings ? { settings: { at: col.defs[0].id }, settingValues: settingValues(col.cfg, col.defs) } : {}), ...(opts.update ? { update: { at: 0 } } : {}) };
   const first = buildFrame(col.rows, col.gitlab, ui, now, null, col.glTab, col.resume);
   ui = ensureSelection({ ...ui, known: observeGl(observeRows(ui.known, first.av.visible), first.ctx.gl) }, first.av.order, 0, first.ctx.gl, 0, first.av.nav);
   const g = opts.gl;
@@ -511,6 +536,7 @@ export async function renderOnce(adapter: TerminalAdapter, opts: { cols: number;
   const resSel = ui.selectedId?.startsWith(RESUME_PREFIX) ? ctx.resume?.find((e) => RESUME_PREFIX + e.id === ui.selectedId) ?? null : null;
   const row = av.order.find((r) => r.s.id === ui.selectedId) ?? (resSel ? resumeRow(resSel, now) : null);
   const peek = row ? readPeek(col.paths.get(row.s.id) ?? row.s.transcriptPath) : [];
+  ctx.update = col.updateView();
   const input = { items: av.items, quota: col.quota, warning: col.warning, quiet: col.quiet, now, peek, hiddenArchived: hiddenArchived(col.rows, ui), ciLog: logTail(row?.ci ?? null), gitlab: col.gitlab, glPeek: glOnce(ui, ctx, col), queue: ctx.queue, pending: av.pending, health: col.health, ctx, glTab: glItems && col.glTab ? { items: glItems, data: col.glTab } : null, glLog, glLogRunning: ui.glLog ? logJobRunning(col.glTab, ui.glLog) : false, glLogWaiting: ui.glLog ? logJobWaiting(col.glTab, ui.glLog) : false, actionsPanel: dashSettings(col.cfg).actionsPanel, ...(ui.tab === 'insights' ? { insights: readInsights((ui.insights ?? INSIGHTS_DEFAULT).view, { now, days: periodOf((ui.insights ?? INSIGHTS_DEFAULT).view, (ui.insights ?? INSIGHTS_DEFAULT).days), sessions: col.sessions, links: col.links, pinned: col.glTab?.pinned ?? [], cfg: col.cfg }) } : {}), ...(ui.tab === 'day' ? { timeline: readTimeline({ now, seq: col.seq, sessions: col.sessions, links: col.links }), recap: readRecap({ now, cfg: col.cfg, sessions: col.sessions, links: col.links, resume: col.resume, idx: col.idx }) } : {}) };
   // the columns-or-tree decision is the frame's: draw once to learn it, then again with it (the cursor's keys read it)
   const probe = layoutFrame(input, ui, { cols: opts.cols, rows: opts.rows }, false);
@@ -601,6 +627,9 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
   let peekCache: { key: string; items: PeekItem[] } | null = null;
   let refreshing = false;
   let finished = false;
+  /** U after an update: the loop ends, the terminal is restored, then the dashboard starts again on the new code. */
+  let reloadRequested = false;
+  let updateAt = Date.now();
   let digitTimer: ReturnType<typeof setTimeout> | null = null;
   let focusAsked: number | null = null;
   let watcherAt = 0;
@@ -669,6 +698,7 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
   const frameNow = () => {
     const fr = buildFrame(col.rows, col.gitlab, ui, Date.now(), snap, glShown(), col.resume);
     fr.ctx.inbox = col.inbox;
+    fr.ctx.update = col.updateView();
     return fr;
   };
   /** Notifications posted before the dashboard opened never toast; each one after it toasts once. */
@@ -959,6 +989,21 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
       const n = markInboxRead('all');
       col.readInbox();
       ui = { ...ui, flash: n ? n + ' marked read' : 'nothing unread' };
+    } else if (a.t === 'update-check' || a.t === 'update-apply') {
+      if (col.updateBusy) { ui = { ...ui, flash: 'an update is already running' }; return; }
+      col.updateBusy = true;
+      const applying = a.t === 'update-apply';
+      // a child `sb update`: git, the tests and the copy never run in this process (the screen keeps answering); its result is in update.json
+      void runUpdateChild(applying ? ['--yes'] : ['--check']).then((code) => {
+        col.updateBusy = false;
+        col.readUpdate();
+        const s = col.update;
+        ui = { ...ui, flash: code === null ? 'could not run sb update' : applying ? s?.lastApply?.message ?? 'update finished (exit ' + code + ')' : s?.error ? s.error : s && s.behind > 0 ? s.behind + ' commit' + (s.behind === 1 ? '' : 's') + ' behind origin/main' : 'up to date' };
+        if (!finished) draw();
+      });
+    } else if (a.t === 'update-reload') {
+      reloadRequested = true;
+      finish(0);
     } else if (a.t === 'quiet') {
       const rt = readRuntime();
       rt.quiet = !rt.quiet;
@@ -1079,6 +1124,8 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
         ensureWatcher();
       }
       await col.refresh(adapter);
+      // a due update check (update.mode, update.everyHours) runs as its own process; the result shows in the header next refresh
+      if (t - updateAt > 60_000) { updateAt = t; try { updateTick(col.cfg, t, { state: col.update }); } catch { /* the next tick */ } }
       // the shown MR's running test jobs, minus the one the log pane already follows
       counter.pump(shownTestJobs(col.glTab, ui.tab, ui.glSel).filter((j) => j.jobId !== (ui.tab === 'gitlab' ? ui.glLog?.jobId : undefined)));
       const nt = newToast(col.inbox, toasted, toastSince, Date.now(), col.cfg.notifications);
@@ -1113,6 +1160,32 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
   refreshAgents();
   agentTimer = setInterval(refreshAgents, 10_000);
   await tick();
+  // the start-up check: after the first frame, in a child process (never blocks the screen); the chip appears when it lands. Skipped when the last check is under 10 minutes old
+  try { updateTick(col.cfg, Date.now(), { state: col.update, startup: true }); } catch { /* the periodic one */ }
   timer = setInterval(() => { void tick(); }, dashSettings(col.cfg).refreshMs);
-  return result;
+  const code = await result;
+  if (reloadRequested) return reexecDashboard();
+  return code;
+}
+
+/** The argv that starts this very dashboard again: the same node, flags and script (the installed copy now holds the new code). Pure. */
+export function reexecArgv(execPath: string, execArgv: readonly string[], argv: readonly string[]): { cmd: string; args: string[] } {
+  return { cmd: execPath, args: [...execArgv, ...argv.slice(1)] };
+}
+
+/**
+ * "Re-exec in place": node cannot replace its own image, so the dashboard starts again as a child on the same terminal and this
+ * process waits for it and returns its exit code (it holds no screen state: finish() restored the terminal before this runs).
+ */
+function reexecDashboard(): number {
+  const { cmd, args } = reexecArgv(process.execPath, process.execArgv, process.argv);
+  // the child owns the terminal now: a Ctrl-C reaching the process group must not kill the waiting parent first
+  const ignore = () => {};
+  for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(sig, ignore);
+  const r = spawnSync(cmd, args, { stdio: 'inherit' });
+  if (r.error) {
+    console.error('sb dash: could not restart on the updated code (' + r.error.message + '): run sb dash again');
+    return 1;
+  }
+  return r.status ?? 0;
 }

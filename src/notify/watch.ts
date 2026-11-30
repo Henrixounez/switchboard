@@ -16,6 +16,7 @@ import { logError } from '../state/store.ts';
 import { CI_ALERT_TTL_MS, CI_PREFIX, processCiAlerts } from '../gitlab/alerts.ts';
 import { processLot3Alerts } from '../gitlab/lot3-alerts.ts';
 import { processEscalations } from './escalate.ts';
+import { stampChanged } from '../update/state.ts';
 
 /**
  * "Cleared when seen": if the frontmost tab belongs to a session, mark it seen,
@@ -58,18 +59,23 @@ export function dropDeadAlerts(isAlive: (pid: number) => boolean = pidAlive, now
 
 /** The shipping state is derived at most this often by the loop (it reads the fleet cache and the link ledger). */
 const SHIP_TICK_MS = 10_000;
+/** The update check is looked at this often (a cycle starts only when update.everyHours has passed; see src/update/cycle.ts). */
+const UPDATE_TICK_MS = 60_000;
 
 /**
  * The GitLab poller rides the watcher: one process already claimed by watch.pid, so two pollers can never run.
  * Its glab calls run beside the sweep, never awaited by it, so a slow glab never delays clearing an alert.
  */
-export async function watchLoop(deps: { adapter: TerminalAdapter; backend: NotifyBackend | null; gitlab?: GitlabPoller | null; /** Records the derived shipping state (src/dash/shipping-watch.ts); throttled here, and run once more before the watcher exits. */ shipping?: (() => void) | null }, opts: { idleExit: boolean; intervalMs?: number; idleExitAfterMs?: number; maxIterations?: number }): Promise<void> {
+export async function watchLoop(deps: { adapter: TerminalAdapter; backend: NotifyBackend | null; gitlab?: GitlabPoller | null; /** Records the derived shipping state (src/dash/shipping-watch.ts); throttled here, and run once more before the watcher exits. */ shipping?: (() => void) | null; /** Starts an update cycle (a child process) when a check is due; throttled here. */ update?: ((startup?: boolean) => unknown) | null; /** The stamp of the tree this process runs from (src/update/state.ts): when it changes the code was replaced, so the watcher exits and the next sb command respawns it on the new code. */ codeStamp?: (() => { sha: string | null; mtimeMs: number } | null) | null }, opts: { idleExit: boolean; intervalMs?: number; idleExitAfterMs?: number; maxIterations?: number }): Promise<void> {
   if (!claimWatcher(process.pid, { parent: process.ppid })) return; // another watcher runs
   const interval = opts.intervalMs ?? 1500;
   const idleAfter = opts.idleExitAfterMs ?? 120_000;
   let lastBusy = Date.now();
   let inflight: Promise<unknown> | null = null;
   let lastShipAt = 0;
+  let lastUpdateAt = 0;
+  let startedUpdate = false;
+  const stamp0 = deps.codeStamp ? deps.codeStamp() : null;
   const recordShips = () => {
     lastShipAt = Date.now();
     try { deps.shipping?.(); } catch (e) { logError('shipping', e); }
@@ -112,6 +118,20 @@ export async function watchLoop(deps: { adapter: TerminalAdapter; backend: Notif
     }
     if (Object.keys(readShown()).length > 0) lastBusy = Date.now();
     if (deps.shipping && Date.now() - lastShipAt >= SHIP_TICK_MS) recordShips();
+    if (deps.update && Date.now() - lastUpdateAt >= UPDATE_TICK_MS) {
+      lastUpdateAt = Date.now();
+      // the first look after the watcher starts is a start-up check (skipped when the last check is under 10 minutes old)
+      const startup = !startedUpdate;
+      startedUpdate = true;
+      try { deps.update(startup); } catch (e) { logError('update-tick', e); }
+    }
+    if (deps.codeStamp && stampChanged(stamp0, deps.codeStamp())) {
+      // an update replaced this process's code: leave (watch.pid is released); the next hook, `sb notify` or dashboard starts a fresh watcher
+      await inflight;
+      recordShips();
+      releaseWatcher(process.pid);
+      return;
+    }
     if (opts.idleExit && Date.now() - lastBusy > idleAfter) {
       await inflight;
       recordShips();

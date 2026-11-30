@@ -28,7 +28,9 @@ export interface Geometry {
   listKeys: Array<string | null>;
   /** The menu, picker or settings entries drawn in the detail area, by body row; value is a Cmd (menu), a phase argument (picker) or a setting id (settings). */
   entries: Array<{ y: number; value: string }>;
-  overlay: 'menu' | 'picker' | 'settings' | 'mrpick' | 'inbox' | null;
+  overlay: 'menu' | 'picker' | 'settings' | 'mrpick' | 'inbox' | 'update' | null;
+  /** The header's update chip, on screen row 0: a click is U. */
+  updateChip?: { x0: number; x1: number };
   /** GitLab tab: the job-tree line key of each drawn detail row, by body row (null on a heading, the triage block, a blank). */
   detailKeys?: Array<string | null>;
   /** GitLab stage columns: each drawn job cell, by body row and its column span [x0, x1) on screen. */
@@ -74,6 +76,12 @@ export function reduceMouse(ui0: UiState, k: MouseKey, ctx: DashCtx, geo: Geomet
     const at = ui0.inbox.at ?? ctx.inbox?.[0]?.id ?? null;
     return at === hit.value ? key('enter') : { ui: { ...ui, inbox: { at: hit.value } }, action: null };
   }
+  if (geo.overlay === 'update') {
+    // the update overlay has nothing to click: the wheel scrolls its commit list
+    if (k.kind === 'wheel-up') return key('up');
+    if (k.kind === 'wheel-down') return key('down');
+    return none;
+  }
   if (geo.overlay) {
     if (!inDetail || (geo.overlay === 'menu' ? !ui0.menu : geo.overlay === 'mrpick' ? !ui0.mrPick : !ui0.picker)) return none;
     if (k.kind === 'wheel-up') return key('up');
@@ -99,6 +107,8 @@ export function reduceMouse(ui0: UiState, k: MouseKey, ctx: DashCtx, geo: Geomet
     return none;
   }
 
+  // the header's update chip: U (the overlay, or the reload)
+  if (k.y === 0 && geo.updateChip && k.x >= geo.updateChip.x0 && k.x < geo.updateChip.x1) return reduceDash(ui0, { t: 'char', ch: 'U' }, ctx, now);
   if (k.y === geo.tabRow) {
     const t = geo.tabs.find((x) => k.x >= x.x0 && k.x < x.x1);
     if (!t || t.tab === ui0.tab) return t ? { ui: { ...ui, focus: 'list' }, action: null } : none;

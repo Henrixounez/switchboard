@@ -1,6 +1,6 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { DEFAULT_CONFIG, DEFAULT_GITLAB, DEFAULT_PHASES } from '../config.ts';
+import { DEFAULT_CONFIG, DEFAULT_GITLAB, DEFAULT_PHASES, DEFAULT_UPDATE } from '../config.ts';
 import { configFile, home } from '../paths.ts';
 import { DASH_DEFAULTS } from './settings.ts';
 
@@ -55,6 +55,13 @@ export const SETTINGS: SettingDef[] = [
     confirmOn: true,
     confirm: 'turn ON gitlab.writeActions? the dashboard may then change merge requests on GitLab (draft, reviewer, label, resolve)',
   }),
+  def('update.mode', 'enum', DEFAULT_UPDATE.mode, 'look for new switchboard commits on origin/main: notify (header ⬆ + inbox), auto (apply when safe) or off', {
+    options: ['notify', 'auto', 'off'], section: 'Updates',
+    note: 'auto = git pull --ff-only in the checkout, the test suite, then the copy to the installed copy; only on main with a clean tree and no local commits (else it falls back to notify, saying why). U in the dashboard, sb update by hand',
+    confirmOn: 'auto',
+    confirm: 'turn ON update.mode auto? switchboard may then pull origin/main into its checkout and copy it to the installed copy by itself (only when the tree is clean, on main, with the tests green)',
+  }),
+  def('update.everyHours', 'number', DEFAULT_UPDATE.everyHours, 'check for an update at most this often, in hours', { min: 0.5, max: 720, note: 'the watcher and an open dashboard look; a failed check retries after an hour at most' }),
   def('notifications.backend', 'enum', DEFAULT_CONFIG.notifications.backend, 'what posts the banners', { options: ['auto', 'alerter', 'terminal-notifier', 'osascript'], section: 'Notifications', note: 'auto = alerter (action buttons: brew install vjeantet/tap/alerter) when installed, else terminal-notifier, else osascript' }),
   def('notifications.volume', 'number', DEFAULT_CONFIG.notifications.volume, 'sound volume, 0 (silent) to 1', { min: 0, max: 1, note: 'sound names: notifications.sounds in config.json (system sounds or ~/Library/Sounds)' }),
   def('notifications.speak', 'bool', DEFAULT_CONFIG.notifications.speak, 'say "<session> needs you" out loud (needs-you and escalations)'),

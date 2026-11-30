@@ -22,6 +22,8 @@ import type { Zoom } from './timeline.ts';
 import { retryKey } from './retry-key.ts';
 import type { RetryTarget } from '../gitlab/retry.ts';
 import type { InboxEntry } from '../notify/inbox.ts';
+import { openUpdate, updateKey } from './update-keys.ts';
+import type { UpdateView } from './update-pane.ts';
 
 /** A mouse report (SGR 1006): 0-based cell, `press` is the left button, `other` is any other button, motion or a modified click. */
 export interface MouseKey { t: 'mouse'; kind: 'press' | 'release' | 'wheel-up' | 'wheel-down' | 'other'; x: number; y: number }
@@ -170,6 +172,8 @@ export interface UiState {
   toast?: Toast | null;
   /** The inbox (N): every notification, newest first; the cursor is an entry id (null = the first). */
   inbox?: { at: string | null } | null;
+  /** The update overlay (U): the first incoming commit subject on screen. */
+  update?: { at: number } | null;
 }
 
 /** A notification shown as the dashboard's top line until `until`. */
@@ -241,6 +245,10 @@ export type Action =
   | { t: 'inbox-open'; id: string; session: string | null; url: string | null }
   /** a in the inbox: every entry read. */
   | { t: 'inbox-read-all' }
+  /** The update overlay: check origin/main now, apply an update (y / U again), reload the dashboard on the replaced code. */
+  | { t: 'update-check' }
+  | { t: 'update-apply' }
+  | { t: 'update-reload' }
   | null;
 
 export const DIGIT_WAIT_MS = 700;
@@ -270,6 +278,8 @@ export interface DashCtx {
   resumePending?: ResumeEntry[];
   /** The inbox, newest first (the runner reads inbox.jsonl on each refresh). */
   inbox?: InboxEntry[];
+  /** The update check as the runner reads it (update.json, the version stamp): the header chip and the U overlay. */
+  update?: UpdateView;
 }
 
 /** One command, reached by a key or a menu entry. */
@@ -280,14 +290,14 @@ export type Cmd =
   | 'write:draft' | 'write:reviewer' | 'write:label-add' | 'write:label-remove' | 'write:resolve'
   | 'log' | 'log:auto'
   | 'jump' | 'pin-project' | 'link-mr' | 'unlink-mr' | 'retry-job' | 'job-grid' | 'train'
-  | 'resume' | 'resume-all' | 'dismiss' | 'show-dismissed' | 'copy-recap' | 'inbox'
+  | 'resume' | 'resume-all' | 'dismiss' | 'show-dismissed' | 'copy-recap' | 'inbox' | 'update'
   | 'insights:go' | 'insights:view' | 'insights:period' | 'insights:mode';
 
 /** Direct item keys. The rest of the actions live in the ? menu only. */
 const DIRECT: Record<string, Cmd> = {
   s: 'ci:brief', C: 'ci:comments', c: 'ci:classifier', M: 'ci:merge', m: 'jump', P: 'pin-project',
   z: 'snooze:time', Z: 'snooze:change', o: 'open', y: 'copy-url',
-  p: 'pin', g: 'group', R: 'write:reviewer', t: 'write:resolve', w: 'train', e: 'phase', n: 'rename', v: 'log', V: 'log:auto', N: 'inbox',
+  p: 'pin', g: 'group', R: 'write:reviewer', t: 'write:resolve', w: 'train', e: 'phase', n: 'rename', v: 'log', V: 'log:auto', N: 'inbox', U: 'update',
 };
 /** Keys of the old footer whose action moved to the menu (a, d, r are kept free for allow / deny / reply). */
 const MOVED: Record<string, string> = { a: 'archive', A: 'show archived', d: 'draft', r: 'retry command', L: 'remove label' };
@@ -477,6 +487,11 @@ export function menuEntries(ui: UiState, ctx: DashCtx): MenuEntry[] {
   e(ui.showArchived ? 'hide archived sessions' : 'show archived sessions', 'show-archived');
   e('group by ' + (ui.group === 'state' ? 'project' : 'state'), 'group', 'g');
   e('inbox… (every notification, newest first; enter goes there)', 'inbox', 'N');
+  {
+    const u = ctx.update;
+    const n = u?.state?.behind ?? 0;
+    e(u?.reload ? 'reload the dashboard on the updated code (the installed copy changed)' : n > 0 && u?.mode !== 'off' ? 'update switchboard… (' + n + ' commit' + (n === 1 ? '' : 's') + ' behind origin/main' + (u?.state?.blocked ? ", can't update: " + u.state.blocked : '; U / y in the overlay applies it') + ')' : 'check for a switchboard update… (origin/main, then pull + tests + copy on y)', 'update', 'U');
+  }
   if (ui.tab !== 'insights') e('the Insights tab: week heatmap, MR lead time, CI health, cost, session swimlanes, release calendar', 'insights:go', 'I');
   e('quiet mode on / off (only needs-you alerts)', 'quiet');
   e('settings… (config values, written to config.json)', 'settings', ',');
@@ -501,6 +516,7 @@ export function reduceDash(ui0: UiState, key: Key, ctxIn: DashCtx | DashRow[], n
   if (key.t === 'mouse') return { ui: ui0, action: null };
   const overlaid = !!(ui0.prompt || ui0.confirm || ui0.menu || ui0.picker || ui0.mrPick || ui0.settings || ui0.filter?.editing);
   if (ui0.inbox && !ui0.prompt && !ui0.confirm) return inboxKey({ ...ui0, lastKeyAt: now }, ui0.inbox, key, ctx);
+  if (ui0.update && !ui0.prompt && !ui0.confirm) return updateKey({ ...ui0, lastKeyAt: now }, ui0.update, key, ctx);
   // the toast takes enter (go there) and esc (dismiss) while it shows; every other key carries on as usual
   if (ui0.toast && !overlaid && (key.t === 'enter' || key.t === 'esc')) {
     const t = ui0.toast;
@@ -878,6 +894,7 @@ export function runCmd(cmd: Cmd, ui: UiState, ctx: DashCtx, ch: string | null): 
   if (cmd === 'insights:go') return ui.tab === 'insights' ? insightsKey(ui, { t: 'char', ch: 'I' }, ctx, 0, reduceDash)! : { ui: goTab(ui, 'insights', ui.tab), action: null };
   if (cmd === 'insights:view' || cmd === 'insights:period' || cmd === 'insights:mode') return insightsKey(ui, { t: 'char', ch: cmd === 'insights:view' ? ']' : cmd === 'insights:period' ? '+' : 'm' }, ctx, 0, reduceDash) ?? { ui, action: null };
   if (cmd === 'copy-recap') return ui.tab === 'day' ? { ui, action: { t: 'copy-recap' } } : { ui: { ...ui, flash: 'the recap is on the Day tab (T)' }, action: null };
+  if (cmd === 'update') return openUpdate(ui, ctx);
   if (cmd === 'inbox') return { ui: { ...ui, inbox: { at: ctx.inbox?.[0]?.id ?? null }, toast: null }, action: null };
   if (cmd === 'log') return openLog(ui, ctx);
   if (cmd === 'log:auto') return toggleAutoLog(ui);

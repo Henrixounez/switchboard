@@ -28,6 +28,12 @@ export function lastListFile(): string { return join(stateDir(), 'last-list.json
 export function recentFile(): string { return join(stateDir(), 'recent.json'); }
 export function watcherPidFile(): string { return join(stateDir(), 'watch.pid'); }
 export function errorsFile(): string { return join(stateDir(), 'errors.log'); }
+/** The update check's cache (src/update/state.ts): { checkedAt, behind, ahead, subjects, error? … }. */
+export function updateFile(): string { return join(stateDir(), 'update.json'); }
+/** The update audit log: one line per apply (src/update/state.ts). */
+export function updateLogFile(): string { return join(stateDir(), 'updates.jsonl'); }
+/** Held (pid + time) by the process running an update cycle, so the watcher, the dashboard and a manual `sb update` never overlap. */
+export function updateRunFile(): string { return join(stateDir(), 'update.run'); }
 
 export function configDir(): string {
   return process.env.SWITCHBOARD_CONFIG_DIR || join(home(), '.config', 'switchboard');

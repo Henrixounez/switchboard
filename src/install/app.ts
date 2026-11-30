@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, rmdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve, sep } from 'node:path';
 import { loadConfig } from '../config.ts';
@@ -27,6 +27,11 @@ export function launcherPath(): string {
   return join(binDir(), 'sb');
 }
 
+/** The tree this script runs from: the installed copy (or the checkout itself). Its version stamp says whether it was replaced under a running process. */
+export function codeRoot(): string {
+  return dirname(dirname(sbScriptPath()));
+}
+
 /** The repo checkout this script runs from. */
 export function repoDir(): string {
   const here = dirname(dirname(sbScriptPath()));
@@ -40,6 +45,12 @@ export function repoDir(): string {
 
 /** File in the installed copy naming its source checkout; written after every copy (rsync --delete removes it). */
 export const SOURCE_MARKER = '.switchboard-source';
+
+/**
+ * File in the installed copy stamped by every self-update that changed something: "<commit sha of the checkout> <iso time>". Its mtime is
+ * what a running `sb dash` / watcher compares to learn its code was replaced under it (src/update/state.ts). Kept across --delete.
+ */
+export const VERSION_STAMP = '.switchboard-version';
 
 /** Is dir a switchboard tree (ours to overwrite or delete)? Never a git checkout: the repo itself is not an installed copy. */
 export function looksLikeApp(dir: string): boolean {
@@ -126,11 +137,13 @@ export function parseRsyncChanges(out: string): RsyncChanges {
 }
 
 // /.claude: session scratch (HANDOFF.md) and agent worktrees, whole checkouts that must never ride into the installed copy
-export const RSYNC_EXCLUDES = ['/.git', '/.claude', '/node_modules', '/test', '.DS_Store', SOURCE_MARKER];
+export const RSYNC_EXCLUDES = ['/.git', '/.claude', '/node_modules', '/test', '.DS_Store', SOURCE_MARKER, VERSION_STAMP];
 
 export interface SelfUpdateDeps {
   runTests: (repo: string) => { code: number | null; tail: string };
   rsync: (src: string, dest: string, dry: boolean) => { code: number | null; out: string };
+  /** The checkout's HEAD sha for the version stamp (null: unknown). Optional: a caller without it stamps "unknown". */
+  headSha?: (repo: string) => string | null;
 }
 
 export const defaultSelfUpdateDeps: SelfUpdateDeps = {
@@ -138,6 +151,10 @@ export const defaultSelfUpdateDeps: SelfUpdateDeps = {
     const r = spawnSync(process.execPath, ['--test', 'test/**/*.test.ts'], { cwd: repo, encoding: 'utf8', timeout: 10 * 60_000 });
     const out = (r.stdout ?? '') + (r.stderr ?? '');
     return { code: r.status, tail: out.split('\n').filter((l) => l.trim()).slice(-14).join('\n') };
+  },
+  headSha(repo) {
+    const r = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: repo, encoding: 'utf8', timeout: 5000 });
+    return r.status === 0 ? (r.stdout ?? '').trim() || null : null;
   },
   rsync(src, dest, dry) {
     const args = ['-a', '--delete', '--checksum', '--itemize-changes', ...(dry ? ['-n'] : []), ...RSYNC_EXCLUDES.map((e) => '--exclude=' + e), src.replace(/\/?$/, '/'), dest.replace(/\/?$/, '/')];
@@ -155,6 +172,36 @@ export function destRefusal(repo: string, dest: string): string | null {
   if (r.startsWith(d + sep) || d.startsWith(r + sep)) return 'the installed copy and the repo must not contain each other';
   if (existsSync(d) && readdirSync(d).length > 0 && !looksLikeApp(d)) return d + ' exists but is not an installed switchboard copy: left alone';
   return null;
+}
+
+/**
+ * Stamp the installed copy: only when something changed (or there is no stamp yet, or it names another commit), so a self-update that
+ * copied nothing does not make every running dashboard offer a reload. Returns whether it wrote.
+ */
+export function writeVersionStamp(dest: string, sha: string | null, changed: boolean, err: (s: string) => void = () => {}): boolean {
+  const path = join(dest, VERSION_STAMP);
+  let prev: string | null = null;
+  try { prev = readFileSync(path, 'utf8').trim().split(/\s+/)[0] || null; } catch { /* no stamp yet */ }
+  const now = sha ?? 'unknown';
+  if (!changed && prev !== null && prev === now) return false;
+  try {
+    writeFileSync(path, now + ' ' + new Date().toISOString() + '\n');
+    return true;
+  } catch (e) {
+    err('could not write the version stamp: ' + String(e));
+    return false;
+  }
+}
+
+/** The installed copy's stamp: the commit it was copied from and the file's mtime; null when there is none. */
+export function readVersionStamp(root: string): { sha: string | null; mtimeMs: number } | null {
+  try {
+    const path = join(root, VERSION_STAMP);
+    const text = readFileSync(path, 'utf8').trim().split(/\s+/)[0] ?? '';
+    return { sha: text && text !== 'unknown' ? text : null, mtimeMs: statSync(path).mtimeMs };
+  } catch {
+    return null;
+  }
 }
 
 /** sb self-update [--force] [--dry-run]: tests first (a red suite refuses unless --force), then rsync repo -> installed copy, then say what changed. */
@@ -201,6 +248,7 @@ export function selfUpdate(args: string[], log: (s: string) => void, err: (s: st
   for (const [label, files] of [['+', c.added], ['~', c.changed], ['-', c.deleted]] as const) for (const f of files.slice(0, 40)) log('  ' + label + ' ' + f);
   if (total > 120) log('  ...');
   if (!dry) try { writeFileSync(join(dest, SOURCE_MARKER), repo + '\n'); } catch (e) { err('could not record the source checkout: ' + String(e)); }
+  if (!dry) writeVersionStamp(dest, deps.headSha?.(repo) ?? null, total > 0, err);
   if (!dry && !existsSync(launcherPath())) log('no launcher at ' + launcherPath() + ': "sb install" creates it');
   return 0;
 }

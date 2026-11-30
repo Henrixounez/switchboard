@@ -1,6 +1,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { accessSync, constants, existsSync, mkdirSync, readFileSync } from 'node:fs';
-import { loadConfig } from '../config.ts';
+import { loadConfig, updateConfig } from '../config.ts';
+import { describeUpdate, readUpdateState } from '../update/state.ts';
 import { findAlerter, findTerminalNotifier, notifierBin } from '../notify/backend.ts';
 import { findBrandedNotifier, isBrandedBin, NOTIFIER_BUNDLE_ID, NOTIFIER_DISPLAY_NAME } from '../notify/branded.ts';
 import { probeSmartQuiet, smartQuietWhy, type SmartQuietProbe } from '../notify/smart-quiet.ts';
@@ -136,6 +137,12 @@ export function accessibilityCheck(ax: { ok: boolean; denied: boolean; detail: s
   return { name: 'Accessibility for new tabs', level: 'warn', detail: ax.detail + (ax.denied ? ' (sb new, search, restore and the dashboard\'s R open a window instead of a tab until then)' : '') };
 }
 
+/** The update line: what the last check (the cache; no network here) found, and whether auto-update could apply it. */
+export function updateCheck(state = readUpdateState(), mode = updateConfig(loadConfig()).mode, now: number = Date.now()): Check {
+  const d = describeUpdate(state, mode, now);
+  return { name: 'update', level: d.level, detail: d.text };
+}
+
 export async function runDoctor(settingsPath: string = defaultSettingsPath()): Promise<Check[]> {
   const checks: Check[] = [];
   checks.push({
@@ -196,5 +203,6 @@ export async function runDoctor(settingsPath: string = defaultSettingsPath()): P
   }
   checks.push({ name: 'script', level: existsSync(sbScriptPath()) ? 'ok' : 'fail', detail: sbScriptPath() });
   checks.push(launcherCheck());
+  checks.push(updateCheck());
   return checks;
 }

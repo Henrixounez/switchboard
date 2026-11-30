@@ -39,6 +39,7 @@ import { insightsFrame } from '../insights/index.ts';
 import { INSIGHTS_DEFAULT } from '../insights/types.ts';
 import { PANEL_MAX_ROWS, PANEL_MIN_ROWS, panelEntries, type PanelEntry } from './actions-panel.ts';
 import { inboxCursor, type Toast } from './keys.ts';
+import { updateChip, updatePane } from './update-pane.ts';
 import { unreadCount, type InboxEntry } from '../notify/inbox.ts';
 
 /** The lane of a GitLab tab line, when it is a pinned project's default-branch line (or its placeholder) with a release profile. */
@@ -189,6 +190,8 @@ export interface HeaderInput {
   now: number;
   /** Unread inbox entries: "✉ 3", never dropped. */
   unread?: number;
+  /** The update chip (update-pane.ts): "⬆ 3" commits wait, or "⟳ updated · U" once the installed copy was replaced. Never dropped. */
+  update?: { text: string; reload: boolean; warn: boolean } | null;
 }
 
 /**
@@ -203,7 +206,7 @@ export function headerLine(h: HeaderInput, cols: number, c: Paint): string {
   const notFresh = !!g && g.stale !== 'fresh';
   const build = (drop: number): string => {
     const waiting = [need ? c('1;33', '✋' + need + ' need you') : null, h.queue ? c('1', '⎵' + h.queue) : null].filter((x): x is string => x !== null);
-    const left = (waiting.length ? waiting.join(' · ') : c('90', 'all clear')) + (h.pending ? c('36', ' ↻') : '') + (h.unread ? ' ' + c('1;36', '✉ ' + h.unread) : '');
+    const left = (waiting.length ? waiting.join(' · ') : c('90', 'all clear')) + (h.pending ? c('36', ' ↻') : '') + (h.unread ? ' ' + c('1;36', '✉ ' + h.unread) : '') + (h.update ? ' ' + c(h.update.reload ? '1;32' : h.update.warn ? '33' : '36', h.update.text) : '');
     const parts: string[] = [left];
     if ((g?.masters?.length ?? 0) > 1) parts.push(g!.masters!.map((m) => m.project + ' ' + paintGlyphs(drop < 4 ? m.glyphs : [...m.glyphs][0] ?? '', c, notFresh)).join('  '));
     else if (g?.master) parts.push('master ' + paintGlyphs(g.master.glyphs.replace(/\s+/g, ''), c, notFresh));
@@ -847,7 +850,7 @@ function pickerPane(ui: UiState, ctx: DashCtx, w: number, h: number, c: Paint): 
 const INBOX_GLYPH: Record<string, { g: string; code: string }> = {
   'needs-you': { g: '✋', code: '33' }, escalation: { g: '✋', code: '1;33' }, done: { g: '✓', code: '32' }, failed: { g: '✗', code: '31' },
   'ci-failed': { g: '✗', code: '31' }, 'release-failed': { g: '✗', code: '31' }, 'train-dropped': { g: '✗', code: '31' },
-  merged: { g: '✓', code: '32' }, release: { g: '🚀', code: '32' }, review: { g: '👀', code: '36' }, todo: { g: '•', code: '36' },
+  merged: { g: '✓', code: '32' }, release: { g: '🚀', code: '32' }, review: { g: '👀', code: '36' }, todo: { g: '•', code: '36' }, update: { g: '⬆', code: '36' },
 };
 
 /** "14:02" today, else "3d". */
@@ -974,7 +977,7 @@ function footerLine(ui: UiState, ctx: DashCtx, cols: number, c: Paint): string {
     return ' ' + c('33', p.label.endsWith('@') ? p.label : p.label + ' ') + (p.busy ? c('35', '✨ asking haiku…') : p.buf + c('36', '▏')) + (ui.flash ? '   ' + c('31', oneLineSafe(ui.flash)) : c('90', hint));
   }
   if (ui.confirm) return ' ' + c('33', oneLineSafe(ui.confirm.text)) + c('1', '  [y/N]');
-  if (ui.settings || ui.inbox) {
+  if (ui.settings || ui.inbox || ui.update) {
     const left = ' ' + (ui.flash ? c('33', oneLineSafe(ui.flash)) : '');
     const right = c('90', 'esc back  q quit ');
     return cols - visibleWidth(left) - visibleWidth(right) >= 2 ? left + ' '.repeat(cols - visibleWidth(left) - visibleWidth(right)) + right : left;
@@ -1110,9 +1113,9 @@ export function layoutFrame(inp: LayoutInput, ui: UiState, size: Size, color = t
   const stale = !!health && health.stale !== 'fresh';
   const allRows = ctx.visible.length ? ctx.visible : selectableRows(inp.items);
 
-  const top: string[] = [headerLine({ rows: allRows, queue: queue.length, pending: !!inp.pending, health, quota: inp.quota, now: inp.now, unread: unreadCount(ctx.inbox ?? []) }, cols, c)];
+  const top: string[] = [headerLine({ rows: allRows, queue: queue.length, pending: !!inp.pending, health, quota: inp.quota, now: inp.now, unread: unreadCount(ctx.inbox ?? []), update: updateChip(ctx.update) }, cols, c)];
   if (inp.warning) top.push(' ' + c('33', inp.warning));
-  if (ui.toast && inp.now < ui.toast.until && !ui.inbox) top.push(toastLine(ui.toast, cols, c));
+  if (ui.toast && inp.now < ui.toast.until && !ui.inbox && !ui.update) top.push(toastLine(ui.toast, cols, c));
   const tabNames: Array<{ tab: Tab; text: string }> = [{ tab: 'board', text: 'Board' }, { tab: 'agents', text: 'Agents' }, { tab: 'gitlab', text: 'GitLab' }, { tab: 'day', text: 'Day' }, { tab: 'insights', text: 'Insights' }];
   const tabPos: Geometry['tabs'] = [];
   let tabsText = '';
@@ -1205,8 +1208,10 @@ export function layoutFrame(inp: LayoutInput, ui: UiState, size: Size, color = t
     const data: LogData = inp.glLog ?? { lines: [], totalBytes: 0, truncated: false, fetchedAt: null, error: null, loading: true };
     return [...up.slice(0, upH), ...logPaneLines(ui.glLog, data, w, logH, inp.now, c, { running: !!inp.glLogRunning, waiting: !!inp.glLogWaiting })];
   };
-  const overlay: Geometry['overlay'] = ui.inbox ? 'inbox' : ui.menu ? 'menu' : ui.picker ? 'picker' : ui.mrPick ? 'mrpick' : ui.settings ? 'settings' : null;
-  const detail = (w: number): Pane => ui.menu
+  const overlay: Geometry['overlay'] = ui.inbox ? 'inbox' : ui.update ? 'update' : ui.menu ? 'menu' : ui.picker ? 'picker' : ui.mrPick ? 'mrpick' : ui.settings ? 'settings' : null;
+  const detail = (w: number): Pane => ui.update
+    ? updatePane(ui.update.at, ctx.update, w, h, c, inp.now)
+    : ui.menu
     ? menuPane(ui.tab === 'board' ? boardAs(ui, ctx) : ui, ctx, w, h, c)
     : ui.picker
     ? pickerPane(ui, ctx, w, h, c)
@@ -1215,6 +1220,13 @@ export function layoutFrame(inp: LayoutInput, ui: UiState, size: Size, color = t
     : { lines: ui.tab === 'agents' ? (resSel ? detailPane(resumeRow(resSel, inp.now), inp.peek, w, h, c, { focused: ui.focus === 'detail', stale, resume: resSel }) : resFold ? resumeFoldDetail(ctx.resume ?? [], w, h, c, inp.now) : relLane ? laneDetail(relLane, { w, h, cursor: null, c, now: inp.now, stale, hint: 'm / enter: this lane in the GitLab tab (o, y, m act there)' }).lines : detailPane(sel, inp.peek, w, h, c, { focused: ui.focus === 'detail', ciLog: inp.ciLog, stale })) : glDetailPane(w), entries: [] };
 
   const geo: Geometry = { cols, rows, tabRow: top.length - 1, tabs: tabPos, bodyY: top.length, bodyH: h, listW: null, detailX: null, listKeys: [], entries: [], overlay };
+  // the update chip's span on the header row (a click on it is U)
+  const chip = updateChip(ctx.update);
+  if (chip) {
+    const plain = stripSgr(top[0]);
+    const at = plain.indexOf(chip.text);
+    if (at >= 0) geo.updateChip = { x0: strWidth(plain.slice(0, at)), x1: strWidth(plain.slice(0, at)) + strWidth(chip.text) };
+  }
   // the ACTIONS box sits at the bottom of the left column, blank rows between it and the list (not over the timeline, nor
   // while the settings screen is up)
   const panelOn = inp.actionsPanel !== false && ui.tab !== 'day' && overlay !== 'settings' && overlay !== 'inbox';
