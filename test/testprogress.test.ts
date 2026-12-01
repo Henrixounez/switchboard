@@ -25,10 +25,10 @@ test('parse: done is the highest index seen, not a count, when two workers print
   assert.ok(TAIL.filter((l) => /^\s*\S\s+\d+ e2e\//.test(l)).length < 194, 'the tail has fewer result lines than its top index');
 });
 
-test('parse: ✘ counts distinct indexes (a retry is a new index, a repeated line is not counted twice), and ✓ never counts', () => {
+test('parse: ✘ counts distinct tests (a repeated line is not counted twice, a retry of a failed test is the same test), and ✓ never counts', () => {
   assert.match(FAIL_164, /✘/);
   assert.match(FAIL_RETRY_181, /retry #1/);
-  assert.equal(parseTestProgress([HEADER, ...TAIL])!.failed, 2, 'the real tail: 164 and its retry 181');
+  assert.equal(parseTestProgress([HEADER, ...TAIL])!.failed, 1, 'the real tail: 164 failed and its retry 181 failed too: one test, still red');
   assert.equal(parseTestProgress([HEADER, FAIL_164, FAIL_164, result(130)])!.failed, 1, 'the same index printed twice');
   assert.equal(parseTestProgress([HEADER, result(130), result(131)])!.failed, 0);
   assert.equal(parseTestProgress([HEADER, '  - 12 e2e/a.spec.ts:1:1 › skipped'])!.failed, 0, 'a skipped test is not a failure');
@@ -125,4 +125,13 @@ test('LogReader.progress: null before the read, the parsed value after, the same
   await tick();
   assert.deepEqual(r.progress(7), { done: 164, total: 231, failed: 1 }, 'new lines, new value');
   assert.equal(r.progress(8), null, 'another job');
+});
+
+test('parse: a test that failed then passed on its retry (flaky, the job is green) is not counted as failed', () => {
+  const retryPass = FAIL_RETRY_181.replace('✘', '✓');
+  assert.match(retryPass, /✓.*retry #1/);
+  assert.equal(parseTestProgress([HEADER, FAIL_164])!.failed, 1, 'before the retry has run it is a failure');
+  assert.equal(parseTestProgress([HEADER, FAIL_164, retryPass])!.failed, 0, 'the retry passed');
+  assert.equal(parseTestProgress([HEADER, FAIL_164, FAIL_RETRY_181, retryPass.replace('retry #1', 'retry #2')])!.failed, 0, 'passed on the second retry');
+  assert.equal(parseTestProgress([HEADER, FAIL_164, retryPass, result(130).replace(/ (\d+) e2e/, ' 99 e2e').replace('✓', '✘')])!.failed, 1, 'another test that stays red still counts');
 });

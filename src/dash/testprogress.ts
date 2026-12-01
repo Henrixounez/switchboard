@@ -10,7 +10,9 @@ function plain(line: string): string {
 
 const PW_HEADER = /\bRunning (\d+) tests?\b/;
 // the list reporter: mark, then the 1-based index of the test in the run, then file:line:col
-const PW_RESULT = /^\s*([✓✔√✘✗×-])\s+(\d+)\s+\S/;
+const PW_RESULT = /^\s*([✓✔√✘✗×-])\s+(\d+)\s+(\S.*)$/;
+const PW_TIME = /\s*\((?:\d+(?:\.\d+)?(?:ms|s|m))\)\s*$/;
+const PW_RETRY = /\s*\(retry #\d+\)\s*$/;
 const PW_FAIL = new Set(['✘', '✗', '×']);
 const VT_TESTS = /^\s*Tests\s+(.*?)\((\d+)\)\s*$/;
 const VT_FILES = /^\s*Test Files\s+(.*?)\((\d+)\)\s*$/;
@@ -29,13 +31,16 @@ function vitestCounts(body: string): { done: number; failed: number } {
 /**
  * Progress of the Playwright or vitest run a job log shows, or null when it cannot be told. Playwright: "Running N tests" gives the
  * total, and the list reporter numbers each result in the order the tests are scheduled, so with several workers they print out of
- * order: done is the highest index seen, not a count; failed counts distinct ✘ indexes (a retry prints the failure again). vitest:
+ * order: done is the highest index seen, not a count; failed counts the tests whose LAST attempt failed: a retry prints as a new
+ * index ("(retry #1)"), so a ✘ whose retry passed (a flaky test, the job stays green) is not a failure. vitest:
  * the closing "Tests  12 failed | 220 passed (232)" (else "Test Files ...") summary. Null without a known total or past it.
  */
 export function parseTestProgress(lines: readonly string[]): TestProgress | null {
   let total: number | null = null;
   let max = 0;
   const failedIdx = new Set<number>();
+  // a test's title -> the index of its first attempt (the one failedIdx holds), to settle it when a retry prints
+  const root = new Map<string, number>();
   let tests: TestProgress | null = null;
   let files: TestProgress | null = null;
   for (const raw of lines) {
@@ -46,7 +51,15 @@ export function parseTestProgress(lines: readonly string[]): TestProgress | null
     if (r) {
       const i = Number(r[2]);
       if (i > max) max = i;
-      if (PW_FAIL.has(r[1])) failedIdx.add(i);
+      const fail = PW_FAIL.has(r[1]);
+      const title = r[3].replace(PW_TIME, '');
+      if (PW_RETRY.test(title)) {
+        const at = root.get(title.replace(PW_RETRY, '')) ?? i;
+        if (fail) failedIdx.add(at); else failedIdx.delete(at);
+      } else {
+        root.set(title, i);
+        if (fail) failedIdx.add(i);
+      }
       continue;
     }
     const t = VT_TESTS.exec(s);
