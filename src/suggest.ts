@@ -91,10 +91,13 @@ export function suggestInput(ctx: NameContext): string {
     + '\n' + SUGGEST_INSTRUCTION + '\n';
 }
 
-/** The model's answer as a name: its first non-empty line, cleaned like the automatic name but up to 40 characters. null when nothing usable. Pure. */
+/** What the model may answer: it is asked for SUGGEST_NAME_MAX, but a name 1 or 2 characters over is still a good name (benchmark: "Feat - Reimmatriculation Marquage Occasion", 41, got no name at all). */
+export const SUGGEST_ACCEPT_MAX = SUGGEST_NAME_MAX + 12;
+
+/** The model's answer as a name: its first non-empty line, cleaned like the automatic name but up to 52 characters. null when nothing usable. Pure. */
 export function cleanSuggestion(out: string | null, branch: string | null = null): string | null {
   const first = out?.split(/\r?\n/).map((l) => l.trim()).find(Boolean);
-  const clean = first ? cleanAutoName(first, SUGGEST_NAME_MAX) : null;
+  const clean = first ? cleanAutoName(first, SUGGEST_ACCEPT_MAX) : null;
   return clean ? typedName(clean, branch) : null;
 }
 
@@ -106,12 +109,17 @@ export function branchTypeLabel(branch: string | null): string | null {
   return k === 'feature' ? 'Feat' : k === 'hotfix' ? 'Fix' : k === 'tests' ? 'Test' : k === 'ci' ? 'CI' : k[0].toUpperCase() + k.slice(1);
 }
 
-/** "type - subject" in the house form: a known type word (the branch's type wins), " - ", the subject. A name without a type gets Feat (or the branch's). Pure. */
+/**
+ * "type - subject" in the house form: a known type word, " - ", the subject. A specific branch type (fix/, chore/, docs/ …) wins over the model;
+ * feat/ does not, it is the generic prefix (benchmark: Docs for a knowledge-base refresh on a feat/ branch was overwritten with Feat). A name
+ * without a known type gets the branch's, else Feat. Pure.
+ */
 export function typedName(name: string, branch: string | null): string {
   const m = name.match(/^([A-Za-z]+)\s*[-–—:]\s*(.+)$/);
   const known = m ? NAME_TYPES.find((t) => t.toLowerCase() === m[1].toLowerCase()) ?? null : null;
   const subject = (known ? m![2] : name).trim();
-  const type = branchTypeLabel(branch) ?? known ?? 'Feat';
+  const byBranch = branchTypeLabel(branch);
+  const type = byBranch && (byBranch !== 'Feat' || !known) ? byBranch : known ?? 'Feat';
   // never cut: the model was asked for at most SUGGEST_NAME_MAX; a type added here may run a few characters past it
   return type + ' - ' + subject;
 }

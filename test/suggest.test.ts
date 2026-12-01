@@ -75,15 +75,20 @@ test('suggestInput: the prompts, the branch and worktree (never a trunk), never 
   assert.doesNotMatch(suggestInput({ prompts: ['x'], branch: 'HEAD@abc123', worktree: null, assistant: null }), /branch/);
 });
 
-test('cleanSuggestion: first line, no emoji, no quotes, up to 40 characters, never truncated', () => {
+test('cleanSuggestion: first line, no emoji, no quotes, up to 52 characters (40 asked), never truncated', () => {
   assert.equal(cleanSuggestion('"Feat - Release Notes With OpenAI"\n'), 'Feat - Release Notes With OpenAI');
   assert.equal(cleanSuggestion('🚀 Fix - Login Redirect\n\nThis names the session after...'), 'Fix - Login Redirect', 'a chatty tail is ignored');
   assert.equal(cleanSuggestion('Title: fix: Login.'), 'Fix - Login', 'the type word in house form');
   assert.equal(cleanSuggestion('Release Notes With OpenAI'), 'Feat - Release Notes With OpenAI', 'no type: Feat');
   assert.equal(cleanSuggestion('Feat - Login Redirect', 'fix/login-redirect'), 'Fix - Login Redirect', 'the branch type wins over the model');
+  assert.equal(cleanSuggestion('Docs - KB Refresh', 'feat/kb-refresh'), 'Docs - KB Refresh', 'feat/ is the generic prefix: the model\'s type stands');
+  assert.equal(cleanSuggestion('Fix - Login Redirect', 'feat/login'), 'Fix - Login Redirect');
+  assert.equal(cleanSuggestion('KB Refresh', 'feat/kb-refresh'), 'Feat - KB Refresh', 'no type from the model: the branch\'s');
+  assert.equal(cleanSuggestion('Docs - KB Refresh', 'chore/kb'), 'Chore - KB Refresh', 'a specific branch type still wins');
   assert.equal(cleanSuggestion('Investigate - Monday Flaky Specs', 'master'), 'Investigate - Monday Flaky Specs', 'a verb type on a trunk is kept');
   assert.equal(cleanSuggestion('Feat - ' + 'A'.repeat(33)), 'Feat - ' + 'A'.repeat(33));
-  assert.equal(cleanSuggestion('A'.repeat(41)), null, 'too long: dropped, not cut');
+  assert.equal(cleanSuggestion('Feat - Reimmatriculation Marquage Occasion'), 'Feat - Reimmatriculation Marquage Occasion', '41 characters (asked for 40) is a name, not a failure');
+  assert.equal(cleanSuggestion('A'.repeat(53)), null, 'far too long: dropped, not cut');
   assert.equal(cleanSuggestion(''), null);
   assert.equal(cleanSuggestion(null), null);
   assert.equal(cleanSuggestion('🚀'), null);
