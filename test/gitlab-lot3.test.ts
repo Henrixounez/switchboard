@@ -358,6 +358,9 @@ test('snooze: until a time, or until the MR state changes', () => {
 
 /* ---------- alerts ---------- */
 
+/** The defaults keep merged / train-joined / night in the inbox; these tests are about the banner itself. */
+const LOUD = resolveConfig({ notifications: { banners: { merged: 'banner', 'train-joined': 'banner', night: 'banner' } } }) as Config;
+
 async function primed(backend: FakeBackend, extra: Partial<Parameters<typeof processLot3Alerts>[0]> = {}) {
   const base = { backend, cfg: resolveConfig({}) as Config, records: [] as HookRecord[], projects: [project()], sound: () => {}, now: T, ...extra };
   await processLot3Alerts(base); // first run: sets the cursor, replays nothing
@@ -390,7 +393,7 @@ test('alerts: joining the train gives one free-time cue per car', async () => {
   writeFleetCache({ fetchedAt: T, status: 'ok', fleet: f, attemptedAt: T, nextAt: T, holdUntil: null, consecutiveErrors: 0 });
   patchBeyond(PROJECT, { trainDurations: { fetchedAt: T, secs: parseTrainDurations(json('trains-complete.real.json')) } });
   const b = new FakeBackend();
-  const d = await primed(b);
+  const d = await primed(b, { cfg: LOUD });
   appendFleetEvents([{ id: 'j1', at: T, type: 'train-joined', mr: mr219(f).key, carId: 11802171, position: 1 }], 100);
   await processLot3Alerts(d);
   appendFleetEvents([{ id: 'j2', at: T + 1000, type: 'train-joined', mr: mr219(f).key, carId: 11802171, position: 1 }], 100);
@@ -403,7 +406,7 @@ test('alerts: a night push posts once per pipeline; a day push never', async () 
   const f = fleet();
   writeFleetCache({ fetchedAt: T, status: 'ok', fleet: f, attemptedAt: T, nextAt: T, holdUntil: null, consecutiveErrors: 0 });
   const b = new FakeBackend();
-  const d = await primed(b);
+  const d = await primed(b, { cfg: LOUD });
   const night = Date.parse('2026-11-26T22:14:00Z');
   appendFleetEvents([
     { id: 'p1', at: T, type: 'pipeline-started', mr: mr219(f).key, pipelineId: 1 },
@@ -420,7 +423,7 @@ test('alerts: a snoozed MR posts nothing, quiet hours post nothing, a merge conf
   const f = fleet();
   writeFleetCache({ fetchedAt: T, status: 'ok', fleet: f, attemptedAt: T, nextAt: T, holdUntil: null, consecutiveErrors: 0 });
   const b = new FakeBackend();
-  const d = await primed(b);
+  const d = await primed(b, { cfg: LOUD });
   setSnooze(mr219(f).key, { until: T + 3600_000, sig: null, at: T });
   appendFleetEvents([{ id: 'd1', at: T, type: 'train-car-dropped', mr: mr219(f).key, carId: 1, iid: 219, sha: 'abc' }], 100);
   const out = await processLot3Alerts(d);

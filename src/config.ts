@@ -42,6 +42,12 @@ export interface Config {
     inboxKeep: number;
     /** A picture per kind of banner (assets/icons) and, once `sb notifier install` has run, Switchboard's own icon and name as the sender. */
     icons: boolean;
+    /**
+     * Per alert kind (needs-you, done, failed, escalation, ci-failed, merged, train-joined, train-dropped, train-jam, train-slow, release-failed,
+     * release-staging, release-production, review, stale, night, todo, token, update): "banner" (default), "inbox" (the inbox and the dashboard toast, no
+     * banner, no sound) or "off" (not even the inbox). A kind not listed is a banner.
+     */
+    banners: Record<string, 'banner' | 'inbox' | 'off'>;
   };
   /** State kinds still alerting while quiet mode is on. */
   quietAllows: Array<'needs-you' | 'done' | 'failed'>;
@@ -287,6 +293,7 @@ export const DEFAULT_CONFIG: Config = {
     reviewNudgeWorkingHours: true,
     inboxKeep: 200,
     icons: true,
+    banners: { merged: 'inbox', 'train-joined': 'inbox', 'train-slow': 'inbox', 'release-staging': 'inbox', review: 'inbox', stale: 'inbox', night: 'inbox' },
   },
   quietAllows: ['needs-you'],
   projects: {},

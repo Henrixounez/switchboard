@@ -234,14 +234,15 @@ test('alerts: a slow car posts one inbox line, silent by default, once per car; 
   const { base, backend, sounds } = await primed();
   const out = await processLot3Alerts(base);
   assert.deepEqual(out.map((a) => [a.kind, a.posted]), [['train-slow', true]]);
-  assert.match(backend.posted[0].title, /lokki-caisse !301 is slow on the merge train/);
-  assert.match(backend.posted[0].message, /^slow: 31m vs ~14m/);
+  assert.deepEqual(backend.posted, [], 'train-slow is an inbox line by default: no banner');
+  assert.match(readInbox()[0].title, /lokki-caisse !301 is slow on the merge train/);
+  assert.match(readInbox()[0].body, /^slow: 31m vs ~14m/);
   assert.deepEqual(sounds, [], 'trainSlow is null: no sound');
   assert.deepEqual(readInbox().map((e) => [e.kind, e.url]), [['train-slow', 'https://gitlab.com/' + CAISSE + '/-/merge_requests/301']], 'in the inbox');
   assert.deepEqual((await processLot3Alerts({ ...base, now: T + 60_000 })).length, 0, 'once per car');
   // a sound only when the user names one
   cacheFleet(fleetWith({ [CAISSE]: [rideCar(305, 5, 40)] }));
-  const named = await processLot3Alerts({ ...base, cfg: resolveConfig({ notifications: { sounds: { trainSlow: 'Pop' } } }) as Config });
+  const named = await processLot3Alerts({ ...base, cfg: resolveConfig({ notifications: { sounds: { trainSlow: 'Pop' }, banners: { 'train-slow': 'banner' } } }) as Config });
   assert.equal(named.length, 1);
   assert.deepEqual(sounds, ['Pop']);
   // the threshold is the config's

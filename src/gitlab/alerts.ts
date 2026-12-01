@@ -119,7 +119,7 @@ export async function processCiAlerts(deps: CiAlertDeps): Promise<Array<{ event:
       const jobUrl = typeof e.jobUrl === 'string' && e.jobUrl ? e.jobUrl : null;
       const link = jobUrl ? { url: jobUrl, label: 'Open job' } : mr.webUrl ? { url: mr.webUrl, label: 'Open MR' } : null;
       const { pid: alertPid } = await deliver(
-        { group: key, title: decision.title, message: decision.message, persistent: false, ...(owner ? { focus: owner.id } : { open: mr.webUrl }), ...(link ? { link } : {}), kind: 'ci-failed', sound: cfg.notifications.sounds.pipelineFailed ?? decision.sound },
+        { group: key, title: decision.title, message: decision.message, persistent: false, ...(owner ? { focus: owner.id } : { open: mr.webUrl }), ...(link ? { link } : {}), kind: 'ci-failed', sound: cfg.notifications.sounds.pipelineFailed ?? decision.sound, burst: { id: 'mr:' + mr.key, name: '!' + mr.iid, focus: owner?.id ?? null } },
         { backend: deps.backend, cfg, now, ...(deps.sound ? { sound: deps.sound } : {}) },
       );
       updateShown((m) => { m[key] = { kind: 'failed', since: e.at, backend: deps.backend!.name, pid: alertPid, postedAt: now }; });

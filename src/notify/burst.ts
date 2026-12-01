@@ -1,4 +1,4 @@
-// Contract: session alerts posted close together fold into one summary banner.
+// Contract: alerts posted close together (sessions, and the GitLab ones) fold into one summary banner.
 // File: <stateDir>/notify-burst.json  BurstState, changed only under notify-burst.lock (each runNotify is its own process).
 import { join } from 'node:path';
 import { stateDir } from '../paths.ts';
@@ -6,12 +6,17 @@ import { withFileLock } from '../state/lock.ts';
 import { readJson, writeJsonAtomic } from '../state/store.ts';
 
 export interface BurstItem {
-  /** Session id: a session posting again replaces its own item. */
+  /** Session id (GitLab alerts: "mr:<key>"): the same id posting again replaces its own item, so one session or MR is one line. */
   id: string;
   kind: string;
-  /** Session name, for the summary. */
+  /** Session name (GitLab alerts: "!123"), for the summary. */
   name: string;
   at: number;
+  /** The banner's own group, when it is not the id (GitLab alerts), so the summary can take that banner down. */
+  group?: string;
+  /** What a click on the summary focuses when this item is the most urgent: a session id, null = none (open the url). Absent = the id. */
+  focus?: string | null;
+  open?: string;
 }
 
 export interface BurstState {
@@ -27,7 +32,9 @@ export const BURST_GROUP = 'sb-burst';
 
 /** How urgent a kind is: the summary's click and its one sound follow the most urgent. */
 export function urgency(kind: string): number {
-  return kind === 'needs-you' || kind === 'escalation' ? 3 : kind === 'failed' ? 2 : kind === 'done' ? 1 : 0;
+  if (kind === 'needs-you' || kind === 'escalation') return 3;
+  if (kind === 'failed' || kind === 'ci-failed' || kind === 'train-dropped' || kind === 'train-jam' || kind === 'release-failed') return 2;
+  return kind === 'done' ? 1 : 0;
 }
 
 export interface BurstStep {
@@ -46,7 +53,11 @@ export function burstStep(prev: BurstState | null, item: BurstItem, now: number,
   const before = fresh ? [] : prev!.items.filter((i) => i.id !== item.id);
   const items = [...before, item];
   if (items.length === 1) {
-    return { next: { lastAt: now, sounded: urgency(item.kind), items, summarized: false }, mode: 'single', playSound: true, removeGroups: [] };
+    // the same session or MR posting again under another group (a todo, then its merge): the earlier banner goes
+    const old = fresh ? undefined : prev!.items.find((i) => i.id === item.id);
+    const oldGroup = old ? (old.group ?? old.id) : null;
+    const removeGroups = oldGroup && oldGroup !== (item.group ?? item.id) ? [oldGroup] : [];
+    return { next: { lastAt: now, sounded: urgency(item.kind), items, summarized: false }, mode: 'single', playSound: true, removeGroups };
   }
   const sounded = fresh ? -1 : prev!.sounded;
   const louder = urgency(item.kind) > sounded;
@@ -54,27 +65,40 @@ export function burstStep(prev: BurstState | null, item: BurstItem, now: number,
     next: { lastAt: now, sounded: Math.max(sounded, urgency(item.kind)), items, summarized: true },
     mode: 'summary',
     playSound: louder,
-    removeGroups: !fresh && !prev!.summarized ? prev!.items.map((i) => i.id) : [],
+    removeGroups: !fresh && !prev!.summarized ? prev!.items.map((i) => i.group ?? i.id) : [],
   };
 }
 
-const LABEL: Record<string, string> = { 'needs-you': 'needs you', escalation: 'needs you', failed: 'failed', done: 'done' };
+/** Summary order and wording: most urgent first. A kind not listed counts as "other". */
+const LABELS: Array<[string, string]> = [
+  ['needs-you', 'needs you'],
+  ['failed', 'failed'],
+  ['ci-failed', 'CI failed'],
+  ['train-dropped', 'train dropped'],
+  ['train-jam', 'train jam'],
+  ['release-failed', 'release failed'],
+  ['done', 'done'],
+  ['merged', 'merged'],
+  ['release', 'released'],
+  ['review', 'to review'],
+  ['train-joined', 'on the train'],
+];
 
-/** The summary banner: "1 needs you (caisse-refund) · 3 done", the names newest first, a click to the most urgent session. Pure. */
-export function burstSummary(items: readonly BurstItem[]): { title: string; message: string; focus: string } {
-  const order = ['needs-you', 'failed', 'done'];
+/** The summary banner: "1 needs you (caisse-refund) · 2 CI failed · 3 done", the names newest first, a click to the most urgent item. Pure. */
+export function burstSummary(items: readonly BurstItem[]): { title: string; message: string; focus?: string; open?: string } {
   const norm = (k: string) => (k === 'escalation' ? 'needs-you' : k);
   const parts: string[] = [];
-  for (const k of order) {
+  for (const [k, label] of LABELS) {
     const of = items.filter((i) => norm(i.kind) === k);
     if (!of.length) continue;
-    parts.push(of.length + ' ' + LABEL[k] + (k === 'needs-you' ? ' (' + of.map((i) => i.name).join(', ') + ')' : ''));
+    parts.push(of.length + ' ' + label + (k === 'needs-you' ? ' (' + of.map((i) => i.name).join(', ') + ')' : ''));
   }
-  const other = items.filter((i) => !order.includes(norm(i.kind))).length;
+  const other = items.filter((i) => !LABELS.some(([k]) => k === norm(i.kind))).length;
   if (other) parts.push(other + ' other');
   const top = [...items].sort((a, b) => urgency(b.kind) - urgency(a.kind) || b.at - a.at)[0];
   const names = [...items].sort((a, b) => b.at - a.at).map((i) => i.name);
-  return { title: parts.join(' · '), message: names.join(', '), focus: top.id };
+  const focus = top.focus === undefined ? top.id : top.focus;
+  return { title: parts.join(' · '), message: names.join(', '), ...(focus ? { focus } : {}), ...(!focus && top.open ? { open: top.open } : {}) };
 }
 
 export function burstFile(): string {

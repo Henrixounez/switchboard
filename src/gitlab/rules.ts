@@ -236,13 +236,19 @@ export function waitedText(ms: number): string {
   return h < 48 ? Math.max(1, h) + 'h' : Math.floor(h / 24) + 'd';
 }
 
-/** Review requests (pending todos asking you to review an MR) that have waited at least `hours`, longest wait first. Pure. */
+/** A GitLab project or group access-token bot ("project_75951082_bot_e2cf…") or a "*-bot" account. */
+export function isBotAuthor(name: string): boolean {
+  return /^(project|group)_\d+_bot/.test(name) || /(^|[_.-])bot$/i.test(name);
+}
+
+/** Review requests (pending todos asking you to review an MR) that have waited at least `hours`, longest wait first; MRs written by a bot are left out. Pure. */
 export function reviewNudges(todos: Todo[], hours: number, weekdaysOnly: boolean, now: number, tzOffsetMin?: number): Array<{ todo: Todo; waitedMs: number }> {
   if (!(hours > 0)) return [];
   const seen = new Set<string>();
   const out: Array<{ todo: Todo; waitedMs: number }> = [];
   for (const t of reviewRequests(todos)) {
     if (!t.createdAt) continue;
+    if (isBotAuthor(t.targetAuthor || t.author || '')) continue;
     const key = t.projectPath + '!' + String(t.targetIid ?? t.id);
     if (seen.has(key)) continue;
     seen.add(key);

@@ -178,7 +178,9 @@ test('gitlab sounds: deployed to staging, released to production and merged each
   const b = new FakeBackend();
   const sounds: Array<string | null> = [];
   const NOW = Date.UTC(2026, 10, 30, 10); // a Monday
-  const d = { backend: b, cfg: resolveConfig({}) as Config, records: [], projects: [], sound: (n: string | null) => { sounds.push(n); }, now: NOW };
+  // every kind as a banner, none folded: this test is about each banner's own sound and badge
+  const loud = resolveConfig({ notifications: { burstSeconds: 0, banners: { merged: 'banner', review: 'banner', 'release-staging': 'banner' } } }) as Config;
+  const d = { backend: b, cfg: loud, records: [], projects: [], sound: (n: string | null) => { sounds.push(n); }, now: NOW };
   await processLot3Alerts(d); // first run: sets the cursor
   const evs: FleetEvent[] = [
     { id: 'r1', at: NOW, type: 'release-deployed', mr: '', projectPath: 'g/caisse', env: 'staging', version: 'v1', job: 'deploy:staging', url: 'https://gitlab.com/g/caisse/-/jobs/1' },
@@ -201,7 +203,7 @@ test('gitlab sounds: deployed to staging, released to production and merged each
   assert.equal(b.posts.filter((p) => /for your review/.test(p.title)).length, 1, 'once a day per MR');
   assert.deepEqual(readInbox().map((e) => e.kind), ['release', 'release', 'merged', 'review'], 'every GitLab banner reaches the inbox');
   const off = new FakeBackend();
-  await processLot3Alerts({ ...d, backend: off, cfg: resolveConfig({ notifications: { reviewNudgeHours: 0 } }), now: NOW + 2 * 86_400_000 });
+  await processLot3Alerts({ ...d, backend: off, cfg: resolveConfig({ notifications: { reviewNudgeHours: 0, banners: { review: 'banner' } } }), now: NOW + 2 * 86_400_000 });
   assert.equal(off.posts.length, 0, 'reviewNudgeHours 0: no nudge');
 });
 

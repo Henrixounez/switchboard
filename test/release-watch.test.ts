@@ -178,7 +178,7 @@ class FakeBackend implements NotifyBackend {
 
 test('alerts: "lokki-caisse v1.108.0 deployed to staging", "LokkiApp v1.237.0 in production", a failed job with its verdict; quiet holds them', async () => {
   const b = new FakeBackend();
-  const d = { backend: b, cfg: resolveConfig({}) as Config, records: [], projects: [], sound: () => {}, now: NOW };
+  const d = { backend: b, cfg: resolveConfig({ notifications: { burstSeconds: 0, banners: { 'release-staging': 'banner' } } }) as Config, records: [], projects: [], sound: () => {}, now: NOW };
   await processLot3Alerts(d); // first run: sets the cursor
   const evs: FleetEvent[] = [
     { id: 'r1', at: NOW, type: 'release-deployed', mr: '', projectPath: CAISSE, env: 'staging', version: 'v1.108.0', job: 'deploy:staging', url: 'https://gitlab.com/lokki-app/lokki-caisse/-/jobs/18434651132' },

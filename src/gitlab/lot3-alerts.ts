@@ -76,10 +76,11 @@ export async function processLot3Alerts(deps: Lot3Deps): Promise<Lot3Alert[]> {
   const muted = readRuntime().quiet || inQuietHours(now, gl?.quietHours) || smartQuiet(cfg, now) !== null;
   const out: Lot3Alert[] = [];
 
-  const post = async (a: { event: FleetEvent | null; kind: string; title: string; message: string; mr: Mr | null; owner: Owner | null; open?: string; sound?: string | null; snoozeKey?: string; icon?: IconName }) => {
+  const post = async (a: { event: FleetEvent | null; kind: string; title: string; message: string; mr: Mr | null; owner: Owner | null; open?: string; sound?: string | null; snoozeKey?: string; icon?: IconName; policy?: string; skip?: string }) => {
     let why: string | undefined;
     const sz = a.snoozeKey ? snoozes[a.snoozeKey] : undefined;
-    if (muted) why = 'quiet';
+    if (a.skip) why = a.skip;
+    else if (muted) why = 'quiet';
     else if (a.mr && isSnoozed(snoozes[a.mr.key], a.mr, now)) why = 'snoozed';
     // an MR gone from the fleet has no state to compare: only a time snooze can hold it
     else if (sz && sz.until !== null && now < sz.until) why = 'snoozed';
@@ -89,8 +90,12 @@ export async function processLot3Alerts(deps: Lot3Deps): Promise<Lot3Alert[]> {
     if (why) return;
     const group = 'gl:' + a.kind + ':' + (a.mr?.key ?? a.event?.id ?? now);
     const url = a.open ?? a.mr?.webUrl;
+    // one MR is one line of a burst summary, whatever it posts in the window; the others (a release, a train alert) are their own line
+    const mrKey = a.mr?.key ?? a.snoozeKey ?? (a.kind === 'todo' ? a.event?.mr : undefined);
+    const iid = a.mr?.iid ?? a.event?.iid;
+    const burst = { id: mrKey ? 'mr:' + mrKey : group, name: iid ? '!' + String(iid) : a.kind, focus: a.owner?.id ?? null };
     await deliver(
-      { group, title: a.title, message: a.message, persistent: false, ...(a.owner ? { focus: a.owner.id } : a.open ? { open: a.open } : {}), ...(url ? { link: { url, label: a.mr || a.kind === 'merged' || a.kind === 'review' ? 'Open MR' : 'Open' } } : {}), kind: a.kind, sound: a.sound ?? null, ...(a.icon ? { icon: a.icon } : {}) },
+      { group, title: a.title, message: a.message, persistent: false, ...(a.owner ? { focus: a.owner.id } : a.open ? { open: a.open } : {}), ...(url ? { link: { url, label: a.mr || a.kind === 'merged' || a.kind === 'review' ? 'Open MR' : 'Open' } } : {}), kind: a.kind, sound: a.sound ?? null, ...(a.icon ? { icon: a.icon } : {}), ...(a.policy ? { policy: a.policy } : {}), burst },
       { backend: deps.backend!, cfg, now, ...(deps.sound ? { sound: deps.sound } : {}) },
     );
   };
@@ -129,7 +134,9 @@ export async function processLot3Alerts(deps: Lot3Deps): Promise<Lot3Alert[]> {
         }
         case 'todo-new': {
           const url = typeof e.url === 'string' ? e.url : undefined;
-          await post({ event: e, kind: 'todo', mr: null, owner: null, open: url, title: 'GitLab: ' + String(e.action ?? 'todo').replace(/_/g, ' ') + (e.author ? ' by @' + String(e.author) : ''), message: (e.iid ? '!' + String(e.iid) + ' ' : '') + String(e.title ?? '') });
+          // a "build failed" todo on an MR we watch repeats the CI alert (same pipeline, same job): only the CI alert speaks
+          const covered = e.action === 'build_failed' && !!fleet?.mrs.some((m) => m.key === e.mr);
+          await post({ event: e, kind: 'todo', mr: null, owner: null, open: url, ...(covered ? { skip: 'ci alert' } : {}), title: 'GitLab: ' + String(e.action ?? 'todo').replace(/_/g, ' ') + (e.author ? ' by @' + String(e.author) : ''), message: (e.iid ? '!' + String(e.iid) + ' ' : '') + String(e.title ?? '') });
           break;
         }
         case 'release-deployed':
@@ -141,7 +148,7 @@ export async function processLot3Alerts(deps: Lot3Deps): Promise<Lot3Alert[]> {
           const where = e.env === 'production' ? 'in production' : 'deployed to staging';
           const sounds = cfg.notifications.sounds;
           const deployed = e.env === 'production' ? sounds.releasedProduction : sounds.deployedStaging;
-          if (e.type === 'release-deployed') await post({ event: e, kind: 'release', mr: null, owner: null, open: url, snoozeKey: 'release:' + project, title: name + ' ' + String(e.version ?? '') + ' ' + where, message: String(e.job ?? 'deploy') + ' succeeded', sound: deployed === undefined ? sounds.done : deployed, icon: e.env === 'production' ? 'released-production' : 'deployed-staging' });
+          if (e.type === 'release-deployed') await post({ event: e, kind: 'release', mr: null, owner: null, open: url, snoozeKey: 'release:' + project, title: name + ' ' + String(e.version ?? '') + ' ' + where, message: String(e.job ?? 'deploy') + ' succeeded', sound: deployed === undefined ? sounds.done : deployed, icon: e.env === 'production' ? 'released-production' : 'deployed-staging', policy: e.env === 'production' ? 'release-production' : 'release-staging' });
           else await post({ event: e, kind: 'release-failed', mr: null, owner: null, open: url, snoozeKey: 'release:' + project, title: name + ' ' + String(e.job ?? 'a release job') + ' failed', message: String(e.version ?? '') + ' → ' + String(e.env ?? '') + ' · ' + heuristicVerdict(typeof e.failureReason === 'string' ? e.failureReason : null).text, sound: cfg.notifications.sounds.failed });
           break;
         }
