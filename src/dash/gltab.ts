@@ -142,6 +142,31 @@ export function stageStrip(p: Pipeline | null): string {
   return parts.join(' ');
 }
 
+/**
+ * The list's second line under an MR: the whole pipeline in a few columns, however many stages it has. Finished stages fold into
+ * one ✓ each, pending ones into ○, and only the stage under way ("● test 3/7") or the failing job ("✗ test:unit:api") is named:
+ * "✓✓✓ ● test 3/7 ✓✓". '' for anything but a running or failed pipeline (a green one has nothing to glance at).
+ */
+export function glanceStrip(p: Pipeline | null): string {
+  if (!p || !(isActive(p.status) || p.status === 'failed')) return '';
+  const parts: string[] = [];
+  let run: { g: string; n: number } | null = null;
+  const flush = () => { if (run) parts.push(run.g.repeat(run.n)); run = null; };
+  const fold = (g: string) => { if (run && run.g === g) run.n++; else { flush(); run = { g, n: 1 }; } };
+  for (const s of p.stages) {
+    const jobs = counted(s.jobs);
+    if (jobs.length === 0) continue;
+    const failed = jobs.filter((j) => j.status === 'failed' && !j.allowFailure);
+    const done = jobs.filter((j) => DONE.has(j.status)).length;
+    if (failed.length) { flush(); parts.push('✗ ' + failed[0].name + (failed.length > 1 ? ' +' + (failed.length - 1) : '')); }
+    else if (done === jobs.length) fold('✓');
+    else if (jobs.some((j) => j.status === 'running')) { flush(); parts.push('● ' + s.name + ' ' + done + '/' + jobs.length); }
+    else fold('○');
+  }
+  flush();
+  return parts.join(' ');
+}
+
 /** How old the pipeline is: since it started while it runs, since it finished after. */
 export function pipelineAge(p: Pipeline | null, now: number): string {
   if (!p) return '';

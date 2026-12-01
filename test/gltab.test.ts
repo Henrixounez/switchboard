@@ -9,9 +9,9 @@ import { buildRow, type DashRow } from '../src/dash/view.ts';
 import { DASH_DEFAULTS } from '../src/dash/settings.ts';
 import { initialUi, menuEntries, reduceDash, type UiState } from '../src/dash/keys.ts';
 import { reduceMouse } from '../src/dash/mouse.ts';
-import { layoutFrame, mrRowLine } from '../src/dash/layout.ts';
+import { layoutFrame, mrGlanceLine, mrRowLine, scrollTo } from '../src/dash/layout.ts';
 import { buildFrame, observeGl } from '../src/dash/cockpit.ts';
-import { collapseShards, shardOf, emptyHistory, glItems, glTargets, jobDelta, jobTree, MIN_SAMPLES, mrBucket, pipelineHeader, sortMrs, traceWindow, triageLines, triageVerdict, type GlMr, type GlTabData } from '../src/dash/gltab.ts';
+import { collapseShards, glanceStrip, shardOf, emptyHistory, glItems, glTargets, jobDelta, jobTree, MIN_SAMPLES, mrBucket, pipelineHeader, sortMrs, traceWindow, triageLines, triageVerdict, type GlMr, type GlTabData } from '../src/dash/gltab.ts';
 import { cachedTabs } from '../src/dash/tabcache.ts';
 import { visibleWidth } from '../src/dash/text.ts';
 
@@ -310,8 +310,8 @@ test('mouse: a click on a tree line puts the tree cursor there; a second click o
   const m = mr(227, pipe('running', [stage('lint', [job('lint', 'lint', 'success')]), stage('test:e2e', e2e(['success', 'running', 'pending']))]));
   const d = data([gm(m)]);
   let ui: UiState = { ...initialUi(), tab: 'gitlab', glSel: 'mr:' + m.key };
-  // 120 columns: the detail is narrower than GRAPH_MIN_W, the vertical tree (the stage columns have their own test in glgraph.test.ts)
-  const draw = () => { const f = frameFor(d, ui); return { f, out: layoutFrame({ items: [], quota: { five: null, seven: null }, warning: null, quiet: false, now: NOW, peek: [], hiddenArchived: 0, ctx: f.ctx, glTab: { items: f.glItems!, data: d } }, ui, { cols: 120, rows: 30 }, false) }; };
+  // 100 columns: the detail is narrower than GRAPH_MIN_W, the vertical tree (the stage columns have their own test in glgraph.test.ts)
+  const draw = () => { const f = frameFor(d, ui); return { f, out: layoutFrame({ items: [], quota: { five: null, seven: null }, warning: null, quiet: false, now: NOW, peek: [], hiddenArchived: 0, ctx: f.ctx, glTab: { items: f.glItems!, data: d } }, ui, { cols: 100, rows: 30 }, false) }; };
   let { f, out } = draw();
   const y = out.geo.detailKeys!.indexOf('shard:test:e2e');
   assert.ok(y >= 0, 'the shard line is drawn and keyed');
@@ -356,4 +356,46 @@ test('listTabs: one osascript per 5 s, shared by concurrent callers; a focus rea
   assert.equal(calls, 3, 'a focus invalidates');
   await a.frontmostTty();
   assert.equal(calls, 3, 'frontmostTty reads the cache');
+});
+
+// ---------- the glance line under an MR row ----------
+
+test('glanceStrip: finished stages fold into ✓, pending into ○, only the stage under way or the failing job is named; green and absent pipelines give nothing', () => {
+  const running = pipe('running', [
+    stage('.pre', [job('install', '.pre', 'success'), job('notify', '.pre', 'success')]), stage('prepare', [job('lint', 'prepare', 'success')]), stage('build', [job('build:api', 'build', 'success')]),
+    stage('test', [job('test:a', 'test', 'running'), job('test:b', 'test', 'running'), job('test:c', 'test', 'success'), job('test:m', 'test', 'manual')]),
+    stage('deploy', [job('deploy', 'deploy', 'success')]), stage('later', [job('x', 'later', 'created')]), stage('later2', [job('y', 'later2', 'pending')]),
+  ]);
+  assert.equal(glanceStrip(running), '✓✓✓ ● test 1/3 ✓ ○○', 'a manual job is not counted; 1 of 3 done');
+  const red = pipe('failed', [stage('lint', [job('lint', 'lint', 'success')]), stage('test:e2e', e2e(['failed', 'failed', 'success']))]);
+  assert.equal(glanceStrip(red), '✓ ✗ test:e2e 1/3 +1');
+  assert.equal(glanceStrip(pipe('success', [realTestStage()])), '');
+  assert.equal(glanceStrip(null), '');
+  assert.equal(glanceStrip(pipe('running', [stage('t', [job('lint', 't', 'failed', { allowFailure: true }), job('u', 't', 'running')])])), '● t 1/2', 'a failure allowed to fail is not red');
+});
+
+test('gitlab list: a running or red MR gets its pipeline on a line under its row (same key); a green one stays one line', () => {
+  const run = mr(227, pipe('running', [stage('lint', [job('lint', 'lint', 'success')]), realTestStage(), stage('test:e2e', e2e(['success', 'running', 'pending']))]));
+  const green = mr(9709, pipe('success', [stage('lint', [job('lint', 'lint', 'success')])]));
+  const d = data([gm(run), gm(green)]);
+  const ui: UiState = { ...initialUi(), tab: 'gitlab', glSel: 'mr:' + run.key };
+  const f = frameFor(d, ui);
+  const out = layoutFrame({ items: [], quota: { five: null, seven: null }, warning: null, quiet: false, now: NOW, peek: [], hiddenArchived: 0, ctx: f.ctx, glTab: { items: f.glItems!, data: d } }, ui, { cols: 160, rows: 30 }, false);
+  const at = out.lines.findIndex((l) => /!227 +MR 227/.test(l));
+  assert.ok(at >= 0);
+  assert.doesNotMatch(out.lines[at], /lint ✓|test:e2e/, 'the row no longer carries the stage strip');
+  assert.match(out.lines[at + 1], /^ {4}✓✓ ● test:e2e 1\/3/, 'the glance line sits right under it: ' + out.lines[at + 1]);
+  assert.doesNotMatch(out.lines[out.lines.findIndex((l) => /!9709 +MR 9709/.test(l)) + 1] ?? '', /✓|●/, 'a green MR has no glance line');
+  const b = at - out.geo.bodyY;
+  assert.equal(out.geo.listKeys[b], 'mr:' + run.key);
+  assert.equal(out.geo.listKeys[b + 1], 'mr:' + run.key, 'a click on the glance line selects its MR');
+  assert.equal(mrGlanceLine(d.mrs[1], 60, plain, {}), null);
+  for (const w of [20, 34, 60]) assert.equal(visibleWidth(mrGlanceLine(d.mrs[0], w, plain, {})!), w);
+});
+
+test('scrollTo keeps an MR\'s glance line in view with its row', () => {
+  const lines = Array.from({ length: 12 }, (_, i) => 'l' + i);
+  const keys: Array<string | null> = ['a', 'b', 'b', 'c', 'c', 'd', 'd', 'e', 'e', 'f', 'f', 'g'];
+  assert.deepEqual(scrollTo(lines, keys, 5, 6, 0).lines, ['l1', 'l2', 'l3', 'l4', 'l5', 'l6'], 'the selected row and its second line both fit');
+  assert.equal(scrollTo(lines, keys, 11, 6, 0).start, 6, 'a one-line row at the end is unchanged');
 });

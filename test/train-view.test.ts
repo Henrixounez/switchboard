@@ -442,7 +442,9 @@ test('the MR detail: the TRAIN block replaces the strip; the list shows the proj
   const { out } = frame(ui({ glSel: MR227 }), 170, 40);
   const text = out.lines.join('\n');
   assert.match(text, /TRAIN car 2 of 3 · waits on !301 · pipeline 3m of ~14m · merges ~\d\d:\d\d \(±2m\) → w opens the train/);
-  assert.ok(!/◀━|you merge|if !\d+ drops/.test(text));
+  assert.ok(!/◀━|you merge/.test(text));
+  // the dim restart hint may ride the list row (there is room now that the stage strip has its own line); the detail never carries it
+  assert.ok(!/if !\d+ drops/.test(out.lines.map((l) => l.split('│').slice(1).join('│')).join('\n')));
   assert.match(text, /lokki-caisse \[1●\]\[2●\]\[3○\]▶ !227 you 3m\/~14m ~\d\d:\d\d/, 'the narrow list shows the short form');
   const wide = frame(ui({ glSel: MR227 }), 230, 40).out.lines.join('\n');
   assert.match(wide, /TRAINS/);

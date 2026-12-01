@@ -16,7 +16,7 @@ import { sanitize } from '../gitlab/sanitize.ts';
 import type { SectionLine } from '../gitlab/lot3.ts';
 import { clipW, padW, stripSgr, strWidth, truncateVisible, visibleWidth, wrapText } from './text.ts';
 import { isUnseen, isUnseenGl, type AttentionEntry, type Staleness, type Tab } from './cockpit.ts';
-import { jobTree, mrGlyph as mrRowGlyph, mrHead, mrSig, pipelineAge, stageStrip, type GlItem, type GlMr, type GlTabData, type TreeLine } from './gltab.ts';
+import { glanceStrip, jobTree, mrGlyph as mrRowGlyph, mrHead, mrSig, pipelineAge, stageStrip, type GlItem, type GlMr, type GlTabData, type TreeLine } from './gltab.ts';
 import { treeCursor } from './keys.ts';
 import { graphBlocks, graphView, GRAPH_MIN_W } from './glgraph.ts';
 import { logPaneLines, type LogData } from './logpane.ts';
@@ -131,7 +131,7 @@ export function listWidth(cols: number, need = 0, max = LIST_MAX): number {
 export function listNeed(tab: 'agents' | 'gitlab', items: Item[], gitlab: SectionLine[] = [], glTab?: GlItem[] | null): number {
   if (tab === 'gitlab' && glTab) {
     const row = (ref: string, mid: string, strip: string) => ROW_FIXED + Math.max(REF_W, strWidth(ref)) + strWidth(mid) + (strip ? 2 + strWidth(strip) : 0);
-    return glTab.reduce((m, it) => Math.max(m, it.kind === 'mr' ? row('!' + it.m.mr.iid, mrListTitle(it.m.mr.title), stageStrip(it.m.mr.pipeline)) : it.kind === 'line' ? (it.line.master ? row(it.line.master.ref, it.phrase ?? '', it.line.master.glyphs) : 5 + strWidth(it.line.text)) : it.kind === 'group' ? 14 + strWidth(it.label) : 0), 0);
+    return glTab.reduce((m, it) => Math.max(m, it.kind === 'mr' ? row('!' + it.m.mr.iid, mrListTitle(it.m.mr.title), glanceStrip(it.m.mr.pipeline) ? '' : stageStrip(it.m.mr.pipeline)) : it.kind === 'line' ? (it.line.master ? row(it.line.master.ref, it.phrase ?? '', it.line.master.glyphs) : 5 + strWidth(it.line.text)) : it.kind === 'group' ? 14 + strWidth(it.label) : 0), 0);
   }
   if (tab === 'gitlab') return 3 + gitlab.reduce((m, l) => Math.max(m, strWidth(l.text)), 0);
   const rows = items.flatMap((it) => (it.kind === 'row' ? [it.row] : []));
@@ -431,7 +431,12 @@ export function scrollTo(lines: string[], keys: Array<string | null>, sel: numbe
   if (sel < start) {
     start = sel;
     while (start > 0 && keys[start - 1] === null) start--;
-  } else if (sel >= start + h) start = sel - h + 1;
+  } else {
+    // a row's own lines (same key right under it: an MR's glance line) stay in view with it
+    let end = sel;
+    while (keys[sel] !== null && keys[end + 1] === keys[sel]) end++;
+    if (end >= start + h) start = end - h + 1;
+  }
   start = Math.max(0, Math.min(start, lines.length - h));
   return { lines: lines.slice(start, start + h), keys: keys.slice(start, start + h), start };
 }
@@ -658,11 +663,11 @@ export function glDetail(p: GlPeek | null | undefined, w: number, h: number, c: 
 export const MR_ROW_FIXED = ROW_FIXED;
 
 /** One MR line of the GitLab tab, exactly `width` columns: "•▸✗ !227    rebalance the e2e shards…  lint ✓ test 4/12   14m" (the conventional-commit prefix left to the detail). */
-export function mrRowLine(m: GlMr, selected: boolean, width: number, c: Paint, o: { unseen?: boolean; stale?: boolean; now: number; restart?: string }): string {
+export function mrRowLine(m: GlMr, selected: boolean, width: number, c: Paint, o: { unseen?: boolean; stale?: boolean; now: number; restart?: string; /** The pipeline has its own glance line under the row (mrGlanceLine): the stage strip is not repeated here. */ glance?: boolean }): string {
   const { mr } = m;
   const g = mrRowGlyph(mr);
   // a car on a merge train says so (and where it rides) before its stage strip; behind a running car, the dim restart hint too when the row has the room
-  const stripOf = (hint: string) => sanitize([mr.train ? 'train ' + mr.train.position : '', hint, stageStrip(mr.pipeline)].filter(Boolean).join('  '));
+  const stripOf = (hint: string) => sanitize([mr.train ? 'train ' + mr.train.position : '', hint, o.glance ? '' : stageStrip(mr.pipeline)].filter(Boolean).join('  '));
   const room = width - ROW_FIXED - Math.max(REF_W, strWidth('!' + mr.iid));
   const withHint = o.restart ? stripOf(o.restart) : '';
   const strip = withHint && room - strWidth(withHint) - 2 >= 16 ? withHint : stripOf('');
@@ -671,6 +676,16 @@ export function mrRowLine(m: GlMr, selected: boolean, width: number, c: Paint, o
     ref: '!' + mr.iid, mid: mrListTitle(mr.title), midPaint: selected ? (s) => c('1', s) : undefined,
     strip, stripPaint: (s) => paintGlyphs(s, c, !!o.stale, '90'), age: pipelineAge(mr.pipeline, o.now), width, c,
   });
+}
+
+/**
+ * The line under a running or red MR's row: its whole pipeline at a glance (gltab.ts glanceStrip), under the ref column, so a long
+ * pipeline and the other MRs' pipelines can be read without opening them. null when there is nothing to show.
+ */
+export function mrGlanceLine(m: GlMr, width: number, c: Paint, o: { stale?: boolean }): string | null {
+  const strip = sanitize(glanceStrip(m.mr.pipeline));
+  if (!strip) return null;
+  return padW(truncateVisible('    ' + paintGlyphs(clipW(strip, Math.max(4, width - 5)), c, !!o.stale, '90'), width), width);
 }
 
 /** An MR title as the list shows it: one line, its conventional-commit prefix dropped (the detail keeps the whole title). */
@@ -704,7 +719,12 @@ function glTabLines(items: GlItem[], ui: UiState, width: number, c: Paint, o: { 
       if (isSel) sel = lines.length;
       lines.push(headingLine(it.label, !!it.pinned, width, c));
     }
-    else if (it.kind === 'mr') lines.push(mrRowLine(it.m, isSel, width, c, { unseen: isUnseenGl(o.known, { key: it.key, sig: mrSig(it.m.mr) }), stale: o.stale, now: o.now, ...(it.restart ? { restart: it.restart } : {}) }));
+    else if (it.kind === 'mr') {
+      const glance = mrGlanceLine(it.m, width, c, { stale: o.stale });
+      lines.push(mrRowLine(it.m, isSel, width, c, { unseen: isUnseenGl(o.known, { key: it.key, sig: mrSig(it.m.mr) }), stale: o.stale, now: o.now, glance: glance !== null, ...(it.restart ? { restart: it.restart } : {}) }));
+      // the glance line belongs to its MR: same key (a click on it selects the MR), and scrollTo keeps it in view with the row
+      if (glance !== null) { lines.push(glance); keys.push(key); }
+    }
     else if (it.kind === 'group') lines.push(padW(truncateVisible('  ' + mark + ' ' + c('1;90', it.label + ' (' + it.count + ')') + c('90', it.open ? '  ← fold' : '  → open'), width), width));
     else if (it.line.master) lines.push(masterRowLine(it.line, it.phrase ?? '', isSel, width, c, { stale: o.stale, now: o.now }));
     else {
