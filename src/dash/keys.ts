@@ -29,7 +29,7 @@ import type { UpdateView } from './update-pane.ts';
 export interface MouseKey { t: 'mouse'; kind: 'press' | 'release' | 'wheel-up' | 'wheel-down' | 'other'; x: number; y: number }
 
 /** The dashboard's keys: the picker's, plus ← → tab, a lone Esc told apart from Ctrl-C (cancel), and the mouse. */
-export type Key = PickerKey | { t: 'left' } | { t: 'right' } | { t: 'tab' } | { t: 'btab' } | { t: 'esc' } | { t: 'pgup' } | { t: 'pgdn' } | MouseKey;
+export type Key = PickerKey | { t: 'left' } | { t: 'right' } | { t: 'tab' } | { t: 'btab' } | { t: 'esc' } | { t: 'pgup' } | { t: 'pgdn' } | { t: 'wordback' } | MouseKey;
 
 /** One SGR mouse report "ESC [ < b ; x ; y M|m" (1-based x, y; m is the release). */
 const SGR_MOUSE = /^\x1b\[<(\d+);(\d+);(\d+)([Mm])/;
@@ -83,6 +83,8 @@ export function parseKeys(chunk: string): Key[] {
       if ((n === '[' || n === 'O') && arrow[chunk[i + 2] ?? '']) { keys.push(arrow[chunk[i + 2]]); i += 2; continue; }
       // Page Up / Page Down: ESC [ 5 ~ and ESC [ 6 ~ (the log pane scrolls by a page)
       if (n === '[' && (chunk[i + 2] === '5' || chunk[i + 2] === '6') && chunk[i + 3] === '~') { keys.push({ t: chunk[i + 2] === '5' ? 'pgup' : 'pgdn' }); i += 3; continue; }
+      // Option+Backspace (ESC DEL in Terminal.app / iTerm2): delete a word, never the Esc key that closes the input
+      if (n === '\x7f' || n === '\b') { keys.push({ t: 'wordback' }); i += 1; continue; }
       if (n === '[') { i += 2; while (i < chunk.length && !/[A-Za-z~]/.test(chunk[i])) i++; continue; }
       keys.push({ t: 'esc' });
     } else if (ch === '\t') keys.push({ t: 'tab' });
@@ -90,6 +92,7 @@ export function parseKeys(chunk: string): Key[] {
     else if (ch === '\x03' || ch === '\x04') keys.push({ t: 'cancel' });
     else if (ch === '\x7f' || ch === '\b') keys.push({ t: 'backspace' });
     else if (ch === '\x15') keys.push({ t: 'clear' });
+    else if (ch === '\x17') keys.push({ t: 'wordback' });
     else if (ch >= ' ') keys.push({ t: 'char', ch });
   }
   return keys;
@@ -368,7 +371,7 @@ export function itemKeys(ui: UiState, ctx: DashCtx): Array<{ key: string; label:
   if (ui.selectedId?.startsWith(RELEASE_PREFIX)) return [{ key: 'm', label: 'release lane' }];
   if (ui.selectedId === RESUME_FOLD) return [{ key: '→', label: 'expand' }];
   const res = resumeSel(ui, ctx);
-  if (res) return [{ key: 'R', label: 'reopen' }, { key: 'x', label: res.dismissed ? 'undismiss' : 'dismiss' }, ...(ui.focus === 'detail' ? [] : [{ key: '→', label: 'detail' }])];
+  if (res) return [{ key: 'R', label: 'reopen' }, { key: 'n', label: 'rename' }, { key: 'x', label: res.dismissed ? 'undismiss' : 'dismiss' }, ...(ui.focus === 'detail' ? [] : [{ key: '→', label: 'detail' }])];
   const r = ctx.order.find((x) => x.s.id === ui.selectedId);
   // the focused Wants block of a session with a channel: its confirm keys, and nothing else
   if (ui.focus === 'detail' && canReply(r)) return channelRequest(r) ? [{ key: 'a', label: 'allow' }, { key: 'd', label: 'deny' }, { key: 'r', label: 'reply' }] : [{ key: 'r', label: 'reply' }];
@@ -449,6 +452,8 @@ export function menuEntries(ui: UiState, ctx: DashCtx): MenuEntry[] {
     if (res) {
       e('reopen it: claude --resume in a new Terminal tab, in ' + (res.cwd.split('/').pop() ?? res.cwd), 'resume', 'R');
       e(res.dismissed ? 'undismiss (back in TO RESUME)' : 'dismiss from TO RESUME (show dismissed, in this menu, undoes it)', 'dismiss', 'x');
+      e('rename… (written to its transcript at once: claude --resume shows it; tab in the prompt asks haiku for a name)', 'rename', 'n');
+      e('suggest a name (haiku): rename prompt filled from the session\'s first prompts', 'suggest');
     }
     if (r) {
       e('go to its Terminal tab', 'focus', 'enter');
@@ -547,6 +552,7 @@ export function reduceDash(ui0: UiState, key: Key, ctxIn: DashCtx | DashRow[], n
     if (key.t === 'enter') return { ui: { ...ui, filter: f.q.trim() ? { q: f.q, editing: false } : null }, action: null };
     if (key.t === 'backspace') return set(f.q.slice(0, -1));
     if (key.t === 'clear') return set('');
+    if (key.t === 'wordback') return set(dropWord(f.q));
     if (key.t === 'char') return printable(key.ch) ? set(f.q + key.ch) : { ui, action: null };
     // typing a filter: switching tab or focus would strand it; ↑↓ still move the list cursor (they fall through)
     if (key.t === 'tab' || key.t === 'btab' || key.t === 'left' || key.t === 'right') return { ui, action: null };
@@ -608,6 +614,7 @@ export function reduceDash(ui0: UiState, key: Key, ctxIn: DashCtx | DashRow[], n
       if (ui.selectedId?.startsWith(RELEASE_PREFIX)) return toLane(cleared, ctx, ui.selectedId.slice(RELEASE_PREFIX.length));
       return { ui: { ...cleared, known: landOn(ui.known, sel) }, action: sel ? { t: 'focus', id: sel.s.id } : null };
     case 'backspace':
+    case 'wordback':
     case 'clear': return { ui: cleared, action: null };
     case 'char': {
       const ch = key.ch;
@@ -962,13 +969,17 @@ export function runCmd(cmd: Cmd, ui: UiState, ctx: DashCtx, ch: string | null): 
       const cur = ui.phases.find((p) => p.id === sel.s.phase?.id) ?? ui.phases[0];
       return { ui: { ...ui, flash: null, picker: { id: sel.s.id, q: '', at: cur?.arg ?? null } }, action: null };
     }
+    // a TO RESUME row renames too: its name is written to the transcript (rename-run.ts renameEnded)
     case 'rename': {
-      if (!sel) return { ui: { ...ui, flash: 'no session selected' }, action: null };
-      return { ui: { ...ui, flash: null, prompt: { kind: 'rename', id: sel.s.id, label: 'rename', buf: renamePrefill(sel.s.title) } }, action: null };
+      const ended = sel ? null : resumeSel(ui, ctx);
+      if (!sel && !ended) return { ui: { ...ui, flash: 'no session selected' }, action: null };
+      return { ui: { ...ui, flash: null, prompt: { kind: 'rename', id: sel ? sel.s.id : ended!.id, label: 'rename', buf: renamePrefill(sel ? sel.s.title : ended!.title) } }, action: null };
     }
     case 'suggest': {
-      if (!sel) return { ui: { ...ui, flash: 'no session selected' }, action: null };
-      return { ui: { ...ui, flash: null, prompt: { kind: 'rename', id: sel.s.id, label: 'rename', buf: '', busy: true } }, action: { t: 'suggest-name', id: sel.s.id } };
+      const ended = sel ? null : resumeSel(ui, ctx);
+      if (!sel && !ended) return { ui: { ...ui, flash: 'no session selected' }, action: null };
+      const sid = sel ? sel.s.id : ended!.id;
+      return { ui: { ...ui, flash: null, prompt: { kind: 'rename', id: sid, label: 'rename', buf: '', busy: true } }, action: { t: 'suggest-name', id: sid } };
     }
     case 'pin': return { ui, action: sel ? { t: 'pin', id: sel.s.id } : null };
     case 'link-mr': case 'unlink-mr': {
@@ -1011,6 +1022,7 @@ function menuKey(ui: UiState, m: { q: string; cmd: Cmd | null }, key: Key, ctx: 
     case 'down': return step(1);
     case 'backspace': { const q = m.q.slice(0, -1); return shown(q, first(q)); }
     case 'clear': return shown('', first(''));
+    case 'wordback': { const q = dropWord(m.q); return shown(q, first(q)); }
     case 'char': return printable(key.ch) ? shown(m.q + key.ch, first(m.q + key.ch)) : { ui, action: null };
     case 'enter': {
       const closed: UiState = { ...ui, menu: null, flash: null };
@@ -1038,6 +1050,7 @@ function pickerKey(ui: UiState, p: PhasePicker, key: Key): Reduced {
     case 'down': return step(1);
     case 'backspace': { const q = p.q.slice(0, -1); return shown(q, first(q)); }
     case 'clear': return shown('', first(''));
+    case 'wordback': { const q = dropWord(p.q); return shown(q, first(q)); }
     case 'char':
       if (p.q === '' && key.ch === 'j') return step(1);
       if (p.q === '' && key.ch === 'k') return step(-1);
@@ -1051,6 +1064,9 @@ function pickerKey(ui: UiState, p: PhasePicker, key: Key): Reduced {
     default: return { ui, action: null };
   }
 }
+
+/** What Option+Backspace / Ctrl-W leave of a text: without its last word (and the spaces before it). */
+export const dropWord = (s: string): string => s.replace(/\s+$/, '').replace(/\S+$/, '');
 
 const printable = (s: string) => s.length > 0 && [...s].every((c) => c.codePointAt(0)! >= 32 && c.codePointAt(0) !== 127);
 
@@ -1078,6 +1094,7 @@ function promptKey(ui: UiState, p: Prompt, key: Key): Reduced {
       return { ui: { ...ui, flash: null, prompt: { ...p, buf: '', busy: true } }, action: { t: 'suggest-name', id: p.id } };
     case 'backspace': return set(p.buf.slice(0, -1));
     case 'clear': return set('');
+    case 'wordback': return set(dropWord(p.buf));
     case 'char': return printable(key.ch) ? set(p.buf + key.ch) : { ui, action: null };
     default: return { ui, action: null };
   }

@@ -1,10 +1,12 @@
-import { readFileSync, unlinkSync } from 'node:fs';
+import { appendFileSync, closeSync, openSync, readFileSync, readSync, statSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { resolveRef } from './focus.ts';
 import { titleOwned } from './install/settings.ts';
 import { claudeSessionsDir } from './paths.ts';
+import { phasedTitle } from './autoname.ts';
 import { autoNameInput, autoNameJobPath, cleanAutoName, cleanUserName, displayName, isBranchTitle, setPendingName, type AutoNameJob } from './rename.ts';
 import type { HookRecord, Session } from './state/model.ts';
+import type { ResumeEntry } from './history/resume.ts';
 import { readJson, readRecord } from './state/store.ts';
 import { cleanSuggestion, nameContext, suggestInput, suggestName, type SuggestDeps } from './suggest.ts';
 import { runClaudeHaiku, runClaudeHaikuQuick, type RunClaude } from './summary.ts';
@@ -34,6 +36,35 @@ export async function renameSession(ref: string, raw: string, deps: RenameDeps):
   if (!r.rec) return { code: 1, message: 'the session record is gone' };
   await retitle(r.rec, deps.adapter);
   return { code: 0, message: RENAMED };
+}
+
+export const RENAMED_ENDED = 'renamed — written to its transcript: claude --resume shows it';
+
+/**
+ * Rename a session that is no longer running (a TO RESUME row): nobody is left to hand a hook name to, so the name goes where Claude Code
+ * itself writes /rename: a "custom-title" line at the end of the transcript, which every reader (claude --resume, the dashboard, history) takes
+ * as the latest name. The row's phase emoji stays in front, as the hooks would put it. Never over a transcript that is missing.
+ */
+export function renameEnded(e: Pick<ResumeEntry, 'id' | 'phase' | 'transcriptPath'>, raw: string): { code: number; message: string } {
+  const name = cleanUserName(raw);
+  if (!name) return { code: 2, message: 'empty name: nothing changed' };
+  if (!e.transcriptPath) return { code: 1, message: 'no transcript for this session: nothing renamed' };
+  try {
+    const size = statSync(e.transcriptPath).size;
+    let needsNewline = false;
+    if (size > 0) {
+      const fd = openSync(e.transcriptPath, 'r');
+      const b = Buffer.alloc(1);
+      readSync(fd, b, 0, 1, size - 1);
+      closeSync(fd);
+      needsNewline = b[0] !== 10;
+    }
+    const title = phasedTitle(name, e.phase ? { emoji: e.phase, label: null } : null);
+    appendFileSync(e.transcriptPath, (needsNewline ? '\n' : '') + JSON.stringify({ type: 'custom-title', customTitle: title, sessionId: e.id }) + '\n');
+    return { code: 0, message: RENAMED_ENDED };
+  } catch (err) {
+    return { code: 1, message: 'could not write the transcript: ' + (err as Error).message };
+  }
 }
 
 /** Claude Code's own record of the live session: its current name and who set it. */
@@ -77,14 +108,16 @@ export async function runAutoName(sessionId: string, deps: AutoNameRun = {}): Pr
   return { ok: true, detail: name };
 }
 
-export interface SuggestRun { sessions: () => Promise<Session[]>; run?: RunClaude; now?: number; git?: SuggestDeps['git']; transcript?: SuggestDeps['transcript'] }
+export interface SuggestRun { sessions: () => Promise<Session[]>; /** A TO RESUME row: no live session, the transcript is all there is. */ ended?: Pick<ResumeEntry, 'id' | 'cwd' | 'transcriptPath'> | null; run?: RunClaude; now?: number; git?: SuggestDeps['git']; transcript?: SuggestDeps['transcript'] }
 
 /** The dashboard's Tab in the rename prompt and sb rename <n> --suggest: one Haiku call from the session's first prompts. Never stores anything: the caller shows it, the user decides. */
 export async function suggestForSession(ref: string, deps: SuggestRun): Promise<{ code: number; name: string | null; message: string }> {
   const now = deps.now ?? Date.now();
   const s = resolveRef(ref, await deps.sessions(), now);
-  const rec = s ? readRecord(s.id) : null;
-  if (!s || !rec) return { code: 1, name: null, message: 'no session with a hook record matches "' + ref + '"' };
+  const ended = !s && deps.ended?.id === ref ? deps.ended : null;
+  // an ended session may keep its hook record; when it does not, the transcript path and the folder are enough to name it
+  const rec = s ? readRecord(s.id) : ended ? readRecord(ended.id) ?? ({ sessionId: ended.id, cwd: ended.cwd, transcriptPath: ended.transcriptPath } as HookRecord) : null;
+  if ((!s && !ended) || !rec) return { code: 1, name: null, message: 'no session with a hook record matches "' + ref + '"' };
   const name = await suggestName(rec, { run: deps.run ?? guardedQuick, git: deps.git, transcript: deps.transcript });
   return name ? { code: 0, name, message: 'haiku suggests: ' + name } : { code: 1, name: null, message: 'haiku gave no usable name (nothing to describe yet, or the call failed): type one' };
 }

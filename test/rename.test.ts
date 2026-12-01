@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import { DEFAULT_PHASES } from '../src/config.ts';
 import { DASH_DEFAULTS } from '../src/dash/settings.ts';
-import { ensureSelection, initialUi, menuEntries, reduceDash, toCtx, type Key, type UiState } from '../src/dash/keys.ts';
+import { dropWord, ensureSelection, initialUi, menuEntries, parseKeys, reduceDash, toCtx, type Key, type UiState } from '../src/dash/keys.ts';
 import { buildRow, type DashRow } from '../src/dash/view.ts';
 import { handleHook } from '../src/hooks/handle.ts';
 import { installStateFile } from '../src/install/settings.ts';
@@ -14,7 +14,10 @@ import {
   AUTO_NAME_MAX, PROMPT_CLIP, autoNameInput, autoNameJobPath, cleanAutoName, cleanUserName, consumePending, isBranchTitle, renamePrefill, setPendingName, wantsHaikuName,
   type NameFacts,
 } from '../src/rename.ts';
-import { renameSession, runAutoName } from '../src/rename-run.ts';
+import { renameEnded, renameSession, runAutoName } from '../src/rename-run.ts';
+import { titleFromTail } from '../src/history/restore.ts';
+import { RESUME_PREFIX } from '../src/dash/view.ts';
+import { readFileSync } from 'node:fs';
 import type { HookRecord, Session } from '../src/state/model.ts';
 import { readRecord, writeJsonAtomic, writeRecord } from '../src/state/store.ts';
 import { cleanup, run, T0, tempDir } from './helpers.ts';
@@ -315,4 +318,51 @@ test('reconcile: the dashboard shows the pending name at once', () => {
   const hook: HookRecord = { ...run([['UserPromptSubmit'], ['Stop', {}]]), name: '🔍 Feat - old', pendingName: { name: 'New name', auto: false, at: T0 } };
   const snap: Snapshot = { now: hook.lastEventAt + 1000, hooks: [hook], procs: [], agents: [], alivePids: new Set(), deadPids: new Set(), ttyByPid: new Map(), transcriptMtimes: new Map(), tabs: [] };
   assert.equal(reconcile(snap)[0].title, 'New name');
+});
+
+
+test('Option+Backspace (ESC DEL) and Ctrl-W delete a word in the rename prompt instead of closing it', () => {
+  assert.deepEqual(parseKeys('\x1b\x7f'), [{ t: 'wordback' }]);
+  assert.deepEqual(parseKeys('\x17'), [{ t: 'wordback' }]);
+  assert.deepEqual(parseKeys('a\x1b\x7fb\x1b'), [{ t: 'char', ch: 'a' }, { t: 'wordback' }, { t: 'char', ch: 'b' }, { t: 'esc' }], 'a lone Esc is still Esc');
+  assert.deepEqual([dropWord('Feat - Multi agent'), dropWord('Feat - Multi agent  '), dropWord('one'), dropWord('')], ['Feat - Multi ', 'Feat - Multi ', '', '']);
+  const rows = [row(sess(1, '🔍 Feat - Multi agent'))];
+  let r = reduceDash(ensureSelection(initialUi(), rows, 0), ch('n'), rows, T0);
+  for (const k of parseKeys('\x1b\x7f')) r = reduceDash(r.ui, k, rows, T0);
+  assert.equal(r.ui.prompt?.buf, 'Feat - Multi ', 'the prompt stays open, minus the last word');
+  for (const k of parseKeys('\x1b\x7f\x1b\x7f\x1b\x7f\x1b\x7f')) r = reduceDash(r.ui, k, rows, T0);
+  assert.equal(r.ui.prompt?.buf, '');
+  // the filter and the ? menu take it too
+  let f = reduceDash(initialUi(), ch('/'), rows, T0);
+  for (const c of 'abc def') f = reduceDash(f.ui, ch(c), rows, T0);
+  f = reduceDash(f.ui, { t: 'wordback' }, rows, T0);
+  assert.deepEqual(f.ui.filter, { q: 'abc ', editing: true });
+});
+
+test('a TO RESUME row renames: n opens the prompt on its id, enter returns the rename action; the ? menu lists it', () => {
+  const rows = [row(sess(1, 'alive'))];
+  const entry: any = { id: 'ended-1', cwd: '/w/x', title: '🔍 Feat - Old name', phase: '🔍', dismissed: false, transcriptPath: '/t.jsonl', mrs: [], mr: null, signals: [] };
+  const ctx = { ...toCtx(rows), resume: [entry] };
+  const ui0: UiState = { ...initialUi(), selectedId: RESUME_PREFIX + 'ended-1' };
+  const open = reduceDash(ui0, ch('n'), ctx, T0);
+  assert.deepEqual(open.ui.prompt, { kind: 'rename', id: 'ended-1', label: 'rename', buf: 'Feat - Old name' });
+  const done = reduceDash(reduceDash(open.ui, { t: 'wordback' }, ctx, T0).ui, { t: 'enter' }, ctx, T0);
+  assert.deepEqual(done.action, { t: 'rename', id: 'ended-1', name: 'Feat - Old ' });
+  assert.ok(menuEntries(ui0, ctx).some((m) => m.cmd === 'rename'));
+  assert.deepEqual(reduceDash(ui0, ch('e'), ctx, T0).action, null, 'sanity: other session keys unchanged');
+});
+
+test('renameEnded: appends a custom-title line (phase emoji kept) that every transcript reader takes as the latest name; no transcript, nothing written', () => {
+  const p = join(dir, 'ended.jsonl');
+  writeFileSync(p, '{"type":"user","message":{"content":"hi"}}\n{"type":"custom-title","customTitle":"old","sessionId":"ended-1"}');
+  const ok = renameEnded({ id: 'ended-1', phase: '🔍', transcriptPath: p }, '  Clean   release notes ');
+  assert.equal(ok.code, 0);
+  const lines = readFileSync(p, 'utf8').split('\n');
+  assert.equal(lines.length, 4, 'the cut last line got its newline first');
+  assert.deepEqual(JSON.parse(lines[2]), { type: 'custom-title', customTitle: '🔍 Clean release notes', sessionId: 'ended-1' });
+  assert.equal(titleFromTail(p), '🔍 Clean release notes');
+  assert.equal(renameEnded({ id: 'ended-1', phase: null, transcriptPath: p }, '🔍 ').code, 2);
+  assert.equal(readFileSync(p, 'utf8').split('\n').length, 4, 'an empty name writes nothing');
+  assert.equal(renameEnded({ id: 'x', phase: null, transcriptPath: null }, 'name').code, 1);
+  assert.equal(renameEnded({ id: 'x', phase: null, transcriptPath: join(dir, 'missing.jsonl') }, 'name').code, 1);
 });

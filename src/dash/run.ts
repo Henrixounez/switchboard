@@ -1,7 +1,7 @@
 import { statSync } from 'node:fs';
 import { loadConfig, phaseConfigFor, trainHealthConfig, type Config } from '../config.ts';
 import { setSessionPhase } from '../phase-cli.ts';
-import { renameSession, suggestForSession } from '../rename-run.ts';
+import { renameEnded, renameSession, suggestForSession } from '../rename-run.ts';
 import { ttyOf } from '../proc.ts';
 import { focusSession } from '../focus.ts';
 import { CostIndex } from '../cost/index.ts';
@@ -940,11 +940,14 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
       ui = { ...ui, flash: r.message };
     } else if (a.t === 'rename') {
       // stored on the hook record (the tab retitles now); Claude Code gets the name at the session's next prompt
-      const r = await renameSession(a.id, a.name, { adapter, sessions: async () => col.sessions }).catch((err: Error) => ({ code: 1, message: 'could not rename: ' + err.message }));
-      ui = { ...ui, flash: r.message };
+      const ended = col.sessions.some((s) => s.id === a.id) ? null : col.resume?.find((e) => e.id === a.id) ?? null;
+      if (ended) { ui = { ...ui, flash: renameEnded(ended, a.name).message }; col.resumeReader.invalidate(); } else {
+        const r = await renameSession(a.id, a.name, { adapter, sessions: async () => col.sessions }).catch((err: Error) => ({ code: 1, message: 'could not rename: ' + err.message }));
+        ui = { ...ui, flash: r.message };
+      }
     } else if (a.t === 'suggest-name') {
       // never awaited: the dashboard keeps answering keys while Haiku thinks (up to 30 s); the answer fills the prompt if it still waits
-      void suggestForSession(a.id, { sessions: async () => col.sessions })
+      void suggestForSession(a.id, { sessions: async () => col.sessions, ended: col.resume?.find((e) => e.id === a.id) ?? null })
         .catch((err: Error) => ({ code: 1, name: null as string | null, message: 'could not ask haiku: ' + err.message }))
         .then((r) => { if (finished) return; ui = applySuggestion(ui, a.id, r.name, r.message); draw(); });
     } else if (a.t === 'setting') {
