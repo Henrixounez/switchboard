@@ -30,8 +30,8 @@ const SEG_GLYPH: Record<Exclude<Ms, 'start'>, { g: string; code: string }> = {
   green: { g: '▒', code: '34' },
   review: { g: '▓', code: '35' },
   merged: { g: '█', code: '38;5;214' },
-  staging: { g: '▞', code: '32' },
-  prod: { g: '▚', code: '1;32' },
+  staging: { g: '▞', code: '32' }, // a green checker: on its way (not yet the real thing)
+  prod: { g: '▉', code: '1;92' }, // solid bright green: shipped (the checker above is staging)
 };
 
 export interface LtMr {

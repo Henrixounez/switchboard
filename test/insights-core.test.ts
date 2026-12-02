@@ -267,7 +267,7 @@ test('lead time view: a bar per MR, glyphs per stretch, the median footer says w
     const out = leadtimeView({ mrs, recorded: 5, now: NOW }, opts({ w }));
     assert.ok(widths(out.lines) <= w, 'fits ' + w + ': ' + widths(out.lines));
     const text = out.lines.join('\n');
-    for (const g of ['░', '▒', '▓', '█', '▞', '▚']) assert.ok(text.includes(g), g + ' drawn');
+    for (const g of ['░', '▒', '▓', '█', '▞', '▉']) assert.ok(text.includes(g), g + ' drawn');
     assert.match(text, /median .*review 1h50/);
     assert.match(text, /most time lost in: prod 2h/);
     assert.match(out.legend, /coding.*CI.*review.*merge.*staging.*prod/);
