@@ -169,6 +169,16 @@ test('burn view: nothing burned in the window degrades with how many days are re
   assert.match(part.lines.join('\n'), /indexing transcripts: 2 files left \(the figures grow/);
 });
 
+test('burn view: the current window shows where the 5h pace ends; an earlier window shows none', () => {
+  const q = [snap(at(11, 15), 10, at(14)), snap(at(11, 45), 20, at(14))];
+  const data = { ...DATA(), quota: q, windows: burnWindows(q, NOW) };
+  const text = burnView(data, opts({ w: 140 })).lines.join('\n');
+  assert.match(text, /5h pace 20%\/h → ends ~60% \(40% left\) · 100% ~16:00 after reset/);
+  const hot = [snap(at(11, 15), 40, at(14)), snap(at(11, 45), 60, at(14))];
+  assert.match(burnView({ ...data, quota: hot, windows: burnWindows(hot, NOW) }, opts({ w: 140 })).lines.join('\n'), /5h pace 40%\/h → 100% ~13:00, before reset/);
+  assert.doesNotMatch(burnView(data, opts({ w: 140, sel: 1 })).lines.join('\n'), /pace/);
+});
+
 test('burn reader: transcripts through injected groups, cached per file on disk with the byte offset, quota from the injected samples; a new line is read, not the whole file again', () => {
   resetBurnMemo();
   const REAL = Date.now();

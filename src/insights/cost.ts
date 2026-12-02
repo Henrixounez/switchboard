@@ -8,10 +8,10 @@ import { statSync } from 'node:fs';
 import { basename } from 'node:path';
 import { CostIndex, listAllTranscripts, type TranscriptGroup } from '../cost/index.ts';
 import { costOfKey, PRICES_AS_OF } from '../cost/prices.ts';
-import { lastQuota, quotaFile, readQuotaHistory, type QuotaSnap } from '../cost/quota.ts';
+import { lastQuota, project, quotaFile, readQuotaHistory, type Projection, type QuotaSnap } from '../cost/quota.ts';
 import { readGitFs } from '../project/gitfs.ts';
 import { clipW, padW, truncateVisible, visibleWidth } from '../dash/text.ts';
-import { addDays, dayKey, dayLabel, dayStart, fmtSpan, hbar, heading, hhmm, lastDays, notEnough, spark, usd, weekday } from './charts.ts';
+import { addDays, dayKey, dayLabel, dayStart, fmtSpan, hbar, heading, hhmm, lastDays, notEnough, paceText, spark, usd, weekday } from './charts.ts';
 import { readCache, writeCache } from './store.ts';
 import type { ReadDeps, ViewOpts, ViewOut } from './types.ts';
 
@@ -35,6 +35,8 @@ export interface CostQuota {
   /** resetsAt is epoch SECONDS, as in quota.jsonl. */
   five?: { pct: number; resetsAt: number };
   seven?: { pct: number; resetsAt: number };
+  /** Where each window is heading at its current pace (null: no pace yet, or the window is over). */
+  proj: { five: Projection | null; seven: Projection | null };
   /** The 7d meter's peak per local day over the last 7 days (null: no reading that day), oldest first. */
   sevenDays: Array<number | null>;
 }
@@ -116,7 +118,8 @@ function buildQuota(now: number, q: { last: QuotaSnap | null; history: QuotaSnap
     const i = keys.indexOf(dayKey(s.t));
     if (i >= 0) peaks[i] = Math.max(peaks[i] ?? 0, s.seven.pct);
   }
-  return { t: last.t, five: last.five, seven: last.seven, sevenDays: peaks };
+  const hist = q.history.length ? q.history : [last];
+  return { t: last.t, five: last.five, seven: last.seven, proj: { five: project(hist, 'five', now), seven: project(hist, 'seven', now) }, sevenDays: peaks };
 }
 
 export function readCost(d: ReadDeps, deps: CostDeps = {}): CostData {
@@ -336,7 +339,11 @@ function quotaBlock(d: CostData, width: number, now: number, c: C): string[] {
     const pct = stale ? 0 : w.pct;
     return ' ' + name + '  ' + meter(pct, M, c) + ' ' + padW(Math.round(pct) + '%', 4, true) + '  ' + c('90', resetText(win, w.resetsAt, now));
   };
-  out.push(rowOf('5h', 'five'), rowOf('7d', 'seven'));
+  const paceOf = (win: 'five' | 'seven') => {
+    const p = paceText(q.proj[win], win, now);
+    return p ? [' '.repeat(5) + c(p.hot ? '31' : p.warm ? '38;5;214' : '32', clipW('↳ ' + p.text, Math.max(10, width - 6)))] : [];
+  };
+  out.push(rowOf('5h', 'five'), ...paceOf('five'), rowOf('7d', 'seven'), ...paceOf('seven'));
   const sp = spark(q.sevenDays, { lo: 0, hi: 100 });
   const peak = q.sevenDays.filter((v): v is number => v !== null);
   out.push(' ' + c('36', sp) + '  ' + c('90', 'the 7d meter, peak per day' + (peak.length ? ' (' + Math.round(Math.max(...peak)) + '% at most)' : '')));

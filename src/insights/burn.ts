@@ -12,10 +12,10 @@ import { closeSync, fstatSync, openSync, readSync, statSync } from 'node:fs';
 import { basename } from 'node:path';
 import { listAllTranscripts, type TranscriptGroup } from '../cost/index.ts';
 import { costOfKey, PRICES_AS_OF, requestKey } from '../cost/prices.ts';
-import { quotaFile, readQuotaHistory, type QuotaSnap } from '../cost/quota.ts';
+import { project, quotaFile, readQuotaHistory, type QuotaSnap } from '../cost/quota.ts';
 import { tokensOfUsage } from '../cost/transcript.ts';
 import { clipW, padW } from '../dash/text.ts';
-import { HOUR_MS, SPARK, dayKey, dayLabel, fmtSpan, heading, hhmm, notEnough, usd } from './charts.ts';
+import { HOUR_MS, SPARK, dayKey, dayLabel, fmtSpan, heading, hhmm, notEnough, paceText, usd } from './charts.ts';
 import { readCache, writeCache } from './store.ts';
 import type { ReadDeps, ViewOpts, ViewOut } from './types.ts';
 
@@ -348,6 +348,12 @@ export function burnView(d: BurnData, o: ViewOpts): ViewOut {
     fmtTok(bc.totalTok) + ' tok · ' + usd(bc.totalUsd),
     'cells of ' + fmtSpan(bc.cellMs),
   ].join(o.c('90', '  ·  ')));
+  if (win.kind === 'quota' && win.end > o.now) {
+    for (const [name, which] of [['5h', 'five'], ['7d', 'seven']] as const) {
+      const p = paceText(project(d.quota, which, o.now), which, o.now);
+      if (p) lines.push(' ' + name + ' ' + o.c(p.hot ? '31' : p.warm ? '38;5;214' : '32', clipW(p.text, Math.max(10, o.w - 6))));
+    }
+  }
   lines.push('');
   // (a) the quota
   // a cell is drawn 1-3 columns wide so the chart uses the width (a 5h window has only 60 five-minute cells)

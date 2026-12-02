@@ -395,7 +395,7 @@ test('costView: too little data says so with the day count instead of drawing an
 
 test('costView: the quota meters show the percent and the reset, a stale window reads as reset; no reading says so', () => {
   const d = sample(14);
-  const q = { t: NOW - 60_000, five: { pct: 42, resetsAt: Math.floor(NOW / 1000) + 2 * 3600 + 600 }, seven: { pct: 71, resetsAt: Math.floor(NOW / 1000) - 10 }, sevenDays: [10, null, 20, 30, 40, 60, 71] };
+  const q = { t: NOW - 60_000, five: { pct: 42, resetsAt: Math.floor(NOW / 1000) + 2 * 3600 + 600 }, seven: { pct: 71, resetsAt: Math.floor(NOW / 1000) - 10 }, sevenDays: [10, null, 20, 30, 40, 60, 71], proj: { five: null, seven: null } };
   const lines = costView({ ...d, quota: q }, opts(200, 14)).lines.map(plain);
   const five = lines.find((l) => l.includes('resets in 2h10'));
   assert.ok(five && five.includes('42%'));
@@ -405,4 +405,19 @@ test('costView: the quota meters show the percent and the reset, a stale window 
   assert.ok(sevenRow.includes('0%') && !sevenRow.includes('71%'), 'a reset window does not show its old percent');
   assert.ok(lines.some((l) => l.includes('▂·▂▃▄▅▆') && l.includes('7d meter')));
   assert.ok(costView({ ...d, quota: null }, opts(120, 14)).lines.map(plain).some((l) => l.includes('no quota reading yet')));
+});
+
+test('costView: under each meter, where its pace ends (percent left, or the 100% mark before the reset); nothing while there is no pace', () => {
+  const d = sample(14);
+  const base = { t: NOW - 60_000, five: { pct: 42, resetsAt: Math.floor(NOW / 1000) + 2 * 3600 }, seven: { pct: 40, resetsAt: Math.floor(NOW / 1000) + 3 * 86400 }, sevenDays: [] };
+  const pr = (o: object) => ({ pct: 0, resetsAt: 0, ratePerHour: 1, hitAt: null, endPct: null, fullAt: null, ...o });
+  const cool = { ...base, proj: { five: pr({ ratePerHour: 10, endPct: 62, fullAt: NOW + 6 * 3600_000 }), seven: pr({ ratePerHour: 0.9, endPct: 72, fullAt: NOW + 5 * 86400_000 }) } };
+  const lines = costView({ ...d, quota: cool }, opts(200, 14)).lines.map(plain);
+  assert.ok(lines.some((l) => /↳ pace 10%\/h → ends ~62% \(38% left\) · 100% ~\d\d:\d\d after reset/.test(l)), lines.join('\n'));
+  assert.ok(lines.some((l) => /↳ pace 0\.9%\/work-h → ends ~72% \(28% left\) · 100% ~\w{2,3} \d\d:\d\d after reset/.test(l)));
+  const hot = { ...base, proj: { five: null, seven: pr({ ratePerHour: 3, endPct: 100, hitAt: NOW + 86400_000, fullAt: NOW + 86400_000 }) } };
+  const hl = costView({ ...d, quota: hot }, opts(200, 14)).lines.map(plain);
+  assert.ok(hl.some((l) => /↳ pace 3\.0%\/work-h → 100% ~\w{2,3} \d\d:\d\d, before reset/.test(l)));
+  assert.ok(!hl.some((l) => l.includes('5h pace') || /↳ pace \d+%\/h/.test(l)), 'no pace for 5h: no line');
+  for (const w of [60, 90]) for (const l of costView({ ...d, quota: cool }, opts(w, 14)).lines) assert.ok(visibleWidth(l) <= w, w + ': ' + visibleWidth(l));
 });

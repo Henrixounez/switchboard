@@ -126,7 +126,13 @@ export interface Projection {
   ratePerHour: number | null;
   /** Epoch ms the limit is projected to be hit, only when that comes before the window resets. */
   hitAt: number | null;
+  /** Percent used when the window resets if the pace holds, capped at 100 (null: no pace yet). 100 minus it is what is left. */
+  endPct: number | null;
+  /** Epoch ms 100% is reached at that pace even when the window resets first (null: no pace, or further than 30 days). */
+  fullAt: number | null;
 }
+
+const FAR_MS = 30 * 86400_000;
 
 /** When the user works: local days (0 = Sunday) and the hours [from, to) of those days. The 7-day projection only spends quota inside it. */
 export interface WorkSchedule { days: number[]; fromHour: number; toHour: number }
@@ -187,14 +193,17 @@ export function project(history: QuotaSnap[], which: 'five' | 'seven', now: numb
   const cur = pts[pts.length - 1]?.[which];
   if (!cur) return null;
   if (cur.resetsAt * 1000 <= now) return null;
-  const base: Projection = { pct: cur.pct, resetsAt: cur.resetsAt, ratePerHour: null, hitAt: null };
+  const base: Projection = { pct: cur.pct, resetsAt: cur.resetsAt, ratePerHour: null, hitAt: null, endPct: null, fullAt: null };
+  const done = (): Projection => ({ ...base, hitAt: now, endPct: 100, fullAt: now });
   if (which === 'seven') {
     const elapsed = workMsBetween(cur.resetsAt * 1000 - SEVEN_DAYS_MS, now, work) / 3600_000;
-    if (elapsed < 2 || cur.pct <= 0) return cur.pct >= 100 ? { ...base, hitAt: now } : base;
+    if (elapsed < 2 || cur.pct <= 0) return cur.pct >= 100 ? done() : base;
     const rate = cur.pct / elapsed;
     base.ratePerHour = rate;
-    if (cur.pct >= 100) base.hitAt = now;
-    else base.hitAt = addWorkMs(now, ((100 - cur.pct) / rate) * 3600_000, cur.resetsAt * 1000 - 1, work);
+    if (cur.pct >= 100) return { ...done(), ratePerHour: rate };
+    base.fullAt = addWorkMs(now, ((100 - cur.pct) / rate) * 3600_000, now + FAR_MS, work);
+    base.hitAt = base.fullAt !== null && base.fullAt < cur.resetsAt * 1000 ? base.fullAt : null;
+    base.endPct = Math.min(100, cur.pct + rate * (workMsBetween(now, cur.resetsAt * 1000, work) / 3600_000));
     return base;
   }
   const window = pts.filter((h) => Math.abs((h[which] as { resetsAt: number }).resetsAt - cur.resetsAt) < 120 && h.t >= now - 3600_000);
@@ -216,8 +225,10 @@ export function project(history: QuotaSnap[], which: 'five' | 'seven', now: numb
   const slope = sxy / sxx;
   if (slope <= 0.01) return base;
   base.ratePerHour = slope;
-  const hitAt = now + ((100 - cur.pct) / slope) * 3600_000;
-  if (cur.pct < 100 && hitAt < cur.resetsAt * 1000) base.hitAt = hitAt;
-  else if (cur.pct >= 100) base.hitAt = now;
+  if (cur.pct >= 100) return { ...done(), ratePerHour: slope };
+  const fullAt = now + ((100 - cur.pct) / slope) * 3600_000;
+  if (fullAt - now <= FAR_MS) base.fullAt = fullAt;
+  if (fullAt < cur.resetsAt * 1000) base.hitAt = fullAt;
+  base.endPct = Math.min(100, cur.pct + slope * ((cur.resetsAt * 1000 - now) / 3600_000));
   return base;
 }

@@ -262,6 +262,21 @@ test('quota: the 7-day projection spends only working hours (Mon-Fri 9-19), not 
   // too early in the window to say anything (under two working hours), and 100% is now
   assert.equal(project([snap(7, resets)], 'seven', at(30, 10))!.ratePerHour, null);
   assert.equal(project([snap(100, resets)], 'seven', now)!.hitAt, now);
+  // the end of the week: 7% so far is a slow pace, so the week ends well under 100% and the 100% mark falls after the reset
+  const slow = p;
+  const workLeft = workMsBetween(now, resets) / 3600_000;
+  near(slow.endPct!, 7 + slow.ratePerHour! * workLeft, 1e-6);
+  assert.ok(slow.endPct! > 30 && slow.endPct! < 45, 'about 38%: ' + slow.endPct);
+  assert.ok(slow.fullAt! > resets, '100% would come after the window resets: ' + new Date(slow.fullAt!).toString());
+  near(slow.fullAt!, addWorkMs(now, (93 / slow.ratePerHour!) * 3600_000, now + 30 * 86400_000)!, 1);
+  // a hot pace: 100% before the reset, nothing left at the end, hitAt and fullAt are the same instant
+  assert.equal(q.endPct, 100);
+  assert.equal(q.fullAt, q.hitAt);
+  // no pace yet: no end, no 100% mark
+  const early = project([snap(7, resets)], 'seven', at(30, 10))!;
+  assert.equal(early.endPct, null);
+  assert.equal(early.fullAt, null);
+  assert.equal(project([snap(100, resets)], 'seven', now)!.endPct, 100);
 });
 
 test('quota: linear projection hits 100% before the reset, or says nothing', () => {
@@ -272,10 +287,14 @@ test('quota: linear projection hits 100% before the reset, or says nothing', () 
   let p = project([snap(60, 10), snap(30, 20), snap(0, 30)], 'five', now)!;
   near(p.ratePerHour!, 20, 1e-6);
   assert.equal(p.hitAt, null, 'reset comes first');
+  near(p.endPct!, 30 + 20 * 3, 1e-6);
+  near(p.fullAt!, now + 3.5 * 3600_000, 1);
   // 40 points per hour, 60% now: 100% in 1h < 3h
   p = project([snap(60, 20), snap(30, 40), snap(0, 60)], 'five', now)!;
   near(p.ratePerHour!, 40, 1e-6);
   near(p.hitAt!, now + 3600_000, 1);
+  assert.equal(p.endPct, 100);
+  near(p.fullAt!, now + 3600_000, 1);
   // flat, one reading, too short a span, a reading from the previous window
   assert.equal(project([snap(60, 30), snap(0, 30)], 'five', now)!.ratePerHour, null);
   assert.equal(project([snap(0, 30)], 'five', now)!.hitAt, null);

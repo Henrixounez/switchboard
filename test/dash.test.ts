@@ -213,7 +213,7 @@ test('layout: no line is wider than the terminal at any width, with emoji titles
   for (const cols of [60, 80, 84, 92, 100, 118, 140, 200]) {
     for (const focus of ['list', 'detail'] as const) {
       const ui = ensureSelection({ ...initialUi(), focus }, selectableRows(items), 0);
-      const lines = renderDashboard({ items, quota: { five: { pct: 34, resetsAt: 1, ratePerHour: 20, hitAt: NOW + 3600_000 }, seven: { pct: 78, resetsAt: 1, ratePerHour: null, hitAt: null } }, warning: 'a warning', quiet: true, now: NOW, peek: [{ k: 'assistant', text: 'hello '.repeat(40) }, { k: 'pending', text: 'waiting on Bash: pnpm' }], hiddenArchived: 2 }, ui, { cols, rows: 30 });
+      const lines = renderDashboard({ items, quota: { five: { pct: 34, resetsAt: 1, ratePerHour: 20, hitAt: NOW + 3600_000, endPct: 100, fullAt: NOW + 3600_000 }, seven: { pct: 78, resetsAt: 1, ratePerHour: null, hitAt: null, endPct: null, fullAt: null } }, warning: 'a warning', quiet: true, now: NOW, peek: [{ k: 'assistant', text: 'hello '.repeat(40) }, { k: 'pending', text: 'waiting on Bash: pnpm' }], hiddenArchived: 2 }, ui, { cols, rows: 30 });
       for (const l of lines) assert.ok(visibleWidth(l) <= cols, cols + ' cols, focus ' + focus + ': ' + visibleWidth(l) + ' wide: ' + JSON.stringify(l.slice(0, 60)));
       assert.ok(lines.length <= 30);
     }
@@ -224,7 +224,7 @@ test('layout: header summary, quota with projection, warning, tab bar, list besi
   const rows = fleet();
   const base = ensureSelection({ ...initialUi(), known: { 'id-4': 'working|' } }, selectableRows(layoutItems(rows, 'state', false)), 0);
   const { av, ctx } = buildFrame(rows, undefined, base, NOW, null);
-  const quota = { five: { pct: 34, resetsAt: 1, ratePerHour: 20, hitAt: new Date(2026, 10, 26, 16, 40).getTime() }, seven: { pct: 78, resetsAt: 1, ratePerHour: null, hitAt: null } };
+  const quota = { five: { pct: 34, resetsAt: 1, ratePerHour: 20, hitAt: new Date(2026, 10, 26, 16, 40).getTime(), endPct: 100, fullAt: new Date(2026, 10, 26, 16, 40).getTime() }, seven: { pct: 78, resetsAt: 1, ratePerHour: null, hitAt: null, endPct: null, fullAt: null } };
   const warning = blockedWarning({ ok: false, backend: 'terminal-notifier', reason: 'x', checkedAt: 1 });
   const lines = renderDashboard({ items: av.items, ctx, quota, warning, quiet: false, now: NOW, peek: [], hiddenArchived: 0 }, base, { cols: 130, rows: 30 }, false);
   assert.match(lines[0], /^ ✋2 need you · ⎵3 │ ●1 working ✓1 done │ 5h ▰▰▱▱▱▱ 34% ↻\d\d:\d\d → ~16:40 · 7d ▰▰▰▰▰▱ 78% ↻\d\d:\d\d │ \d\d:\d\d$/);

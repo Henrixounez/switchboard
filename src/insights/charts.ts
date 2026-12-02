@@ -4,6 +4,7 @@
  */
 import { padW, strWidth, visibleWidth } from '../dash/text.ts';
 import type { Paint } from '../dash/timeline.ts';
+import type { Projection } from '../cost/quota.ts';
 
 export const SPARK = '▁▂▃▄▅▆▇█';
 /** Four shades from a trace to full: ░ ▒ ▓ █. */
@@ -119,3 +120,17 @@ export function lr(left: string, right: string, w: number): string {
 }
 
 export { padW };
+
+/** "pace 0.9%/work-h → ends ~72% (28% left) · 100% ~Tue 11:00 after reset" / "… → 100% ~Thu 15:00, before reset": what a window's pace comes to, or null while there is no pace yet. */
+export function paceText(p: Projection | null, win: 'five' | 'seven', now: number): { text: string; hot: boolean; warm: boolean } | null {
+  if (!p || p.ratePerHour === null || p.endPct === null) return null;
+  const rate = (p.ratePerHour < 10 ? p.ratePerHour.toFixed(1) : String(Math.round(p.ratePerHour))) + (win === 'seven' ? '%/work-h' : '%/h');
+  const clock = (ms: number) => (ms - now < DAY_MS ? '' : weekday(ms) + ' ') + hhmm(ms);
+  if (p.hitAt !== null) return { text: 'pace ' + rate + ' → 100% ~' + clock(p.hitAt) + ', before reset', hot: true, warm: false };
+  const left = Math.max(0, Math.round(100 - p.endPct));
+  return {
+    text: 'pace ' + rate + ' → ends ~' + Math.round(p.endPct) + '% (' + left + '% left)' + (p.fullAt !== null ? ' · 100% ~' + clock(p.fullAt) + ' after reset' : ''),
+    hot: false,
+    warm: p.endPct >= 85,
+  };
+}
