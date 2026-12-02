@@ -97,7 +97,7 @@ export const STARTUP_MIN_MS = 10 * 60_000;
 export const RETRY_AFTER_ERROR_MS = 3600_000;
 
 /** Pure: is a check due? Never checked, or the interval (shorter after an error) has passed. */
-export function updateDue(cfg: UpdateConfig, state: UpdateState | null, now: number, opts: { startup?: boolean } = {}): boolean {
+export function updateDue(cfg: Pick<UpdateConfig, 'mode' | 'everyHours'>, state: UpdateState | null, now: number, opts: { startup?: boolean } = {}): boolean {
   if (cfg.mode === 'off') return false;
   if (!state) return true;
   const every = cfg.everyHours * 3600_000;

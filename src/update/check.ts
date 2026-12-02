@@ -3,7 +3,7 @@
  * fetches, pulls, runs the suite or copies anything. The defaults refuse to do any of it under node --test.
  *
  * check: `git fetch` origin main (20 s, no prompt), count HEAD..origin/main and origin/main..HEAD, list the incoming subjects.
- * apply (only when safe): on main, clean tree, no local commits, behind: git pull --ff-only, the self-update test gate, the copy.
+ * apply (only when safe): on main, clean tree, no local commits: git pull --ff-only (no separate fetch), the copy, and the test suite only when update.runTests is on.
  */
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
@@ -39,6 +39,8 @@ export const spawnGit: GitRunner = (args, o) => new Promise((resolve) => {
 
 export interface UpdateDeps {
   git: GitRunner;
+  /** Run the test suite before the copy (update.runTests); default off. */
+  testGate: boolean;
   /** The self-update test gate and rsync: the same functions `sb self-update` runs. */
   gate: Pick<SelfUpdateDeps, 'runTests' | 'rsync' | 'headSha'>;
   now: () => number;
@@ -50,9 +52,10 @@ export interface UpdateDeps {
 
 const refuse = (what: string) => () => ({ code: 1, out: what + ' is disabled under node --test: inject it', tail: what + ' is disabled under node --test', });
 
-export function defaultUpdateDeps(): UpdateDeps {
+export function defaultUpdateDeps(testGate = false): UpdateDeps {
   const test = !!process.env.NODE_TEST_CONTEXT;
   return {
+    testGate,
     git: spawnGit,
     gate: test ? { runTests: refuse('the test gate'), rsync: refuse('rsync'), headSha: () => null } : defaultSelfUpdateDeps,
     now: Date.now,
@@ -128,46 +131,70 @@ export interface ApplyResult extends ApplyRecord {
 const short = (sha: string | undefined): string | undefined => (sha ? sha.slice(0, 7) : undefined);
 
 /**
- * Apply: re-check (a fresh fetch), refuse unless safe, `git pull --ff-only`, run the self-update test gate, copy. A red gate after the
- * pull leaves the checkout pulled and the installed copy untouched (it keeps working), and says so. Every attempt is appended to the
- * audit log (updates.jsonl) and recorded as lastApply in the state. Never throws.
+ * Apply: no fetch of its own. The local checks (a checkout, on main, clean tree, nothing unpushed), then one `git pull --ff-only`
+ * (which fetches), the copy, and the test suite only when asked for (update.runTests). A red gate after the pull leaves the
+ * checkout pulled and the installed copy untouched (it keeps working), and says so. Every attempt is appended to the audit log
+ * (updates.jsonl) and recorded as lastApply in the state. Never throws.
  */
 export async function applyUpdate(repo: string, deps: UpdateDeps, by: 'auto' | 'manual'): Promise<ApplyResult> {
   const lines: string[] = [];
   const git = (args: string[], timeoutMs = 10_000) => deps.git(args, { cwd: repo, timeoutMs });
-  let st: UpdateState = await checkUpdate(repo, deps);
-  let from = short(st.headSha);
+  let from: string | undefined;
   let to: string | undefined;
-  const outcome = (ok: boolean, stage: string, message: string, extra: { commits?: number } = {}): ApplyResult => {
-    const rec: ApplyRecord = { at: deps.now(), ok, stage, message, commits: extra.commits ?? st.behind, by, ...(from ? { from } : {}), ...(to ? { to } : {}) };
-    appendUpdateLog({ ...rec, subjects: st.subjects, repo });
+  let commits = 0;
+  let subjects: string[] = [];
+  const outcome = (ok: boolean, stage: string, message: string): ApplyResult => {
+    const rec: ApplyRecord = { at: deps.now(), ok, stage, message, commits, by, ...(from ? { from } : {}), ...(to ? { to } : {}) };
+    appendUpdateLog({ ...rec, subjects, repo });
     if (stage !== 'nothing') updateUpdateState((prev) => (prev ? { ...prev, lastApply: rec } : { checkedAt: rec.at, behind: 0, ahead: 0, subjects: [], lastApply: rec }));
-    return { ...rec, lines, subjects: st.subjects };
+    return { ...rec, lines, subjects };
   };
+  /** The checkout is at `head`: whatever the last check counted is no longer behind. */
+  const synced = (head: string) => updateUpdateState((prev) => (prev ? { ...prev, behind: 0, subjects: [], blocked: undefined, error: undefined, headSha: head, remoteSha: head, installedSha: deps.installedSha(deps.dest) } : prev));
   try {
-    if (st.error) return outcome(false, 'check', st.error);
-    if (st.behind === 0) return outcome(true, 'nothing', 'already up to date', { commits: 0 });
-    if (st.blocked) return outcome(false, 'refused', "can't update: " + st.blocked);
-    const subjects = st.subjects;
-    const commits = st.behind;
+    if (!existsSync(join(repo, '.git'))) return outcome(false, 'check', 'no git checkout at ' + repo + ': run "sb install" from the checkout so the installed copy records it');
+    const [head, branch, status, counts] = await Promise.all([
+      git(['rev-parse', 'HEAD']),
+      git(['rev-parse', '--abbrev-ref', 'HEAD']),
+      git(['status', '--porcelain']),
+      git(['rev-list', '--left-right', '--count', 'HEAD...origin/main']),
+    ]);
+    const before = head.out.trim();
+    from = short(before || undefined);
+    // origin/main is as of the last fetch: enough to refuse local commits, the pull itself says the rest
+    const m = /^(\d+)\s+(\d+)/.exec(counts.out.trim());
+    const blocked = whyNotSafe({ branch: branch.out.trim(), dirty: status.code === 0 ? dirtyLines(status.out) : [], ahead: counts.code === 0 && m ? Number(m[1]) : 0, behind: counts.code === 0 && m ? Number(m[2]) : 0 });
+    if (blocked) return outcome(false, 'refused', "can't update: " + blocked);
     const pulled = await git(['pull', '--quiet', '--ff-only', 'origin', 'main'], PULL_TIMEOUT_MS);
     if (pulled.code !== 0) return outcome(false, 'pull', 'git pull --ff-only failed: ' + clip(pulled.out || 'exit ' + pulled.code));
-    to = short((await git(['rev-parse', 'HEAD'])).out.trim() || undefined);
-    // the same gate `sb self-update` runs: a red suite refuses the copy
-    const t = deps.gate.runTests(repo);
-    if (t.code !== 0) {
-      lines.push(t.tail);
-      return outcome(false, 'tests', 'pulled ' + plural(commits, 'commit') + ' but the tests fail (exit ' + t.code + '): the checkout is at ' + (to ?? 'the new commit') + ', the installed copy is untouched and keeps working', { commits });
+    const after = (await git(['rev-parse', 'HEAD'])).out.trim();
+    to = short(after || undefined);
+    if (after && after === before) {
+      synced(after);
+      return outcome(true, 'nothing', 'already up to date');
     }
-    // the copy: self-update with the gate already passed (it would only run the same suite twice)
+    const [count, log] = await Promise.all([
+      git(['rev-list', '--count', before + '..' + after]),
+      git(['log', '--format=%s', '-n', String(SUBJECTS_KEPT), before + '..' + after]),
+    ]);
+    commits = Number(/^\d+/.exec(count.out.trim())?.[0] ?? 0);
+    subjects = log.out.split('\n').map((x) => x.trim()).filter(Boolean);
+    synced(after);
+    // the suite only when asked for: the same gate `sb self-update` runs, a red one refuses the copy
+    if (deps.testGate) {
+      const t = deps.gate.runTests(repo);
+      if (t.code !== 0) {
+        lines.push(t.tail);
+        return outcome(false, 'tests', 'pulled ' + plural(commits, 'commit') + ' but the tests fail (exit ' + t.code + '): the checkout is at ' + (to ?? 'the new commit') + ', the installed copy is untouched and keeps working');
+      }
+    }
+    // the copy: self-update with the gate already settled (it would only run the suite a second time)
     const copyDeps: SelfUpdateDeps = { runTests: () => ({ code: 0, tail: '' }), rsync: deps.gate.rsync, ...(deps.gate.headSha ? { headSha: deps.gate.headSha } : {}) };
-    const code = selfUpdate([], (s) => lines.push(s), (s) => lines.push(s), copyDeps, repo, deps.dest);
-    if (code !== 0) return outcome(false, 'copy', 'pulled ' + plural(commits, 'commit') + ' and the tests pass, but the copy failed: ' + clip(lines.slice(-2).join(' ')), { commits });
-    st = { ...st, subjects };
-    updateUpdateState((prev) => (prev ? { ...prev, behind: 0, subjects: [], blocked: undefined, headSha: prev.remoteSha ?? prev.headSha, installedSha: deps.installedSha(deps.dest) } : prev));
-    return outcome(true, 'done', 'updated ' + (from ?? '?') + ' → ' + (to ?? '?') + ': ' + plural(commits, 'commit'), { commits });
+    const code = selfUpdate([], (x) => lines.push(x), (x) => lines.push(x), copyDeps, repo, deps.dest);
+    if (code !== 0) return outcome(false, 'copy', 'pulled ' + plural(commits, 'commit') + ', but the copy failed: ' + clip(lines.slice(-2).join(' ')));
+    synced(after);
+    return outcome(true, 'done', 'updated ' + (from ?? '?') + ' → ' + (to ?? '?') + ': ' + plural(commits, 'commit'));
   } catch (e) {
     return outcome(false, 'pull', 'update failed: ' + clip(String((e as Error).message ?? e)));
   }
 }
-

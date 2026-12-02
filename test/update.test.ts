@@ -63,12 +63,24 @@ const behindRules = (over: Record<string, { code?: number | null; out?: string }
   return { ...base, ...over };
 };
 
+/** HEAD is a new commit once a pull has gone through (the fake git answers one fixed sha otherwise). */
+function moving(git: GitRunner, on: boolean): GitRunner {
+  let pulled = false;
+  return async (args, o) => {
+    const r = await git(args, o);
+    if (args[0] === 'pull' && r.code === 0) pulled = true;
+    if (on && pulled && args.join(' ') === 'rev-parse HEAD') return { code: 0, out: 'bbbbbbb2222\n' };
+    return r;
+  };
+}
+
 interface Probe { deps: UpdateDeps; calls: string[]; tests: number; rsyncs: number; clock: { t: number } }
-function probe(rules: Record<string, { code?: number | null; out?: string }>, opts: { testsCode?: number } = {}): Probe {
+function probe(rules: Record<string, { code?: number | null; out?: string }>, opts: { testsCode?: number; testGate?: boolean; headMoves?: boolean } = {}): Probe {
   const calls: string[] = [];
   const p: Probe = { calls, tests: 0, rsyncs: 0, clock: { t: T0 }, deps: null as unknown as UpdateDeps };
   p.deps = {
-    git: fakeGit(rules, calls),
+    testGate: opts.testGate ?? false,
+    git: moving(fakeGit({ 'rev-list --count': { out: '3\n' }, ...rules }, calls), opts.headMoves ?? true),
     gate: { runTests: () => { p.tests++; return { code: opts.testsCode ?? 0, tail: 'not ok 1 - boom' }; }, rsync: () => { p.rsyncs++; return { code: 0, out: '>f+++++++++ a.ts\n' }; }, headSha: () => 'bbbbbbb2222' },
     now: () => p.clock.t,
     dest,
@@ -112,10 +124,10 @@ test('updateDue: off never; never checked always; interval; an error retries wit
 });
 
 test('updateConfig: defaults notify / 6 h; junk falls back', () => {
-  assert.deepEqual(updateConfig(undefined), { mode: 'notify', everyHours: 6 });
-  assert.deepEqual(updateConfig({ update: { mode: 'auto', everyHours: 2 } }), { mode: 'auto', everyHours: 2 });
-  assert.deepEqual(updateConfig({ update: { mode: 'sometimes' as never, everyHours: -1 } }), { mode: 'notify', everyHours: 6 });
-  assert.deepEqual(DEFAULT_CONFIG.update, { mode: 'notify', everyHours: 6 });
+  assert.deepEqual(updateConfig(undefined), { mode: 'notify', everyHours: 6, runTests: false });
+  assert.deepEqual(updateConfig({ update: { mode: 'auto', everyHours: 2, runTests: true } }), { mode: 'auto', everyHours: 2, runTests: true });
+  assert.deepEqual(updateConfig({ update: { mode: 'sometimes' as never, everyHours: -1, runTests: 'yes' as never } }), { mode: 'notify', everyHours: 6, runTests: false });
+  assert.deepEqual(DEFAULT_CONFIG.update, { mode: 'notify', everyHours: 6, runTests: false });
   assert.equal(resolveConfig({ update: { mode: 'off' } }).update!.everyHours, 6, 'deep-merged over the defaults');
 });
 
@@ -196,17 +208,16 @@ test('the default git refuses under node --test (nothing here ever reaches a rem
 
 /* ---------- apply ---------- */
 
-test('applyUpdate: pull --ff-only, the test gate, the copy, a version stamp; the audit log and lastApply say so', async () => {
+test('applyUpdate: one pull --ff-only (no fetch, no tests by default), the copy, a version stamp; the audit log and lastApply say so', async () => {
   const p = probe(behindRules());
   const r = await applyUpdate(repo, p.deps, 'manual');
   assert.equal(r.ok, true);
   assert.equal(r.stage, 'done');
   assert.equal(r.commits, 3);
-  assert.match(r.message, /updated aaaaaaa → aaaaaaa: 3 commits/);
-  const pull = p.calls.findIndex((c) => c === 'pull --quiet --ff-only origin main');
-  assert.ok(pull > p.calls.findIndex((c) => c.startsWith('fetch')), 'fetch first');
-  assert.ok(pull >= 0);
-  assert.equal(p.tests, 1, 'the tests ran');
+  assert.match(r.message, /updated aaaaaaa → bbbbbbb: 3 commits/);
+  assert.ok(p.calls.includes('pull --quiet --ff-only origin main'));
+  assert.ok(!p.calls.some((c) => c.startsWith('fetch')), 'no fetch of its own: the pull fetches');
+  assert.equal(p.tests, 0, 'the suite does not run unless asked for');
   assert.equal(p.rsyncs, 1, 'the copy ran');
   assert.equal(readFileSync(join(dest, VERSION_STAMP), 'utf8').split(' ')[0], 'bbbbbbb2222', 'the stamp names the checkout commit');
   const log = readFileSync(join(dir, 'updates.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
@@ -218,12 +229,11 @@ test('applyUpdate: pull --ff-only, the test gate, the copy, a version stamp; the
   assert.equal(s.lastApply?.stage, 'done');
 });
 
-test('applyUpdate: refuses a dirty tree, local commits, another branch, a fetch error: no pull, no tests, no copy, but logged', async () => {
+test('applyUpdate: refuses a dirty tree, local commits, another branch: no pull, no tests, no copy, but logged', async () => {
   const cases: Array<[Record<string, { code?: number | null; out?: string }>, RegExp, string]> = [
     [behindRules({ 'status --porcelain': { out: ' M a.ts\n' } }), /can't update: working tree dirty/, 'refused'],
     [behindRules({ 'rev-list': { out: '1\t3\n' } }), /diverged/, 'refused'],
     [behindRules({ 'rev-parse --abbrev-ref HEAD': { out: 'wip\n' } }), /not main/, 'refused'],
-    [behindRules({ 'fetch': { code: 1, out: 'offline' } }), /git fetch failed/, 'check'],
   ];
   for (const [rules, why, stage] of cases) {
     const p = probe(rules);
@@ -235,11 +245,11 @@ test('applyUpdate: refuses a dirty tree, local commits, another branch, a fetch 
     assert.equal(p.tests + p.rsyncs, 0);
   }
   const lines = readFileSync(join(dir, 'updates.jsonl'), 'utf8').trim().split('\n');
-  assert.equal(lines.length, 4, 'every apply attempt is in the audit log');
+  assert.equal(lines.length, 3, 'every apply attempt is in the audit log');
 });
 
-test('applyUpdate: a red gate after the pull leaves the checkout pulled and the installed copy untouched, and says so', async () => {
-  const p = probe(behindRules(), { testsCode: 1 });
+test('applyUpdate: with update.runTests, a red gate after the pull leaves the checkout pulled and the installed copy untouched, and says so', async () => {
+  const p = probe(behindRules(), { testsCode: 1, testGate: true });
   const r = await applyUpdate(repo, p.deps, 'auto');
   assert.equal(r.ok, false);
   assert.equal(r.stage, 'tests');
@@ -255,8 +265,19 @@ test('applyUpdate: a pull that is not a fast-forward stops there; already curren
   const r = await applyUpdate(repo, p.deps, 'manual');
   assert.equal(r.stage, 'pull');
   assert.equal(p.tests, 0);
-  const cur = await applyUpdate(repo, probe(behindRules({ 'rev-list': { out: '0\t0\n' } })).deps, 'manual');
-  assert.deepEqual([cur.ok, cur.stage], [true, 'nothing']);
+  const cur = await applyUpdate(repo, probe(behindRules(), { headMoves: false }).deps, 'manual');
+  assert.deepEqual([cur.ok, cur.stage], [true, 'nothing'], 'HEAD did not move: already current');
+  const offline = await applyUpdate(repo, probe(behindRules({ 'pull': { code: 1, out: 'ssh: Could not resolve hostname github.com' } })).deps, 'manual');
+  assert.deepEqual([offline.ok, offline.stage], [false, 'pull']);
+  assert.match(offline.message, /git pull --ff-only failed: ssh: Could not resolve/);
+});
+
+test('applyUpdate: with update.runTests the suite runs once, between the pull and the copy, and a green one copies', async () => {
+  const p = probe(behindRules(), { testGate: true });
+  const r = await applyUpdate(repo, p.deps, 'manual');
+  assert.equal(r.stage, 'done');
+  assert.equal(p.tests, 1);
+  assert.equal(p.rsyncs, 1);
 });
 
 /* ---------- the version stamp ---------- */
@@ -302,7 +323,7 @@ test('self-update stamps the installed copy and keeps the stamp through rsync --
 
 /* ---------- the cycle ---------- */
 
-function cycle(rules: Record<string, { code?: number | null; out?: string }>, opts: { testsCode?: number } = {}) {
+function cycle(rules: Record<string, { code?: number | null; out?: string }>, opts: { testsCode?: number; testGate?: boolean } = {}) {
   const notes: Array<{ n: UpdateNote; banner: boolean }> = [];
   const p = probe(rules, opts);
   const deps: CycleDeps = { update: p.deps, repo, notify: (n, banner) => { notes.push({ n, banner }); } };
@@ -362,7 +383,7 @@ test('cycle, auto: unsafe (dirty tree) falls back to notify with the reason; a r
   assert.equal(dirty.notes[0].banner, false);
   assert.match(dirty.notes[0].n.body, /can't auto-update: working tree dirty/);
   assert.ok(!dirty.p.calls.some((x) => x.startsWith('pull')));
-  const red = cycle(behindRules(), { testsCode: 1 });
+  const red = cycle(behindRules(), { testsCode: 1, testGate: true });
   red.p.clock.t = T0 + 7 * 3600_000;
   assert.equal((await runCycle(cfgOf('auto'), red.deps)).outcome, 'refused');
   assert.equal(red.p.rsyncs, 0);
@@ -565,7 +586,7 @@ test('the overlay: incoming subjects, the verdict and the keys; a dirty tree sho
   const body = f.lines.join('\n');
   assert.match(body, /3 incoming commits/);
   assert.match(body, /• feat: c/);
-  assert.match(body, /safe: fast-forward pull, the test suite, then the copy/);
+  assert.match(body, /safe: fast-forward pull, then the copy/);
   assert.match(body, /U \/ y update now/);
   const blocked = layoutFrame(inp(ctxOf(view({ state: state({ blocked: 'working tree dirty (1 changed file)' }) }))), { ...initialUi(), update: { at: 0 } }, { cols: 120, rows: 24 }, false).lines.join('\n');
   assert.match(blocked, /can't update: working tree dirty/);
@@ -573,7 +594,7 @@ test('the overlay: incoming subjects, the verdict and the keys; a dirty tree sho
   const narrow = layoutFrame(inp(ctxOf(view())), { ...initialUi(), update: { at: 0 } }, { cols: 70, rows: 24 }, false).lines.join('\n');
   assert.match(narrow, /• feat: c/);
   const busy = layoutFrame(inp(ctxOf(view({ busy: true }))), { ...initialUi(), update: { at: 0 } }, { cols: 120, rows: 24 }, false).lines.join('\n');
-  assert.match(busy, /working: pull, tests, copy/);
+  assert.match(busy, /working: pull, copy/);
   const rl = layoutFrame(inp(ctxOf(view({ reload: true }))), { ...initialUi(), update: { at: 0 } }, { cols: 120, rows: 24 }, false).lines.join('\n');
   assert.match(rl, /U reloads it/);
 });

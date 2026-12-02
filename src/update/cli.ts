@@ -6,7 +6,7 @@ import { applyUpdate, checkUpdate, defaultUpdateDeps, type UpdateDeps } from './
 import { postUpdateNote, runCycle, type CycleDeps } from './cycle.ts';
 import { claimUpdateRun, describeUpdate, plural, releaseUpdateRun, type UpdateState } from './state.ts';
 
-export const UPDATE_HELP = '  sb update [--check] [--yes]   look for new commits on the checkout\'s origin/main (a git fetch); plain: list them and ask y/N, then pull --ff-only, run the tests, copy to the installed copy; --check only reports; --yes does not ask';
+export const UPDATE_HELP = '  sb update [--check] [--yes]   look for new commits on the checkout\'s origin/main (a git fetch); plain: list them and ask y/N, then pull --ff-only and copy to the installed copy (the tests run first only with update.runTests); --check only reports; --yes does not ask and does not check first';
 
 export interface UpdateIo {
   log: (s: string) => void;
@@ -30,7 +30,7 @@ export interface UpdateCliDeps { update: UpdateDeps; repo: string; cfg: Config; 
 
 export function defaultCliDeps(): UpdateCliDeps {
   const cfg = loadConfig();
-  const update = defaultUpdateDeps();
+  const update = defaultUpdateDeps(updateConfig(cfg).runTests);
   return { update, repo: repoDir(), cfg, cycle: { update, repo: repoDir(), notify: (n, banner) => postUpdateNote(cfg, n, banner) } };
 }
 
@@ -61,27 +61,28 @@ export async function runUpdate(args: string[], io: UpdateIo = defaultIo(), deps
     return 1;
   }
   try {
-    const st = await checkUpdate(deps.repo, deps.update);
-    for (const l of reportLines(st, deps.cfg, deps.update.now())) io.log(l);
-    if (st.error) return 1;
-    if (args.includes('--check')) return 0;
-    if (st.behind === 0) return 0;
-    if (st.blocked) {
-      io.err("sb update refused: can't update: " + st.blocked);
-      return 1;
-    }
     const yes = args.includes('--yes') || args.includes('-y');
-    if (!yes) {
+    // --yes goes straight to the apply: its one git pull fetches, a check first would be a second fetch for nothing
+    if (args.includes('--check') || !yes) {
+      const st = await checkUpdate(deps.repo, deps.update);
+      for (const l of reportLines(st, deps.cfg, deps.update.now())) io.log(l);
+      if (st.error) return 1;
+      if (args.includes('--check')) return 0;
+      if (st.behind === 0) return 0;
+      if (st.blocked) {
+        io.err("sb update refused: can't update: " + st.blocked);
+        return 1;
+      }
       if (!io.interactive) {
         io.err('sb update: not a terminal: --yes applies without asking');
         return 1;
       }
-      if (!(await io.ask('update to origin/main (' + plural(st.behind, 'commit') + '; the tests run before the installed copy changes)?'))) {
+      if (!(await io.ask('update to origin/main (' + plural(st.behind, 'commit') + ')?'))) {
         io.log('nothing changed');
         return 0;
       }
     }
-    io.log('pulling, running the tests, copying ...');
+    io.log(deps.update.testGate ? 'pulling, running the tests, copying ...' : 'pulling, copying ...');
     // the claim is ours already: applyUpdate does not take it
     const r = await applyUpdate(deps.repo, deps.update, 'manual');
     for (const l of r.lines) io.log(l);

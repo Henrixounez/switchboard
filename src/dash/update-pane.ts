@@ -45,7 +45,7 @@ export function updatePane(at: number, v: UpdateView | undefined, w: number, h: 
   const d = describeUpdate(s, v?.mode ?? 'notify', now);
   const lines: string[] = [' ' + c('1', 'update') + c('90', '  origin/main → this checkout → the installed copy')];
   if (v?.reload) lines.push(' ' + c('1;32', clipW('⟳ the installed copy was updated under this dashboard: U reloads it (same arguments, the terminal is restored first)', tw)));
-  else if (v?.busy) lines.push(' ' + c('35', clipW('working: pull, tests, copy (the tests take a while) …', tw)));
+  else if (v?.busy) lines.push(' ' + c('35', clipW('working: pull, copy …', tw)));
   else lines.push(' ' + c(d.level === 'warn' ? '33' : '32', clipW(d.text, tw)));
   lines.push('');
   const subjects = (s?.subjects ?? []).map((x) => sanitize(x).replace(/\s+/g, ' '));
@@ -58,7 +58,7 @@ export function updatePane(at: number, v: UpdateView | undefined, w: number, h: 
   } else lines.push(' ' + c('90', s ? 'no incoming commits' : 'nothing checked yet'));
   lines.push('');
   const refusal = s && s.behind > 0 ? applyRefusal({ ...v!, busy: false }) : null;
-  if (s && s.behind > 0) lines.push(' ' + (refusal ? c('33', clipW(refusal, tw)) : c('32', clipW('safe: fast-forward pull, the test suite, then the copy (a red suite leaves the installed copy alone)', tw))));
+  if (s && s.behind > 0) lines.push(' ' + (refusal ? c('33', clipW(refusal, tw)) : c('32', clipW('safe: fast-forward pull, then the copy', tw))));
   if (s?.lastApply) lines.push(' ' + c('90', clipW('last update ' + agoText(s.lastApply.at, now) + ' (' + s.lastApply.by + '): ' + s.lastApply.message, tw)));
   const keys = v?.reload ? 'U reload · esc close' : s && s.behind > 0 && !refusal ? 'U / y update now · c check now · ↑↓ scroll · esc close' : 'c check now · ↑↓ scroll · esc close';
   while (lines.length < h - 1) lines.push('');

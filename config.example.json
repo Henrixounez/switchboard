@@ -86,7 +86,8 @@
   },
   "update": {
     "mode": "notify",
-    "everyHours": 6
+    "everyHours": 6,
+    "runTests": false
   },
   "summaries": false,
   "autoName": true,

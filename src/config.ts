@@ -81,16 +81,19 @@ export interface UpdateConfig {
   mode: 'off' | 'notify' | 'auto';
   /** The watcher and the dashboard check at most this often. */
   everyHours: number;
+  /** Run the whole test suite before copying an update to the installed copy (10 to 25 s). Off: pull, then copy. */
+  runTests: boolean;
 }
 
-export const DEFAULT_UPDATE: UpdateConfig = { mode: 'notify', everyHours: 6 };
+export const DEFAULT_UPDATE: UpdateConfig = { mode: 'notify', everyHours: 6, runTests: false };
 
 /** The update settings in effect: an unknown mode or a bad interval falls back to the default. */
 export function updateConfig(cfg: { update?: Partial<UpdateConfig> } | undefined): UpdateConfig {
   const u = cfg?.update;
   const mode = u?.mode === 'off' || u?.mode === 'notify' || u?.mode === 'auto' ? u.mode : DEFAULT_UPDATE.mode;
   const everyHours = typeof u?.everyHours === 'number' && Number.isFinite(u.everyHours) && u.everyHours > 0 ? u.everyHours : DEFAULT_UPDATE.everyHours;
-  return { mode, everyHours };
+  const runTests = typeof u?.runTests === 'boolean' ? u.runTests : DEFAULT_UPDATE.runTests;
+  return { mode, everyHours, runTests };
 }
 
 /** Sound names: a macOS system sound (/System/Library/Sounds) or one of ~/Library/Sounds (.aiff, .wav, .m4a, .caf). Names only, never a path. */
