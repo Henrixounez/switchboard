@@ -257,7 +257,23 @@ test('lead time data: milestones come from the ledger, the watcher events, merge
   assert.equal(m.at.prod, at(15), 'the project path is case-insensitive, and another project does not count');
 });
 
-test('lead time view: split by project, then by the release each MR rode out in (staging △ and production ▲ blocks, version and date)', () => {
+test('lead time calendar view: the x-axis is the clock (an older MR starts further left), releases are ▲ marks on a lane with a guide down the rows, the rows name their release', () => {
+  const rel = { at: at(14), version: 'v2.0.0', sha: 'abc' };
+  const early = { ...full({ opened: at(9), green: at(9, 30), merged: at(10), staging: at(11), prod: at(14) }), key: 'g/p!1', iid: 1, title: 'early', rel: { staging: null, prod: rel } };
+  const late = { ...full({ opened: at(13), green: at(13, 30), merged: at(14, 30) }), key: 'g/p!2', iid: 2, title: 'late', rel: { staging: null, prod: null } };
+  const old = { ...full({ opened: at(7), green: at(7, 20), merged: at(7, 40), staging: at(7, 50), prod: at(8) }), key: 'g/p!3', iid: 3, title: 'old', rel: { staging: null, prod: { at: at(8), version: 'v1.0.0', sha: 'old' } } };
+  const out = leadtimeView({ mrs: [late, early, old], recorded: 5, now: NOW }, opts({ w: 130, days: 1 }));
+  const text = out.lines.join('\n');
+  const row = (t: string) => out.lines.find((l) => l.includes(t))!;
+  assert.ok(row('early').indexOf('▒') < row('late').indexOf('▒'), 'the older MR starts further left');
+  assert.match(row('early'), /▲v2\.0\.0/, 'the row names its release');
+  const lane = out.lines.find((l) => l.includes('▲v2.0.0') && !l.includes('!'))!;
+  assert.equal(lane.lastIndexOf('▲'), row('old').indexOf('┊'), 'a lane of release marks, a guide runs down from the latest one');
+  assert.match(text, /\bnow\b/, 'the ruler ends at now');
+  assert.ok(widths(out.lines) <= 130, 'fits');
+});
+
+test('lead time proportional view (m): split by project, then by the release each MR rode out in (staging △ and production ▲ blocks, version and date)', () => {
   const rel = (v: string | null, h: number) => ({ at: at(h), version: v, sha: v ? 'sha-' + v : null });
   const mk = (project: string, iid: number, prod: ReturnType<typeof rel> | null, stg: ReturnType<typeof rel> | null, merged: number | null) => ({
     ...full({ opened: at(9), green: at(9, 30), merged, staging: stg?.at ?? null, prod: prod?.at ?? null }), key: project + '!' + iid, project, iid, title: 'mr ' + iid, open: merged === null, rel: { staging: stg, prod },
@@ -269,7 +285,7 @@ test('lead time view: split by project, then by the release each MR rode out in 
     mk('g/api', 9, rel('v1.8.0', 15), rel('v1.7.0', 10), at(10)),
     mk('g/app', 5, rel(null, 17), null, at(16)),
   ];
-  const text = leadtimeView({ mrs, recorded: 5, now: NOW }, opts()).lines.join('\n');
+  const text = leadtimeView({ mrs, recorded: 5, now: NOW }, opts({ mode: 'waiting' })).lines.join('\n');
   const at_ = (re: RegExp) => text.search(re);
   assert.ok(at_(/api\b.*3?\d? merge requests?/) >= 0 && at_(/\bapp\b.*1 merge request/) > at_(/\bapi\b/), 'one block per project');
   assert.match(text, /not on staging yet · 1/);
@@ -319,6 +335,20 @@ function fakeGlab(answers: Record<string, unknown>, asked: string[]): { run: Run
     return key ? { code: 0, stdout: JSON.stringify(answers[key]), stderr: '' } : { code: 1, stdout: '', stderr: 'HTTP 404' };
   } };
 }
+
+test('lead time: a closed, never-merged MR is read once (state alone), then left out instead of sitting as a pending bar for ever', async () => {
+  const now = Date.now();
+  appendLinks([{ session: 's9', project: 'g/q', iid: 41, source: 'created', at: now - H }]);
+  const asked: string[] = [];
+  const n = await refreshLeadtime({ glab: fakeGlab({ 'g%2Fq/merge_requests/41': { state: 'closed', created_at: '2026-11-27T09:00:00Z', merged_at: null, closed_at: '2026-11-27T09:10:00Z' } }, asked), now, pinned: [], days: 14, maxReads: 9 });
+  assert.equal(n, 1, 'one read: no notes or pipelines for a closed MR');
+  const facts = readCache<{ v: 1; mrs: Record<string, { state: string; complete: boolean }> }>('mrs')!.mrs['g/q!41'];
+  assert.deepEqual([facts.state, facts.complete], ['closed', true]);
+  const d = leadtimeData({ now, days: 7, events: [], links: foldLinks([{ session: 's9', project: 'g/q', iid: 41, source: 'created', at: now - H }]), fleet: [], merged: {}, fleetEvents: [], facts: { 'g/q!41': { fetchedAt: now, openedAt: now - H, mergedAt: null, firstGreenAt: null, reviewAt: null, approvedAt: null, state: 'closed', complete: true } }, deploys: [] });
+  assert.equal(d.mrs.length, 0, 'closed: no bar');
+  const open = leadtimeData({ now, days: 7, events: [], links: foldLinks([{ session: 's9', project: 'g/q', iid: 41, source: 'created', at: now - H }]), fleet: [], merged: {}, fleetEvents: [], facts: {}, deploys: [] });
+  assert.equal(open.mrs.length, 1, 'state unknown: still drawn');
+});
 
 test('lead time refresh: per MR the MR, its notes and its pipelines, inside the budget, cached; complete MRs are not read again; a failed read keeps the cache', async () => {
   appendLinks([{ session: 's1', project: 'g/p', iid: 7, source: 'created', at: Date.now() - H }, { session: 's1', project: 'g/p', iid: 8, source: 'created', at: Date.now() - 2 * H }]);

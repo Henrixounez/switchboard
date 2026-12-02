@@ -15,7 +15,7 @@ import { readBeyond, readMerged, type MergedEntry } from '../gitlab/lot3-cache.t
 import type { FleetEvent, Mr } from '../gitlab/types.ts';
 import type { ReportEvent } from '../cost/report.ts';
 import { clipW, padW } from '../dash/text.ts';
-import { DAY_MS, fmtSpan, heading, hhmm, median, notEnough } from './charts.ts';
+import { DAY_MS, addDays, dayStart, fmtSpan, heading, hhmm, median, notEnough } from './charts.ts';
 import { readEventsCached, recordedDays } from './events.ts';
 import { readCache, writeCache } from './store.ts';
 import type { ReadDeps, RefreshCtx, ViewOpts, ViewOut } from './types.ts';
@@ -90,6 +90,8 @@ export function leadtimeData(i: {
   for (const [key, k] of keys) {
     const evs = (evBy.get(key) ?? []).sort((a, b) => a.at - b.at);
     const f = i.facts[key];
+    // closed without merging (a throwaway draft): there is no lead time to draw, and it would sit as "pending" for ever
+    if (f?.state === 'closed' && f.mergedAt === null && !merged.has(key)) continue;
     const owner = i.links.owner.get(key) ?? null;
     const createdLink = owner && owner.source === 'created' ? owner.at : null;
     const opened = minOf([createdLink, evs.find((e) => e.type === 'mr-opened')?.at ?? null, f?.openedAt ?? null]);
@@ -205,7 +207,8 @@ export function readLeadtime(d: ReadDeps): LeadtimeData {
 
 /* ---------- renderer ---------- */
 
-export function leadtimeView(d: LeadtimeData, o: ViewOpts): ViewOut {
+/** The proportional view (m): every bar from 0, as long as its MR's whole lead time, grouped by project and release. */
+export function leadtimeFlow(d: LeadtimeData, o: ViewOpts): ViewOut {
   const legend = (Object.keys(SEG_NAME) as Array<Exclude<Ms, 'start'>>).map((k) => o.c(SEG_GLYPH[k].code, SEG_GLYPH[k].g.repeat(2)) + ' ' + SEG_NAME[k]).join('  ') + o.c('90', '  · dim = still pending');
   if (!d.mrs.length) return { lines: [' ' + o.c('90', notEnough(d.recorded, 'a lead-time flow') + ' · no merge request of mine in the last ' + o.days + ' days')], legend };
   const rows = d.mrs.slice(0, Math.max(5, Math.min(30, o.h - 6)));
@@ -250,16 +253,109 @@ export function leadtimeView(d: LeadtimeData, o: ViewOpts): ViewOut {
   }
   if (d.mrs.length > rows.length) lines.push(o.c('90', '   … ' + (d.mrs.length - rows.length) + ' older'));
   lines.push('');
+  lines.push(...medianLines(d, projects.length > 1, o));
+  return { lines, legend };
+}
+
+/** The footer: per project the median of each stretch and where the time is lost (the project named when there are several). */
+function medianLines(d: LeadtimeData, multi: boolean, o: ViewOpts): string[] {
+  const out: string[] = [];
   for (const p of [...new Set(d.mrs.map((m) => m.project))]) {
     const med = segmentMedians(d.mrs.filter((m) => m.project === p), d.now);
     if (!med.length) continue;
-    const who = projects.length > 1 ? o.c('1', shortProject(p)) + '  ' : '';
-    lines.push(' median  ' + who + med.map((x) => o.c(SEG_GLYPH[x.ms].code, SEG_GLYPH[x.ms].g) + ' ' + SEG_NAME[x.ms] + ' ' + fmtSpan(x.median)).join('   '));
+    const who = multi ? o.c('1', shortProject(p)) + '  ' : '';
+    out.push(' median  ' + who + med.map((x) => o.c(SEG_GLYPH[x.ms].code, SEG_GLYPH[x.ms].g) + ' ' + SEG_NAME[x.ms] + ' ' + fmtSpan(x.median)).join('   '));
     const lost = [...med].filter((x) => x.ms !== 'opened').sort((a, b) => b.median - a.median)[0];
-    if (lost) lines.push(' most time lost in: ' + o.c('1', SEG_NAME[lost.ms]) + ' ' + fmtSpan(lost.median) + o.c('90', '  (median over ' + lost.n + ' merge request' + (lost.n === 1 ? '' : 's') + (projects.length > 1 ? ', ' + shortProject(p) : '') + ')'));
+    if (lost) out.push(' most time lost in: ' + o.c('1', SEG_NAME[lost.ms]) + ' ' + fmtSpan(lost.median) + o.c('90', '  (median over ' + lost.n + ' merge request' + (lost.n === 1 ? '' : 's') + (multi ? ', ' + shortProject(p) : '') + ')'));
   }
+  return out;
+}
+
+/**
+ * The calendar view (default): the x-axis is real time, from `days` ago on the left to now on the right, so a row shows WHEN an MR
+ * lived and rows line up with each other. Each stretch keeps at least one cell (on a week a 20-minute CI is under a cell: the bar
+ * then drifts a few cells right of the clock rather than lose a stage). A project's lane of ▲ marks its production releases at the
+ * moment they went out, a dotted guide from each runs down the rows below it, and the column after the bar names the release the MR rode.
+ */
+export function leadtimeCalendar(d: LeadtimeData, o: ViewOpts): ViewOut {
+  const legend = (Object.keys(SEG_NAME) as Array<Exclude<Ms, 'start'>>).map((k) => o.c(SEG_GLYPH[k].code, SEG_GLYPH[k].g.repeat(2)) + ' ' + SEG_NAME[k]).join('  ') + o.c('90', '  · dim = pending · ▲ release · m view');
+  if (!d.mrs.length) return { lines: [' ' + o.c('90', notEnough(d.recorded, 'a lead-time flow') + ' · no merge request of mine in the last ' + o.days + ' days')], legend };
+  const rows = d.mrs.slice(0, Math.max(5, Math.min(30, o.h - 6)));
+  const idW = 6;
+  const titleW = Math.max(14, Math.min(36, Math.floor(o.w * 0.22)));
+  const relW = 11;
+  const barW = Math.max(20, o.w - 1 - idW - titleW - 2 - relW - 7 - 1);
+  const t0 = d.now - o.days * DAY_MS;
+  const x = (t: number) => Math.max(0, Math.min(barW - 1, Math.floor(((t - t0) / (d.now - t0)) * barW)));
+  const indent = ' '.repeat(1 + idW + titleW + 2);
+  const lines: string[] = [heading('last ' + o.days + ' days · ' + d.mrs.length + ' merge request' + (d.mrs.length === 1 ? '' : 's'), o.w - 1, o.c)];
+
+  // ruler: a label under each day (each Monday when a day is under 7 cells), ticks at midnights, "now" at the right edge
+  const labels: string[] = new Array(barW).fill(' ');
+  const ticks: string[] = new Array(barW).fill('─');
+  const perDay = barW / o.days;
+  const put = (at: number, text: string) => { if (at + text.length <= barW && labels.slice(at, at + text.length + 1).every((ch) => ch === ' ')) text.split('').forEach((ch, k) => { labels[at + k] = ch; }); };
+  for (let day = dayStart(t0); day <= d.now; day = addDays(day, 1)) {
+    if (day < t0) continue;
+    ticks[x(day)] = '┬';
+    const wd = new Date(day).toLocaleDateString('en-GB', { weekday: 'short' });
+    if (perDay >= 7) put(x(day), wd);
+    else if (wd === 'Mon') put(x(day), wd + ' ' + new Date(day).getDate());
+  }
+  const nowAt = barW - 3;
+  if (labels.slice(nowAt - 1).every((ch) => ch === ' ')) 'now'.split('').forEach((ch, k) => { labels[nowAt + k] = ch; });
+  lines.push(indent + o.c('90', labels.join('')));
+  lines.push(indent + o.c('90', ticks.join('')));
+
+  const paint = (cells: Array<{ ch: string; code: string }>): string => {
+    let out = '';
+    for (let k = 0; k < cells.length;) { let e = k; while (e < cells.length && cells[e].code === cells[k].code) e++; out += cells[k].code ? o.c(cells[k].code, cells.slice(k, e).map((c) => c.ch).join('')) : cells.slice(k, e).map((c) => c.ch).join(''); k = e; }
+    return out;
+  };
+  const projects = [...new Set(rows.map((m) => m.project))];
+  for (const p of projects) {
+    const mine = rows.filter((m) => m.project === p);
+    // this project's production releases (all of its merge requests, not just the rows shown), one per commit
+    const rels = new Map<string, Rel>();
+    for (const m of d.mrs) if (m.project === p && m.rel?.prod) { const r = m.rel.prod; rels.set(r.sha ?? r.version ?? String(r.at), r); }
+    const releases = [...rels.values()].filter((r) => r.at >= t0).sort((a, b) => a.at - b.at);
+    lines.push('');
+    lines.push(' ' + o.c('1', shortProject(p)) + o.c('90', '  ' + mine.length + ' merge request' + (mine.length === 1 ? '' : 's') + (releases.length ? ' · ' + releases.length + ' release' + (releases.length === 1 ? '' : 's') : '')));
+    const lane: Array<{ ch: string; code: string }> = Array.from({ length: barW }, () => ({ ch: ' ', code: '' }));
+    releases.forEach((r, k) => {
+      const at = x(r.at);
+      const next = k + 1 < releases.length ? x(releases[k + 1].at) : barW + 1;
+      const name = r.version ?? (r.sha ? r.sha.slice(0, 8) : '');
+      lane[at] = { ch: '▲', code: SEG_GLYPH.prod.code };
+      if (name && at + 1 + name.length < next && at + 1 + name.length <= barW) name.split('').forEach((ch, j) => { lane[at + 1 + j] = { ch, code: '90' }; });
+    });
+    lines.push(indent + paint(lane));
+    const guides = new Set(releases.map((r) => x(r.at)));
+    for (const m of mine) {
+      const cells: Array<{ ch: string; code: string }> = Array.from({ length: barW }, (_, k) => (guides.has(k) ? { ch: '┊', code: '90' } : { ch: ' ', code: '' }));
+      const segs = segments(m, d.now);
+      let cur = segs.length ? x(segs[0].from) : 0;
+      for (const sg of segs) {
+        const end = Math.min(barW, Math.max(cur + 1, x(sg.to) + (sg.pending ? 1 : 0)));
+        const g = SEG_GLYPH[sg.ms];
+        for (let k = cur; k < end; k++) cells[k] = { ch: g.g, code: sg.pending ? '90' : g.code };
+        cur = end;
+      }
+      if (segs.length && segs[0].from < t0) cells[0] = { ch: '‹', code: '90' };
+      const r = m.rel?.prod ?? m.rel?.staging ?? null;
+      const rel = r ? (m.rel?.prod ? '▲' : '△') + (r.version ?? (r.sha ? r.sha.slice(0, 8) : '')) : '';
+      const relCell = padW(rel ? o.c(m.rel?.prod ? SEG_GLYPH.prod.code : SEG_GLYPH.staging.code, clipW(rel, relW - 1)) : '', relW);
+      lines.push(' ' + padW('!' + m.iid, idW) + padW(clipW(m.title, titleW), titleW) + '  ' + paint(cells) + ' ' + relCell + padW(o.c(m.open ? '33' : '90', fmtSpan(total(segs))), 6, true));
+    }
+  }
+  if (d.mrs.length > rows.length) lines.push(o.c('90', '   … ' + (d.mrs.length - rows.length) + ' older'));
+  lines.push('');
+  lines.push(...medianLines(d, projects.length > 1, o));
   return { lines, legend };
 }
+
+/** 'working' (the default) is the calendar, 'waiting' (m) the proportional view. */
+export const leadtimeView = (d: LeadtimeData, o: ViewOpts): ViewOut => (o.mode === 'waiting' ? leadtimeFlow(d, o) : leadtimeCalendar(d, o));
 
 /** "Tue 01 Dec 14:20", local time. */
 const fmtWhen = (t: number): string => new Date(t).toLocaleDateString('en-GB', { weekday: 'short', day: '2-digit', month: 'short' }) + ' ' + hhmm(t);
@@ -316,14 +412,32 @@ export async function refreshLeadtime(c: RefreshCtx): Promise<number> {
   const todo = [...cand.entries()].filter(([k]) => !facts[k]?.complete).sort((a, b) => b[1].at - a[1].at);
   let reads = 0;
   const left = () => c.maxReads - reads;
+  const seen = new Set<string>();
+  // first, one read for every MR nobody has looked at: its state alone settles the ones that never merged (a closed throwaway draft is not a lead time),
+  // and the merge time fixes one the watcher never saw merge; the notes and pipelines (two reads each) come after, newest first
   for (const [key, m] of todo) {
-    if (left() < 1) break;
-    const base = '/projects/'.slice(1) + enc(m.project) + '/merge_requests/' + m.iid;
-    const mr = await glabRest(base, c.glab);
+    if (facts[key] || left() < 1) continue;
+    const mr = await glabRest('projects/' + enc(m.project) + '/merge_requests/' + m.iid, c.glab);
     reads++;
     if (mr.status !== 'ok' || !mr.body || typeof mr.body !== 'object') { if (mr.status === 'auth' || mr.status === 'rate-limited') break; continue; }
     const b = mr.body as Record<string, unknown>;
-    const f: MrFacts = { ...(facts[key] ?? { fetchedAt: c.now, openedAt: null, mergedAt: null, firstGreenAt: null, reviewAt: null, approvedAt: null, state: 'opened', complete: false }), fetchedAt: c.now, openedAt: ts(b.created_at), mergedAt: ts(b.merged_at), state: String(b.state ?? 'opened') };
+    const state = String(b.state ?? 'opened');
+    facts[key] = { fetchedAt: c.now, openedAt: ts(b.created_at), mergedAt: ts(b.merged_at), firstGreenAt: null, reviewAt: null, approvedAt: null, state, complete: state === 'closed' };
+    seen.add(key);
+  }
+  for (const [key, m] of todo) {
+    if (left() < 1) break;
+    if (facts[key]?.complete) continue;
+    const base = '/projects/'.slice(1) + enc(m.project) + '/merge_requests/' + m.iid;
+    let f: MrFacts;
+    if (seen.has(key)) f = facts[key]; // the first pass just read the MR itself
+    else {
+      const mr = await glabRest(base, c.glab);
+      reads++;
+      if (mr.status !== 'ok' || !mr.body || typeof mr.body !== 'object') { if (mr.status === 'auth' || mr.status === 'rate-limited') break; continue; }
+      const b = mr.body as Record<string, unknown>;
+      f = { ...(facts[key] ?? { fetchedAt: c.now, openedAt: null, mergedAt: null, firstGreenAt: null, reviewAt: null, approvedAt: null, state: 'opened', complete: false }), fetchedAt: c.now, openedAt: ts(b.created_at), mergedAt: ts(b.merged_at), state: String(b.state ?? 'opened') };
+    }
     let notesOk = false;
     let pipesOk = false;
     if (left() >= 1) {

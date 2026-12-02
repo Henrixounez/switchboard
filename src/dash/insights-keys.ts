@@ -18,7 +18,7 @@ export function toInsights(ui: UiState, from: Tab): UiState {
 
 const back = (ui: UiState): UiState => ({ ...ui, tab: ui.insightsFrom && ui.insightsFrom !== 'insights' ? ui.insightsFrom : 'agents', focus: 'list' });
 
-export const INSIGHTS_HELP = 'Insights: ←→ or [ ] view · + / − period · m heatmap / burn mode · ↑↓ scroll (swimlanes: pick a session, burn: a window) · I or esc back';
+export const INSIGHTS_HELP = 'Insights: ←→ or [ ] view · + / − period · m heatmap / burn / lead-time mode · ↑↓ scroll (swimlanes: pick a session, burn: a window) · I or esc back';
 
 export function insightsKey(ui: UiState, key: Key, ctx: DashCtx, now: number, reduce: Reduce): Reduced | null {
   const iu: InsightsUi = ui.insights ?? INSIGHTS_DEFAULT;
@@ -61,7 +61,7 @@ export function insightsKey(ui: UiState, key: Key, ctx: DashCtx, now: number, re
       if (ch === 'k') return move(-1);
       if (ch === '+' || ch === '=') return period(1);
       if (ch === '-' || ch === '_' || ch === '−') return period(-1);
-      if (ch === 'm') return iu.view === 'heatmap' || iu.view === 'burn' ? set({ mode: iu.mode === 'working' ? 'waiting' : 'working' }) : { ui: { ...ui, flash: 'm flips the heatmap (working / waiting) and the burn (tokens / cost)' }, action: null };
+      if (ch === 'm') return iu.view === 'heatmap' || iu.view === 'burn' || iu.view === 'leadtime' ? set({ mode: iu.mode === 'working' ? 'waiting' : 'working' }) : { ui: { ...ui, flash: 'm flips the heatmap (working / waiting), the burn (tokens / cost) and the lead time (calendar / proportional)' }, action: null };
       if (ch === ' ') {
         // the next thing that needs you is on another tab: go there as space would from it
         const r = reduce({ ...ui, tab: ui.insightsFrom && ui.insightsFrom !== 'insights' ? ui.insightsFrom : 'agents' }, key, ctx, now);
