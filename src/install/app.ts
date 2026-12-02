@@ -204,9 +204,10 @@ export function readVersionStamp(root: string): { sha: string | null; mtimeMs: n
   }
 }
 
-/** sb self-update [--force] [--dry-run]: tests first (a red suite refuses unless --force), then rsync repo -> installed copy, then say what changed. */
+/** sb self-update [--tests] [--force] [--dry-run]: rsync repo -> installed copy, then say what changed. With --tests the suite runs first (a red one refuses unless --force). */
 export function selfUpdate(args: string[], log: (s: string) => void, err: (s: string) => void, deps: SelfUpdateDeps = defaultSelfUpdateDeps, repo: string = repoDir(), dest: string = appDir()): number {
   const force = args.includes('--force');
+  const tests = args.includes('--tests');
   const dry = args.includes('--dry-run');
   const refusal = destRefusal(repo, dest);
   if (refusal) {
@@ -217,7 +218,7 @@ export function selfUpdate(args: string[], log: (s: string) => void, err: (s: st
     err('sb self-update refused: ' + repo + ' is not a switchboard checkout');
     return 1;
   }
-  if (!dry) {
+  if (!dry && tests) {
     log('running the tests in ' + repo + ' ...');
     const t = deps.runTests(repo);
     if (t.code !== 0) {
