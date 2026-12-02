@@ -322,13 +322,16 @@ export function leadtimeCalendar(d: LeadtimeData, o: ViewOpts): ViewOut {
     lines.push('');
     lines.push(' ' + o.c('1', shortProject(p)) + o.c('90', '  ' + mine.length + ' merge request' + (mine.length === 1 ? '' : 's') + (releases.length ? ' · ' + releases.length + ' release' + (releases.length === 1 ? '' : 's') : '')));
     const lane: Array<{ ch: string; code: string }> = Array.from({ length: barW }, () => ({ ch: ' ', code: '' }));
-    releases.forEach((r, k) => {
-      const at = x(r.at);
-      const next = k + 1 < releases.length ? x(releases[k + 1].at) : barW + 1;
+    for (const r of releases) lane[x(r.at)] = { ch: '▲', code: SEG_GLYPH.prod.code };
+    // a name goes right of its mark, else left of it (the newest release sits at the right edge), else only the mark shows; never over another mark or name
+    const free = (from: number, to: number) => from >= 0 && to <= barW && lane.slice(from, to).every((cell) => cell.ch === ' ');
+    for (const r of [...releases].reverse()) {
       const name = r.version ?? (r.sha ? r.sha.slice(0, 8) : '');
-      lane[at] = { ch: '▲', code: SEG_GLYPH.prod.code };
-      if (name && at + 1 + name.length < next && at + 1 + name.length <= barW) name.split('').forEach((ch, j) => { lane[at + 1 + j] = { ch, code: '90' }; });
-    });
+      const at = x(r.at);
+      if (!name) continue;
+      const start = free(at + 1, at + 2 + name.length) ? at + 1 : free(at - name.length - 1, at) ? at - name.length : -1;
+      if (start >= 0) name.split('').forEach((ch, j) => { lane[start + j] = { ch, code: '90' }; });
+    }
     lines.push(indent + paint(lane));
     const guides = new Set(releases.map((r) => x(r.at)));
     for (const m of mine) {

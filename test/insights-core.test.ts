@@ -270,6 +270,8 @@ test('lead time calendar view: the x-axis is the clock (an older MR starts furth
   const lane = out.lines.find((l) => l.includes('▲v2.0.0') && !l.includes('!'))!;
   assert.equal(lane.lastIndexOf('▲'), row('old').indexOf('┊'), 'a lane of release marks, a guide runs down from the latest one');
   assert.match(text, /\bnow\b/, 'the ruler ends at now');
+  const edge = leadtimeView({ mrs: [{ ...early, rel: { staging: null, prod: { at: NOW - 1000, version: 'v9.9.9', sha: 'zz' } }, at: { ...early.at, prod: NOW - 1000 } }], recorded: 5, now: NOW }, opts({ w: 130, days: 1 })).lines.join('\n');
+  assert.match(edge, /v9\.9\.9 *▲/, 'a release at the right edge is named to the left of its mark');
   assert.ok(widths(out.lines) <= 130, 'fits');
 });
 
