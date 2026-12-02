@@ -6,7 +6,7 @@
 import type { CiEntry } from '../gitlab/rows.ts';
 import type { MasterFacts, SectionLine } from '../gitlab/lot3.ts';
 import type { JobRun } from '../gitlab/parse.ts';
-import { latestAttempts } from '../gitlab/rules.ts';
+import { latestAttempts, markSuperseded } from '../gitlab/rules.ts';
 import { sanitize } from '../gitlab/sanitize.ts';
 import { failedJobs, fmtDuration, isActive, median, type CiTone } from '../gitlab/session.ts';
 import type { Job, Mr, Pipeline, PipelineNeeds, Stage } from '../gitlab/types.ts';
@@ -449,8 +449,8 @@ export function triageLines(m: GlMr, masterChecked: boolean): TreeLine[] {
 }
 
 /** A child pipeline's REST jobs as stages: the newest attempt of each job, in id order (the order GitLab created them, stage by stage), stages in order of first job. */
-export function childStages(jobs: Job[]): Stage[] {
-  const sorted = latestAttempts(jobs).sort((a, b) => (a.id ?? Infinity) - (b.id ?? Infinity));
+export function childStages(jobs: Job[], keepAttempts = false): Stage[] {
+  const sorted = (keepAttempts ? markSuperseded(jobs).slice() : latestAttempts(jobs)).sort((a, b) => (a.id ?? Infinity) - (b.id ?? Infinity));
   const stages: Stage[] = [];
   for (const j of sorted) {
     let s = stages.find((x) => x.name === j.stage);
@@ -595,7 +595,7 @@ export function mrHead(m: GlMr, d: GlTabData, now: number): TreeLine[] {
 
 /** What the reducer needs of the selected MR's tree: its selectable keys, which are shards, each member's shard, job urls. */
 /** A job the log pane can follow: its REST id (null until the watcher read the pipeline's jobs), project and status. */
-export interface JobRef { id: number | null; projectPath: string; name: string; status: string }
+export interface JobRef { id: number | null; projectPath: string; name: string; status: string; /** "attempt 3" when the job was retried: the log title says which one it reads. */ attempt?: string }
 export interface TreeCtx {
   keys: string[]; shards: string[]; parent: Record<string, string>; initial: string | null; urls: Record<string, string>; mrKey: string;
   /** Stage-column grid (blocks → columns → keys), for the cursor when the detail is drawn as columns (glgraph.ts). */
@@ -639,7 +639,10 @@ export function jobRefs(m: GlMr): Record<string, JobRef> {
   for (const c of p.downstream) {
     const jobs = typeof c.id === 'number' ? m.childJobs?.[c.id] : undefined;
     if (!jobs) continue;
-    for (const j of latestAttempts(jobs)) out['job:' + j.name + '@' + c.id] = { id: j.id, projectPath: c.projectPath, name: j.name, status: j.status };
+    for (const j of latestAttempts(jobs)) {
+      const tries = jobs.filter((x) => x.name === j.name).length;
+      out['job:' + j.name + '@' + c.id] = { id: j.id, projectPath: c.projectPath, name: j.name, status: j.status, ...(tries > 1 ? { attempt: 'attempt ' + tries } : {}) };
+    }
   }
   return out;
 }

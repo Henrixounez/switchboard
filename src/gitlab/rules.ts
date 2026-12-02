@@ -113,6 +113,16 @@ export function latestAttempts(jobs: Job[]): Job[] {
   return jobs.filter((j) => !j.retried && (j.id === null || newest.get(j.name) === j.id));
 }
 
+/**
+ * Every attempt kept, the superseded ones flagged retried (REST gives no flag, see above): the newest id of a name stays live, the
+ * older ones become the history a retried job's cell shows. A job without an id is never flagged.
+ */
+export function markSuperseded(jobs: Job[]): Job[] {
+  const newest = new Map<string, number>();
+  for (const j of jobs) if (j.id !== null) newest.set(j.name, Math.max(newest.get(j.name) ?? -Infinity, j.id));
+  return jobs.map((j) => (!j.retried && j.id !== null && newest.get(j.name) !== j.id ? { ...j, retried: true } : j));
+}
+
 /** Names of the jobs that failed for good: a superseded attempt did not, and a failure the pipeline allows did not turn it red. */
 export function failedJobNames(jobs: Job[]): string[] {
   return [...new Set(latestAttempts(jobs).filter((j) => j.status === 'failed' && !j.allowFailure).map((j) => j.name))].sort();

@@ -5,6 +5,7 @@
  * REST jobs the release watcher already read for its master / tag pipeline (PipeSnap.jobs), the needs the one GraphQL read the
  * watcher makes per such pipeline (needs/<pipeline id>.json).
  */
+import { markSuperseded } from '../gitlab/rules.ts';
 import type { PipeSnap } from '../gitlab/release-watch.ts';
 import type { ReleaseLane } from '../gitlab/release.ts';
 import type { RetryTarget } from '../gitlab/retry.ts';
@@ -41,8 +42,8 @@ const stageStatus = (jobs: Job[]): Stage['status'] => {
  * the jobs were not read yet.
  */
 export function snapPipeline(snap: PipeSnap, needs?: PipelineNeeds | null): Pipeline | null {
-  const jobs = snap.jobs;
-  if (!jobs?.length) return null;
+  if (!snap.jobs?.length) return null;
+  const jobs = markSuperseded(snap.jobs); // every attempt stays: the live ones draw, the superseded ones are the retry history
   const by = new Map<string, Job[]>();
   for (const j of [...jobs].sort((a, b) => (a.id ?? 0) - (b.id ?? 0))) by.set(j.stage, [...(by.get(j.stage) ?? []), j]);
   let stages: Stage[] = [...by].map(([name, js]) => ({ name, status: stageStatus(js), jobs: js }));
@@ -91,10 +92,12 @@ export function laneGraphRefs(v: LanePipeSource, lp: LanePipe): { jobs: Record<s
   const jobs: Record<string, JobRef> = {};
   const urls: Record<string, string> = {};
   const retry: Record<string, { target: RetryTarget; verdict: string }> = {};
-  const live = lp.pipeline.stages.flatMap((s) => s.jobs).filter((j) => !j.retried);
+  const all = lp.pipeline.stages.flatMap((s) => s.jobs);
+  const live = all.filter((j) => !j.retried);
   for (const j of live) {
     const key = 'job:' + j.name;
-    jobs[key] = { id: j.id, projectPath: v.project, name: j.name, status: j.status };
+    const tries = all.filter((x) => x.name === j.name).length;
+    jobs[key] = { id: j.id, projectPath: v.project, name: j.name, status: j.status, ...(tries > 1 ? { attempt: 'attempt ' + tries } : {}) };
     if (j.webUrl) urls[key] = j.webUrl;
     if (j.status === 'failed') {
       retry[key] = {

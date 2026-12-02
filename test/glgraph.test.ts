@@ -13,7 +13,8 @@ import { glItems, type GlMr, type GlTabData } from '../src/dash/gltab.ts';
 import type { LogData } from '../src/dash/logpane.ts';
 import { stripSgr, visibleWidth } from '../src/dash/text.ts';
 import { fmtDuration, median } from '../src/gitlab/session.ts';
-import type { Mr } from '../src/gitlab/types.ts';
+import { markSuperseded } from '../src/gitlab/rules.ts';
+import type { Job, Mr } from '../src/gitlab/types.ts';
 
 // Stage columns, dependency dimming, progress cells and the log pane of the GitLab tab (owner request 2026-11-27), on the
 // real-shaped pipeline of glgraph-fixture.ts (the recorded lokki-caisse needs, one e2e shard red, e2e still running).
@@ -326,4 +327,22 @@ test('GitLab list by project: heading, its master line first, then its MRs red �
   assert.deepEqual(shown, ['# lokki-caisse', 'lokki-caisse master ✓ ✗', '  deploys: prod ✓', '!227', '!228', '!229', '!230', '# LokkiApp', 'LokkiApp master ✓', '# OTHER', 'snoozed: !12']);
   assert.match(mrRowLine(train, false, 90, plain, { now: NOW }), /train 2 {2}lint/);
   assert.doesNotMatch(mrRowLine(run, false, 90, plain, { now: NOW }), /train/);
+});
+
+test('retried shards: only the newest attempt of each shard counts (dots, 4/6 ↻3), the expanded member shows its chain, a superseded red no longer turns the shard red', () => {
+  const p = caissePipeline();
+  const e2eStage = p.stages.find((s) => s.name === 'test:e2e')!;
+  const at = (n: string) => e2eStage.jobs.find((j) => j.name === n)!;
+  const again = (n: string, id: number, status: Job['status']): Job => ({ ...at(n), id, status, retried: false });
+  // REST gives no retried flag: 3/6 failed, then passed; 5/6 failed twice, now running (what markSuperseded sets on the older ones)
+  const extra = [again('test:e2e 3/6', 14_000_000_001, 'success'), { ...again('test:e2e 5/6', 14_000_000_002, 'failed') }, again('test:e2e 5/6', 14_000_000_003, 'running')];
+  e2eStage.jobs = markSuperseded([...e2eStage.jobs, ...extra]);
+  const m = caisseGl({ mr: caisseMr(p) });
+  const d = glData([m]);
+  const col = (open: string[]) => graphBlocks(d.mrs[0], d, open, NOW)[0].columns.find((c) => c.stage === 'test:e2e')!;
+  const shard = col([]).cells.find((c) => c.key === 'shard:test:e2e')!;
+  assert.deepEqual([shard.glyph, shard.dots, shard.right, shard.names.length], ['●', '●●●●▸▸', '4/6 ↻3', 6], 'six shards, latest attempt each; the old red no longer decides the glyph');
+  const members = col([CAISSE + '!227 shard:test:e2e']).cells.filter((c) => c.member);
+  assert.deepEqual(members.map((c) => c.name), ['1/6', '2/6', '3/6 ✗→✓', '4/6', '5/6 ●→✗→●', '6/6']);
+  assert.equal(col([]).count, 11);
 });

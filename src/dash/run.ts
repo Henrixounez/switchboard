@@ -522,7 +522,7 @@ export async function renderOnce(adapter: TerminalAdapter, opts: { cols: number;
     if (key) ui = { ...ui, focus: 'detail', glTree: key };
     const ref = key ? ctx.tree.jobs?.[key] : undefined;
     if (g.log && ref && ref.id !== null) {
-      ui = { ...ui, glLog: { key: key!, jobId: ref.id, projectPath: ref.projectPath, label: ref.name, follow: ref.status === 'running', top: null, focus: true, search: null } };
+      ui = { ...ui, glLog: { key: key!, jobId: ref.id, projectPath: ref.projectPath, label: ref.name + (ref.attempt ? ' · ' + ref.attempt : ''), follow: ref.status === 'running', top: null, focus: true, search: null } };
       glLog = typeof g.log === 'object' ? g.log : await readLogOnce(ui.glLog!);
     }
     ({ av, ctx, glItems } = buildFrame(col.rows, col.gitlab, ui, now, null, col.glTab, col.resume));

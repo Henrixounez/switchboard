@@ -10,6 +10,7 @@ import type { JobRun } from '../gitlab/parse.ts';
 import { sanitize } from '../gitlab/sanitize.ts';
 import { fmtDuration, type CiTone } from '../gitlab/session.ts';
 import type { Job, Pipeline, PipelineNeeds, Stage } from '../gitlab/types.ts';
+import { markSuperseded } from '../gitlab/rules.ts';
 import { childStages, collapseShards, DONE, DOT, jobGlyph, jobSeconds, jobTone, shardOf, type GlMr, type GlTabData } from './gltab.ts';
 import { clipW, padW, strWidth, truncateVisible } from './text.ts';
 import { isTestJob } from './shardcounts.ts';
@@ -72,14 +73,28 @@ export function progressCell(j: Pick<Job, 'name' | 'status' | 'startedAt'>, runs
 
 const clean = (s: string) => sanitize(s).replace(/\s+/g, ' ').trim();
 
-function jobCell(j: Job, key: string, runs: JobRun[] | null, now: number, tp?: GlTabData['testProgress']): GCell {
+/** The earlier attempts of each job name, oldest first (the jobs a retry superseded, flagged retried). */
+function priorAttempts(jobs: Job[]): Map<string, Job[]> {
+  const out = new Map<string, Job[]>();
+  for (const j of jobs) if (j.retried) out.set(j.name, [...(out.get(j.name) ?? []), j]);
+  for (const l of out.values()) l.sort((a, b) => (a.id ?? 0) - (b.id ?? 0));
+  return out;
+}
+
+/** "✗→✗→●": the glyph of every attempt, oldest first, the last one the live job (only the last 4 when there are more). */
+export function attemptChain(prior: Job[], live: Job): string {
+  const g = [...prior, live].map(jobGlyph);
+  return g.length > 4 ? '…→' + g.slice(-4).join('→') : g.join('→');
+}
+
+function jobCell(j: Job, key: string, runs: JobRun[] | null, now: number, tp?: GlTabData['testProgress'], prior: Job[] = []): GCell {
   const count = j.status === 'running' && typeof j.id === 'number' ? tp?.(j.id) ?? null : null;
   let prog = progressCell(j, runs, now, count);
   // a running test job whose count is not read yet: the time-based % is only a stand-in, drawn grey until the count arrives
   if (prog && tp && !count && prog.tone === 'wait' && isTestJob(j.name)) prog = { ...prog, tone: 'none' };
   const secs = jobSeconds(j, now);
   const right = prog ? prog.text : j.status === 'manual' ? 'manual' : j.status === 'skipped' ? 'skipped' : secs !== null ? fmtDuration(secs) : j.status;
-  return { key, glyph: jobGlyph(j), name: clean(j.name), right, rightTone: prog?.tone, tone: jobTone(j), names: [j.name] };
+  return { key, glyph: jobGlyph(j), name: clean(j.name), right: right + (prior.length ? ' ↻' + prior.length : ''), rightTone: prog?.tone, tone: jobTone(j), names: [j.name] };
 }
 
 /** One pipeline's stages as columns (retried attempts left out, empty stages skipped). */
@@ -88,17 +103,22 @@ function columns(stages: Stage[], sfx: string, mrKey: string, open: readonly str
   for (const s of stages) {
     const jobs = s.jobs.filter((j) => !j.retried);
     if (!jobs.length) continue;
+    const prior = priorAttempts(s.jobs);
     const cells: GCell[] = [];
     for (const x of collapseShards(jobs)) {
-      if (!('base' in x)) { cells.push(jobCell(x, 'job:' + x.name + sfx, runs, now, tp)); continue; }
+      if (!('base' in x)) { cells.push(jobCell(x, 'job:' + x.name + sfx, runs, now, tp, prior.get(x.name))); continue; }
       const key = 'shard:' + x.base + sfx;
       const bad = x.jobs.some((j) => j.status === 'failed' && !j.allowFailure);
       const glyph = bad ? '✗' : x.jobs.every((j) => j.status === 'success') ? '✓' : x.jobs.some((j) => j.status === 'running') ? '●' : '○';
       const fin = x.jobs.filter((j) => DONE.has(j.status)).length;
       const dots = x.jobs.map((j) => DOT[j.status] ?? '○').join('') + '○'.repeat(Math.max(0, x.n - x.jobs.length));
-      cells.push({ key, glyph, name: clean(x.base), right: fin + '/' + x.n, dots, tone: bad ? 'bad' : glyph === '✓' ? 'ok' : 'wait', names: x.jobs.map((j) => j.name) });
+      const retries = x.jobs.reduce((a, j) => a + (prior.get(j.name)?.length ?? 0), 0);
+      cells.push({ key, glyph, name: clean(x.base), right: fin + '/' + x.n + (retries ? ' ↻' + retries : ''), dots, tone: bad ? 'bad' : glyph === '✓' ? 'ok' : 'wait', names: x.jobs.map((j) => j.name) });
       if (open.includes(mrKey + ' ' + key)) {
-        for (const j of x.jobs) cells.push({ ...jobCell(j, 'job:' + j.name + sfx, runs, now, tp), name: (shardOf(j.name)?.i ?? '?') + '/' + x.n, member: true });
+        for (const j of x.jobs) {
+          const p = prior.get(j.name) ?? [];
+          cells.push({ ...jobCell(j, 'job:' + j.name + sfx, runs, now, tp), name: (shardOf(j.name)?.i ?? '?') + '/' + x.n + (p.length ? ' ' + attemptChain(p, j) : ''), member: true });
+        }
       }
     }
     out.push({ stage: clean(s.name), count: jobs.length, failed: jobs.some((j) => j.status === 'failed' && !j.allowFailure), cells });
@@ -144,7 +164,7 @@ export function graphBlocksFor(m: GraphInput, d: Pick<GlTabData, 'history' | 'te
     const text = clean('↳ child ' + (c.projectPath.split('/').pop() || c.projectPath) + (c.iid ? ' #' + c.iid : '') + ': ' + c.status + (jobs ? '' : ' (jobs not fetched)'));
     const tone: CiTone = c.status === 'failed' ? 'bad' : c.status === 'success' ? 'ok' : 'wait';
     const needs = typeof c.id === 'number' ? m.childNeeds?.[c.id] ?? null : null;
-    blocks.push({ title: { key: jobs ? null : 'child:' + i + sfx, text, tone }, columns: jobs ? columns(childStages(jobs), sfx + '@' + c.id, m.key, open, d.history.jobs[c.projectPath] ?? runs, now, d.testProgress) : [], needs: needs && needs.pipelineId === c.id ? needs : null });
+    blocks.push({ title: { key: jobs ? null : 'child:' + i + sfx, text, tone }, columns: jobs ? columns(childStages(jobs, true), sfx + '@' + c.id, m.key, open, d.history.jobs[c.projectPath] ?? runs, now, d.testProgress) : [], needs: needs && needs.pipelineId === c.id ? needs : null });
   });
   return blocks;
 }
