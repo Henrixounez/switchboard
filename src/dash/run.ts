@@ -55,6 +55,7 @@ import { keepShipping, shipOf, type Ship } from './ship.ts';
 import { parseTestProgress } from './testprogress.ts';
 import { readTimeline } from './timeline-read.ts';
 import { readRecap } from './recap-read.ts';
+import { INDEX_EVERY_MS, spawnIndexer } from '../insights/burn-index.ts';
 import { periodOf, readInsights } from '../insights/index.ts';
 import { refreshDue, refreshInsights } from '../insights/refresh.ts';
 import { INSIGHTS_DEFAULT, type InsightsUi } from '../insights/types.ts';
@@ -684,6 +685,13 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
     if (insCache?.key !== key) insCache = { key, data: readInsights(iu.view, { now, days: periodOf(iu.view, iu.days), sessions: col.sessions, links: col.links, pinned: col.glTab?.pinned ?? [], cfg: col.cfg }) };
     return insCache.data;
   };
+  /** The Burn view's transcript index, brought up to date by a child process every minute whatever tab is shown; the view re-reads when it ends. */
+  let indexAt = 0;
+  const kickIndex = (t: number): void => {
+    if (t - indexAt < INDEX_EVERY_MS) return;
+    indexAt = t;
+    spawnIndexer(() => { insGen++; if (!finished) draw(); });
+  };
   /** The sub-view's GitLab reads (CI pipelines, MR facts, tags and deployments): once an hour per kind, in the background, only while the tab shows it. */
   const kickInsights = (): void => {
     if (ui.tab !== 'insights' || insRefreshing || !col.glTab) return;
@@ -1123,6 +1131,7 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
       // the GitLab watcher polls while a dashboard is open (it exits on its own when idle otherwise)
       const t = Date.now();
       try { touchDashAlive(t); } catch { /* no state dir */ }
+      kickIndex(t);
       if (t - watcherAt > 30_000 && gitlabEnabled(col.cfg.gitlab)) {
         watcherAt = t;
         ensureWatcher();

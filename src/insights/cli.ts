@@ -3,6 +3,8 @@ import { loadConfig } from '../config.ts';
 import { stripSgr } from '../dash/text.ts';
 import { foldLinks, readLinks } from '../gitlab/links.ts';
 import { gitlabProjects } from '../gitlab/projects.ts';
+import { indexBurn } from './burn.ts';
+import { runIndex } from './burn-index.ts';
 import { insightsFrame, periodOf, readInsights } from './index.ts';
 import { refreshInsights } from './refresh.ts';
 import { INSIGHTS_DEFAULT, PERIODS, VIEW_IDS, VIEWS, isView, type InsightsUi, type InsightsView, type Period } from './types.ts';
@@ -21,6 +23,12 @@ export function periodArg(s: string | null): Period | null {
 }
 
 export async function runInsights(args: string[]): Promise<number> {
+  // the background indexer the dashboard starts: reads the transcripts into insights/burn.json, nothing is drawn
+  if (args.includes('--index')) {
+    const left = runIndex();
+    if (process.stdout.isTTY) console.log(left === null ? 'another indexer is running' : left ? left + ' transcript' + (left === 1 ? '' : 's') + ' left, run it again' : 'burn index up to date');
+    return 0;
+  }
   const v = flag(args, '--view');
   if (v !== null && !isView(v)) { console.error('usage: sb insights [--view ' + VIEW_IDS.join('|') + '] [--days 7|14|30] [--cols N] [--mode working|waiting] [--sel N] [--refresh]'); return 2; }
   const dArg = flag(args, '--days');
@@ -38,6 +46,7 @@ export async function runInsights(args: string[]): Promise<number> {
   for (const view of views) {
     const u = ui(view);
     if (args.includes('--refresh')) { const n = await refreshInsights(view, { glab: { writeActions: false }, now, pinned, days: periodOf(view, u.days) }, { force: true }); if (n) console.error(view + ': ' + n + ' GitLab read' + (n === 1 ? '' : 's')); }
+    if (view === 'burn') indexBurn(now, { budgetMs: 20_000 }); // the view itself only reads the index
     const data = readInsights(view, { now, days: periodOf(view, u.days), sessions: [], links, pinned, cfg });
     const f = insightsFrame(data, u, { w: cols, h: 1000, now, c });
     if (!v) console.log(c('1', '== ' + (VIEWS.find((x) => x.id === view)?.label ?? view) + ' =='));

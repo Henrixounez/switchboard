@@ -23,7 +23,12 @@ export const BUCKET_MS = 5 * 60_000;
 export const FIVE_H = 5 * HOUR_MS;
 /** What the disk cache keeps. */
 const HORIZON_MS = 48 * HOUR_MS;
-const BUDGET_MS = 1500;
+/** One pass of the background indexer (sb insights --index); its first run over a big history takes a few of them. */
+export const INDEX_BUDGET_MS = 5 * 60_000;
+/** The indexer saves its progress at least this often, so a pass cut short loses little. */
+const SAVE_EVERY_MS = 4000;
+/** The view only reads the index; a file this far behind it (bytes unread) is reported as "indexing". Live sessions are always a little behind. */
+const BEHIND_NOTE = 1024 * 1024;
 const BLOCK = 8 * 1024 * 1024;
 
 export interface BurnBucket { tok: number; usd: number }
@@ -55,7 +60,10 @@ export interface BurnData {
 export interface BurnDeps {
   groups?: () => TranscriptGroup[];
   quota?: (since: number) => QuotaSnap[];
+  /** Read transcripts for this long and save the index (the tests). Absent: the view's read-only look at the index, nothing is parsed or written. */
   budgetMs?: number;
+  /** The background indexer: reads for INDEX_BUDGET_MS, saving as it goes. */
+  index?: boolean;
 }
 
 /* ---------- reading transcripts ---------- */
@@ -159,9 +167,16 @@ export function readBurn(d: ReadDeps, deps: BurnDeps = {}): BurnData {
   return data;
 }
 
-function compute(d: ReadDeps, deps: BurnDeps): BurnData {
+/** The background indexer's pass: reads whatever the transcripts gained since the last one and saves the index. Used by `sb insights --index`. */
+export function indexBurn(now: number, deps: BurnDeps = {}): BurnData {
+  return compute({ now, sessions: [] }, { ...deps, index: true });
+}
+
+function compute(d: Pick<ReadDeps, 'now' | 'sessions'>, deps: BurnDeps): BurnData {
+  const persist = !!deps.index || deps.budgetMs !== undefined;
   const t0 = Date.now();
-  const deadline = t0 + (deps.budgetMs ?? BUDGET_MS);
+  const deadline = t0 + (deps.budgetMs ?? (deps.index ? INDEX_BUDGET_MS : 0));
+  let savedAt = t0;
   const horizonStart = bucketOf(d.now - HORIZON_MS);
   let quota: QuotaSnap[] = [];
   try {
@@ -171,7 +186,8 @@ function compute(d: ReadDeps, deps: BurnDeps): BurnData {
   const disk = readCache<DiskCache>(CACHE);
   const cache: Record<string, BurnFile> = disk && disk.v === 1 && disk.prices === PRICES_AS_OF && disk.files ? disk.files : {};
   const next: Record<string, BurnFile> = {};
-  let dirty = !disk || disk.v !== 1 || disk.prices !== PRICES_AS_OF;
+  let dirty = persist && (!disk || disk.v !== 1 || disk.prices !== PRICES_AS_OF);
+  const save = (files: Record<string, BurnFile>): void => { try { writeCache(CACHE, { v: 1, prices: PRICES_AS_OF, files } satisfies DiskCache); } catch { /* unwritable */ } };
   let pending = 0;
   const groups = (() => { try { return (deps.groups ?? listAllTranscripts)(); } catch { return []; } })();
   for (const g of groups) {
@@ -183,19 +199,32 @@ function compute(d: ReadDeps, deps: BurnDeps): BurnData {
       const prev = cache[p] ?? null;
       const sub = p !== g.main;
       if (prev && prev.size === st.size && prev.mtimeMs === st.mtimeMs && prev.offset === st.size) { next[p] = prev; continue; }
+      if (!persist) {
+        // the view: what the indexer has not reached yet is shown as it was, and counted as pending when it is a lot
+        if (prev) next[p] = prev;
+        if (st.size - (prev?.offset ?? 0) > BEHIND_NOTE) pending++;
+        continue;
+      }
       if (Date.now() >= deadline) { pending++; if (prev) next[p] = prev; continue; }
-      const f = advanceBurn(p, prev, () => ({ session: g.id, sub, cwd: null, title: null, size: 0, mtimeMs: 0, offset: 0, tail: [], buckets: {} }), horizonStart, deadline);
+      const fresh = (): BurnFile => ({ session: g.id, sub, cwd: null, title: null, size: 0, mtimeMs: 0, offset: 0, tail: [], buckets: {} });
+      let f: BurnFile | null = prev;
+      // a huge transcript is read in slices of a few seconds so the index is saved in between
+      do {
+        f = advanceBurn(p, f, fresh, horizonStart, deps.index ? Math.min(deadline, Date.now() + SAVE_EVERY_MS) : deadline);
+        if (!f) break;
+        f.mtimeMs = st.mtimeMs;
+        // old buckets fall out of the horizon
+        for (const k of Object.keys(f.buckets)) if (Number(k) < horizonStart) delete f.buckets[k];
+        next[p] = f;
+        dirty = true;
+        if (deps.index && Date.now() - savedAt >= SAVE_EVERY_MS) { save({ ...cache, ...next }); savedAt = Date.now(); }
+      } while (deps.index && f.offset < f.size && Date.now() < deadline);
       if (!f) continue;
-      f.mtimeMs = st.mtimeMs;
       if (f.offset < f.size) pending++;
-      // old buckets fall out of the horizon
-      for (const k of Object.keys(f.buckets)) if (Number(k) < horizonStart) delete f.buckets[k];
-      next[p] = f;
-      dirty = true;
     }
   }
-  for (const k of Object.keys(cache)) if (!(k in next)) dirty = true;
-  if (dirty) { try { writeCache(CACHE, { v: 1, prices: PRICES_AS_OF, files: next } satisfies DiskCache); } catch { /* unwritable */ } }
+  if (persist) for (const k of Object.keys(cache)) if (!(k in next)) dirty = true;
+  if (dirty) save(next);
   const files = Object.values(next).filter((f) => Object.keys(f.buckets).length > 0);
   const days = new Set<string>();
   for (const f of files) for (const k of Object.keys(f.buckets)) days.add(dayKey(Number(k)));

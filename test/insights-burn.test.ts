@@ -1,12 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { appendFileSync, mkdirSync, mkdtempSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { TranscriptGroup } from '../src/cost/index.ts';
 import type { QuotaSnap } from '../src/cost/quota.ts';
 import { addDays, dayStart } from '../src/insights/charts.ts';
-import { advanceBurn, BUCKET_MS, bucketOf, burnCells, burnView, burnWindows, FIVE_H, ingestBurnLine, quotaCells, readBurn, resetBurnMemo, stackColumn, type BurnData, type BurnFile } from '../src/insights/burn.ts';
+import { advanceBurn, BUCKET_MS, bucketOf, burnCells, burnView, burnWindows, FIVE_H, ingestBurnLine, indexBurn, quotaCells, readBurn, resetBurnMemo, stackColumn, type BurnData, type BurnFile } from '../src/insights/burn.ts';
+import { claimIndexer, indexerRunning, releaseIndexer, runIndex } from '../src/insights/burn-index.ts';
 import { readCache } from '../src/insights/store.ts';
 import { insightsFrame } from '../src/insights/index.ts';
 import { INSIGHTS_DEFAULT, type InsightsUi, type ViewOpts } from '../src/insights/types.ts';
@@ -177,6 +178,48 @@ test('burn view: the current window shows where the 5h pace ends; an earlier win
   const hot = [snap(at(11, 15), 40, at(14)), snap(at(11, 45), 60, at(14))];
   assert.match(burnView({ ...data, quota: hot, windows: burnWindows(hot, NOW) }, opts({ w: 140 })).lines.join('\n'), /5h pace 40%\/h → 100% ~13:00, before reset/);
   assert.doesNotMatch(burnView(data, opts({ w: 140, sel: 1 })).lines.join('\n'), /pace/);
+});
+
+test('burn reader: the view only reads the index (nothing parsed, nothing written); the indexer reads and saves it, and a file far behind it is "indexing"', () => {
+  const REAL = Date.now();
+  const dir = mkdtempSync(join(tmpdir(), 'sb-burn-i-'));
+  const main = join(dir, 'view1.jsonl');
+  writeFileSync(main, msg(REAL - 20 * M, 'a') + '\n');
+  const groups = (): TranscriptGroup[] => [{ id: 'view1', main, subs: [] }];
+  const dd = { now: REAL, days: 7, sessions: [], links: foldLinks([]), pinned: [] };
+  const look = (): BurnData => { resetBurnMemo(); return readBurn(dd, { groups, quota: () => [] }); };
+  const cached = () => readCache<{ files: Record<string, BurnFile> }>('burn')?.files[main];
+  const cold = look();
+  assert.equal(cold.files.length, 0, 'the view parses nothing');
+  assert.equal(cached(), undefined, 'and writes nothing');
+  assert.equal(cold.pending, 0, 'a few bytes behind is not worth a note');
+  assert.equal(indexBurn(REAL, { groups, quota: () => [] }).pending, 0);
+  assert.equal(cached()!.offset, statSync(main).size, 'the indexer saved it');
+  assert.equal(look().files.length, 1, 'the view now shows the indexed file');
+  // a transcript that grew by more than a megabyte since the last pass shows as "indexing" in the view, which still shows what was indexed
+  appendFileSync(main, ('x'.repeat(1000) + '\n').repeat(1100));
+  const behind = look();
+  assert.equal(behind.pending, 1);
+  assert.equal(behind.files.length, 1);
+  assert.equal(indexBurn(REAL, { groups, quota: () => [] }).pending, 0);
+  assert.equal(look().pending, 0);
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test('burn indexer: one at a time (a live holder keeps the claim, a dead one is swept), released when done', () => {
+  assert.equal(claimIndexer(111, () => true), true);
+  assert.equal(indexerRunning(), false, 'pid 111 is not a live process here');
+  assert.equal(claimIndexer(222, () => true), false, 'a live holder keeps it');
+  assert.equal(claimIndexer(222, () => false), true, 'a dead holder is swept');
+  releaseIndexer(111);
+  assert.equal(claimIndexer(333, () => true), false, 'releasing someone else\'s claim does nothing');
+  releaseIndexer(222);
+  assert.equal(claimIndexer(333, () => true), true);
+  releaseIndexer(333);
+  assert.equal(runIndex(Date.now(), 444), 0, 'nothing to read: done, and the claim is gone');
+  assert.equal(claimIndexer(555, () => true), true);
+  assert.equal(runIndex(Date.now(), 444), null, 'another indexer runs');
+  releaseIndexer(555);
 });
 
 test('burn reader: transcripts through injected groups, cached per file on disk with the byte offset, quota from the injected samples; a new line is read, not the whole file again', () => {
