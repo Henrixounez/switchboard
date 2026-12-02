@@ -1288,13 +1288,16 @@ export function layoutFrame(inp: LayoutInput, ui: UiState, size: Size, color = t
     } else if (ui.tab === 'insights' && insightsPage) {
       // the Insights tab is one page: it takes the ACTIONS box under it when it fits, else ↑↓ scroll it (listOff, clamped here)
       geo.listW = cols;
-      geo.insights = { strip: insightsPage.strip, periods: insightsPage.periods, count: insightsPage.count ?? 0, top: listOff === 0 };
+      geo.insights = { strip: insightsPage.strip, periods: insightsPage.periods, count: insightsPage.count ?? 0, top: listOff === 0, links: insightsPage.links };
       if (list.lines.length + PANEL_MIN_ROWS + 1 <= h) {
         const v = withPanel({ lines: list.lines, keys: list.keys, start: 0 }, cols);
         listOff = 0;
         body = v.lines;
         geo.listKeys = v.keys;
       } else {
+        // the picked row (lead time) stays in view: the page follows it with a row of margin
+        const at = insightsPage.selLine;
+        if (at !== undefined) { if ((ui.insights?.sel ?? 0) === 0) listOff = 0; else if (at < listOff + 1) listOff = at - 1; else if (at > listOff + h - 3) listOff = at - h + 3; }
         listOff = Math.max(0, Math.min(listOff, list.lines.length - h));
         body = list.lines.slice(listOff, listOff + h);
         geo.listKeys = body.map(() => null);

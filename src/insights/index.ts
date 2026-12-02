@@ -11,7 +11,7 @@ import { readHeatmap, heatmapView } from './heatmap.ts';
 import { readLeadtime, leadtimeView } from './leadtime.ts';
 import { readReleases, releasesView } from './releases.ts';
 import { readSwimlane, swimlaneView } from './swimlane.ts';
-import { PERIODS, VIEWS, type InsightsUi, type InsightsView, type ReadDeps, type ViewOpts, type ViewOut } from './types.ts';
+import { PERIODS, VIEWS, type InsightsUi, type InsightsView, type ReadDeps, type ViewLink, type ViewOpts, type ViewOut } from './types.ts';
 
 /** Reads one view's data from the caches already on disk (no GitLab call). Never throws: a missing file is an empty view. */
 export function readInsights(view: InsightsView, d: ReadDeps): unknown {
@@ -49,6 +49,9 @@ export interface InsightsFrame {
   strip: Array<{ view: InsightsView; x0: number; x1: number }>;
   periods: Array<{ days: number; x0: number; x1: number }>;
   count?: number;
+  /** Lead time: the page line of the picked row, and what each pickable row opens. */
+  selLine?: number;
+  links?: ViewLink[];
 }
 
 /** Rows above the view: strip, legend, blank. */
@@ -88,7 +91,7 @@ export function insightsFrame(data: unknown, ui: InsightsUi, o: { w: number; h: 
   const out = viewOut(data, ui, o);
   const gap = right ? Math.max(1, o.w - 1 - visibleWidth(' ' + line) - visibleWidth(right)) : 0;
   const lines = [' ' + line + (right ? ' '.repeat(gap) + right : ''), ' ' + c('90', out.legend), '', ...out.lines];
-  return { lines, strip, periods, count: out.count };
+  return { lines, strip, periods, count: out.count, selLine: out.selLine === undefined ? undefined : out.selLine + HEAD_ROWS, links: out.links };
 }
 
 function viewOut(data: unknown, ui: InsightsUi, o: { w: number; h: number; now: number; c: Paint }): ViewOut {

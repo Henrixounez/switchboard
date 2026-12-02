@@ -40,7 +40,7 @@ export interface Geometry {
   /** The ACTIONS box at the bottom of the list column: each clickable entry's body row, its column span, what it runs (actions-panel.ts). */
   panel?: Array<{ y: number; x0: number; x1: number; value: string }>;
   /** The Insights page: its sub-tab strip and period choices (body row 0, valid while the page is not scrolled), the swimlane count ↑↓ can pick. */
-  insights?: { strip: Array<{ view: string; x0: number; x1: number }>; periods: Array<{ days: number; x0: number; x1: number }>; count: number; top: boolean };
+  insights?: { strip: Array<{ view: string; x0: number; x1: number }>; periods: Array<{ days: number; x0: number; x1: number }>; count: number; top: boolean; /** Lead time: what enter / o and r open for each pickable row. */ links?: Array<{ mr: { url: string; label: string } | null; release: { url: string; label: string } | null }> };
   /** The log pane: its first body row and its height (title bar included); null when closed. */
   log?: { y0: number; h: number } | null;
 }

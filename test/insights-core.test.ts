@@ -275,6 +275,62 @@ test('lead time calendar view: the x-axis is the clock (an older MR starts furth
   assert.ok(widths(out.lines) <= 130, 'fits');
 });
 
+test('lead time pick: the picked row is marked and explained under itself, its MR and release links come with the page, ↑↓ pick, enter / o / r / y open or copy, a missing link says so', () => {
+  const mkm = (iid: number, prod: { at: number; version: string | null; sha: string | null } | null, url: string | null) => ({
+    ...full({ opened: at(9), green: at(9, 30), merged: at(10), staging: at(11), prod: prod?.at ?? null }), key: 'g/p!' + iid, iid, title: 'title number ' + iid, url, projectUrl: 'https://gl.example/g/p', rel: { staging: null, prod },
+  });
+  const mrs = [mkm(1, { at: at(14), version: 'v2.0.0', sha: 'abc' }, 'https://gl.example/g/p/-/merge_requests/1'), mkm(2, null, null)];
+  for (const mode of ['working', 'waiting'] as const) {
+    // the proportional view lists what is not on staging first, so MR 2 comes before MR 1 there
+    const pickMr1 = mode === 'working' ? 0 : 1;
+    const out = leadtimeView({ mrs, recorded: 5, now: NOW }, opts({ w: 130, sel: pickMr1, mode }));
+    assert.equal(out.count, 2);
+    assert.ok(out.lines[out.selLine!].includes('▸'), mode + ': the picked row has the marker');
+    assert.ok(out.lines.filter((l) => l.includes('▸')).length === 1, 'only one');
+    assert.match(out.lines[out.selLine! + 1], /↳ title number 1 .*opened .*merged .*▲v2\.0\.0 .*enter \/ o MR · r release/, 'the line under it says what it is');
+    const l1 = { mr: { url: 'https://gl.example/g/p/-/merge_requests/1', label: '!1' }, release: { url: 'https://gl.example/g/p/-/tags/v2.0.0', label: 'v2.0.0' } };
+    assert.deepEqual(out.links, mode === 'working' ? [l1, { mr: null, release: null }] : [{ mr: null, release: null }, l1]);
+    const second = leadtimeView({ mrs, recorded: 5, now: NOW }, opts({ w: 130, sel: 9, mode }));
+    assert.ok(second.lines[second.selLine!].includes('▸') && second.lines[second.selLine!].includes(mode === 'working' ? '!2' : '!1'), 'a pick past the end lands on the last row');
+  }
+  const ui = { ...initialUi('state'), tab: 'insights', insights: { ...INSIGHTS_DEFAULT, view: 'leadtime', sel: 0 } } as UiState;
+  const ctx = { ...toCtx([]), insightsLinks: [{ mr: { url: 'u-mr', label: '!1' }, release: { url: 'u-rel', label: 'v2' } }, { mr: null, release: null }] };
+  assert.deepEqual(insightsKey(ui, { t: 'enter' }, ctx, 0, reduceDash)!.action, { t: 'gl-link', kind: 'open', url: 'u-mr', label: '!1' });
+  assert.deepEqual(insightsKey(ui, { t: 'char', ch: 'r' }, ctx, 0, reduceDash)!.action, { t: 'gl-link', kind: 'open', url: 'u-rel', label: 'v2' });
+  assert.deepEqual(insightsKey(ui, { t: 'char', ch: 'y' }, ctx, 0, reduceDash)!.action, { t: 'gl-link', kind: 'copy-url', url: 'u-mr', label: '!1' });
+  assert.equal(insightsKey(ui, { t: 'down' }, ctx, 0, reduceDash)!.ui.insights!.sel, 1, '↓ picks the next row');
+  const none = insightsKey({ ...ui, insights: { ...ui.insights!, sel: 1 } }, { t: 'enter' }, ctx, 0, reduceDash)!;
+  assert.equal(none.action, null);
+  assert.match(none.ui.flash ?? '', /no merge request link/);
+  const other = insightsKey({ ...ui, insights: { ...ui.insights!, view: 'ci' } }, { t: 'char', ch: 'r' }, ctx, 0, reduceDash)!;
+  assert.equal(other.action, null, 'r only opens on the lead-time view');
+});
+
+test('frame: on the lead-time page the picked row scrolls into view (and the page scrolls back up to the first one)', () => {
+  const mrs = Array.from({ length: 28 }, (_, k) => ({ ...full({ opened: at(9), green: at(9, 30), merged: at(10), staging: at(11), prod: at(12) }), key: 'g/p!' + (100 + k), iid: 100 + k, title: 'row number ' + (100 + k) }));
+  const input = { items: [], quota: { five: null, seven: null }, warning: null, quiet: false, now: NOW, peek: [], hiddenArchived: 0, ctx, insights: { mrs, recorded: 5, now: NOW } };
+  const lowUi = { ...initialUi(), tab: 'insights', insights: { ...INSIGHTS_DEFAULT, view: 'leadtime', sel: 24 } } as UiState;
+  const low = layoutFrame(input, lowUi, { cols: 120, rows: 22 }, false);
+  assert.ok(low.listOff > 0, 'the page scrolled');
+  assert.ok(low.lines.some((l) => l.includes('▸') && l.includes('!124')), 'the picked row is on screen');
+  assert.ok(!low.lines.some((l) => l.includes('!100 ')), 'the first rows scrolled off');
+  const top = layoutFrame(input, { ...lowUi, listOff: low.listOff, insights: { ...lowUi.insights!, sel: 0 } }, { cols: 120, rows: 22 }, false);
+  assert.equal(top.listOff, 0, 'picking the first row scrolls back up');
+  assert.ok(top.lines.some((l) => l.includes('▸') && l.includes('!100')));
+});
+
+test('lead time data: a merge request gets its page from the fleet or merged.json, else from the GitLab address those hold', () => {
+  const links = foldLinks([{ session: 's1', project: 'g/p', iid: 7, source: 'created', at: at(10) }, { session: 's1', project: 'g/p', iid: 6, source: 'created', at: at(9, 30) }]);
+  const d = leadtimeData({
+    now: NOW, days: 7, events: [], links, fleet: [],
+    merged: { 'g/p!7': { iid: 7, projectPath: 'g/p', sourceBranch: 'b', targetBranch: 'master', title: 'seven', url: 'https://gl.example/g/p/-/merge_requests/7', mergedAt: at(12), seenAt: at(12), confirmed: true, checks: 1 } },
+    fleetEvents: [], facts: {}, deploys: [],
+  });
+  assert.equal(d.mrs.find((m) => m.iid === 7)!.url, 'https://gl.example/g/p/-/merge_requests/7');
+  assert.equal(d.mrs.find((m) => m.iid === 6)!.url, 'https://gl.example/g/p/-/merge_requests/6', 'built from the known address');
+  assert.equal(d.mrs.find((m) => m.iid === 6)!.projectUrl, 'https://gl.example/g/p');
+});
+
 test('lead time proportional view (m): split by project, then by the release each MR rode out in (staging △ and production ▲ blocks, version and date)', () => {
   const rel = (v: string | null, h: number) => ({ at: at(h), version: v, sha: v ? 'sha-' + v : null });
   const mk = (project: string, iid: number, prod: ReturnType<typeof rel> | null, stg: ReturnType<typeof rel> | null, merged: number | null) => ({

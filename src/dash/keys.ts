@@ -283,6 +283,8 @@ export interface DashCtx {
   inbox?: InboxEntry[];
   /** The update check as the runner reads it (update.json, the version stamp): the header chip and the U overlay. */
   update?: UpdateView;
+  /** Insights, lead time: what enter / o and r open for each pickable row, as drawn. */
+  insightsLinks?: Array<{ mr: { url: string; label: string } | null; release: { url: string; label: string } | null }>;
 }
 
 /** One command, reached by a key or a menu entry. */

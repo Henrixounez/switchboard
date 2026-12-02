@@ -14,11 +14,11 @@ import { foldLinks, linkKey, readLinks, type LinkIndex } from '../gitlab/links.t
 import { readBeyond, readMerged, type MergedEntry } from '../gitlab/lot3-cache.ts';
 import type { FleetEvent, Mr } from '../gitlab/types.ts';
 import type { ReportEvent } from '../cost/report.ts';
-import { clipW, padW } from '../dash/text.ts';
+import { clipW, padW, strWidth } from '../dash/text.ts';
 import { DAY_MS, addDays, dayStart, fmtSpan, heading, hhmm, median, notEnough } from './charts.ts';
 import { readEventsCached, recordedDays } from './events.ts';
 import { readCache, writeCache } from './store.ts';
-import type { ReadDeps, RefreshCtx, ViewOpts, ViewOut } from './types.ts';
+import type { ReadDeps, RefreshCtx, ViewLink, ViewOpts, ViewOut } from './types.ts';
 
 /** The milestones in order. */
 export type Ms = 'start' | 'opened' | 'green' | 'review' | 'merged' | 'staging' | 'prod';
@@ -46,6 +46,9 @@ export interface LtMr {
   needsReview: boolean;
   /** The first staging / production deploy after the merge: when, which version (null: nobody recorded one), which commit. */
   rel?: { staging: Rel | null; prod: Rel | null };
+  /** The merge request's page and its project's page, when a GitLab address is known (the fleet, merged.json). */
+  url?: string | null;
+  projectUrl?: string | null;
 }
 export interface Rel { at: number; version: string | null; sha: string | null }
 export interface LeadtimeData { mrs: LtMr[]; recorded: number; now: number }
@@ -86,6 +89,9 @@ export function leadtimeData(i: {
   // a deploy that names no version borrows the one another source recorded for the same commit
   const versionOf = new Map<string, string>();
   for (const dp of i.deploys) if (dp.version && dp.sha) versionOf.set(dp.project.toLowerCase() + '|' + dp.sha, dp.version);
+  // the GitLab address, from any URL the caches already hold
+  const origin = (u: unknown): string | null => { try { return typeof u === 'string' && u ? new URL(u).origin : null; } catch { return null; } };
+  const host = [...i.fleet.map((m) => origin(m.webUrl)), ...Object.values(i.merged).map((m) => origin(m.url))].find((h) => h) ?? null;
   const out: LtMr[] = [];
   for (const [key, k] of keys) {
     const evs = (evBy.get(key) ?? []).sort((a, b) => a.at - b.at);
@@ -122,7 +128,7 @@ export function leadtimeData(i: {
     const last = Math.max(...MS_ORDER.map((m) => at[m] ?? 0));
     if (last < since && !openKeys.has(key)) continue;
     if (last <= 0) continue;
-    out.push({ key, project: k.project, iid: k.iid, title: k.title || merged.get(key)?.title || '', session: owner?.session ?? null, at, rel: { staging: stgRel, prod: prdRel }, open: mergedAt === null, needsReview: fleetBy.get(key)?.approved === false && (fleetBy.get(key)?.approvalsRequired ?? 0) > 0 });
+    out.push({ key, project: k.project, iid: k.iid, title: k.title || merged.get(key)?.title || '', session: owner?.session ?? null, at, rel: { staging: stgRel, prod: prdRel }, url: fleetBy.get(key)?.webUrl || merged.get(key)?.url || (host ? host + '/' + k.project + '/-/merge_requests/' + k.iid : null), projectUrl: host ? host + '/' + k.project : null, open: mergedAt === null, needsReview: fleetBy.get(key)?.approved === false && (fleetBy.get(key)?.approvalsRequired ?? 0) > 0 });
   }
   out.sort((a, b) => (b.at.opened ?? b.at.merged ?? 0) - (a.at.opened ?? a.at.merged ?? 0));
   return { mrs: out, recorded: recordedDays(i.events), now: i.now };
@@ -207,11 +213,51 @@ export function readLeadtime(d: ReadDeps): LeadtimeData {
 
 /* ---------- renderer ---------- */
 
+/** What enter / o (the merge request) and r (the release) open for a row. A release is its tag's page, else its commit's. */
+export function linkOf(m: LtMr): ViewLink {
+  const r = m.rel?.prod ?? m.rel?.staging ?? null;
+  const rel = r && m.projectUrl ? { url: m.projectUrl + (r.version ? '/-/tags/' + encodeURIComponent(r.version) : r.sha ? '/-/commit/' + r.sha : ''), label: r.version ?? (r.sha ? r.sha.slice(0, 8) : 'release') } : null;
+  return { mr: m.url ? { url: m.url, label: '!' + m.iid } : null, release: rel && (r!.version || r!.sha) ? rel : null };
+}
+
+/**
+ * The picked row: its id and title reversed with a ▸ in the margin, and one dim line under it with the whole title, when it opened / merged,
+ * the release it rode and the keys. Rows are collected in drawing order (`draw[k](on)` redraws the k-th one, `at[k]` is its line).
+ */
+function pickRow(lines: string[], draw: Array<(on: boolean) => string>, at: number[], order: LtMr[], o: ViewOpts): Pick<ViewOut, 'count' | 'selLine' | 'links'> {
+  if (!order.length) return {};
+  const sel = Math.max(0, Math.min(order.length - 1, o.sel));
+  const m = order[sel];
+  lines[at[sel]] = draw[sel](true);
+  const r = m.rel?.prod ?? m.rel?.staging ?? null;
+  const lk = linkOf(m);
+  const bits = [
+    m.at.opened !== null ? 'opened ' + fmtWhen(m.at.opened, true) : null,
+    m.at.merged !== null ? 'merged ' + fmtWhen(m.at.merged, true) : m.open ? 'still open' : null,
+    r ? (m.rel?.prod ? '▲' : '△') + (r.version ?? (r.sha ? r.sha.slice(0, 8) : '')) + ' ' + fmtWhen(r.at, true) : null,
+  ].filter(Boolean);
+  const keys = [lk.mr ? 'enter / o MR' : null, lk.release ? 'r release' : null].filter(Boolean).join(' · ');
+  const tail = keys ? '  ·  ' + keys : '';
+  // the dates and keys keep their room; it is the title that gives way
+  const facts = '  ·  ' + bits.join(' · ') + tail;
+  lines.splice(at[sel] + 1, 0, o.c('90', '       ↳ ' + clipW(m.title || '(no title known)', Math.max(12, o.w - 9 - strWidth(facts))) + facts));
+  return { count: order.length, selLine: at[sel], links: order.map(linkOf) };
+}
+
+/** The id and title cell of a row: reversed when it is the picked one. */
+const idCell = (m: LtMr, idW: number, titleW: number, on: boolean, o: ViewOpts): string => {
+  const text = padW('!' + m.iid, idW) + padW(clipW(m.title, titleW), titleW);
+  return on ? o.c('1;36', '▸') + o.c('1;7', text) : ' ' + text;
+};
+
+const ROWS_MAX = 60;
+
 /** The proportional view (m): every bar from 0, as long as its MR's whole lead time, grouped by project and release. */
 export function leadtimeFlow(d: LeadtimeData, o: ViewOpts): ViewOut {
   const legend = (Object.keys(SEG_NAME) as Array<Exclude<Ms, 'start'>>).map((k) => o.c(SEG_GLYPH[k].code, SEG_GLYPH[k].g.repeat(2)) + ' ' + SEG_NAME[k]).join('  ') + o.c('90', '  · dim = still pending');
   if (!d.mrs.length) return { lines: [' ' + o.c('90', notEnough(d.recorded, 'a lead-time flow') + ' · no merge request of mine in the last ' + o.days + ' days')], legend };
-  const rows = d.mrs.slice(0, Math.max(5, Math.min(30, o.h - 6)));
+  // the page scrolls to follow the picked row, so it is not cut to the screen: the newest ROWS_MAX
+  const rows = d.mrs.slice(0, ROWS_MAX);
   const segsOf = new Map(rows.map((m) => [m, segments(m, d.now)] as const));
   const maxTotal = Math.max(1, ...[...segsOf.values()].map(total));
   const idW = 6;
@@ -221,14 +267,18 @@ export function leadtimeFlow(d: LeadtimeData, o: ViewOpts): ViewOut {
   // 1 margin, id, title, 2 gap, the bar, 7 for the total, then the per-stretch note
   const barW = Math.max(16, o.w - 1 - idW - titleW - 2 - 7 - (note ? 2 + durW : 0) - 1);
   const lines: string[] = [heading('last ' + o.days + ' days · ' + d.mrs.length + ' merge request' + (d.mrs.length === 1 ? '' : 's'), o.w - 1, o.c)];
-  const row = (m: LtMr): string => {
+  const row = (m: LtMr, on = false): string => {
     const segs = segsOf.get(m)!;
     const cells = allocate(segs, maxTotal, barW);
     const bar = segs.map((s, k) => { const g = SEG_GLYPH[s.ms]; return cells[k] ? o.c(s.pending ? '90' : g.code, g.g.repeat(cells[k])) : ''; }).join('');
     const detail = note ? segs.map((s) => (s.pending ? '…' : '') + SEG_NAME[s.ms] + ' ' + fmtSpan(s.to - s.from)).join(' · ') : '';
     const tail = padW(o.c(m.open ? '33' : '90', fmtSpan(total(segs))), 7, true) + (detail ? '  ' + o.c('90', clipW(detail, durW)) : '');
-    return ' ' + padW('!' + m.iid, idW) + padW(clipW(m.title, titleW), titleW) + '  ' + padW(bar, barW) + tail;
+    return idCell(m, idW, titleW, on, o) + '  ' + padW(bar, barW) + tail;
   };
+  const order: LtMr[] = [];
+  const draw: Array<(on: boolean) => string> = [];
+  const atLine: number[] = [];
+  const add = (m: LtMr) => { order.push(m); draw.push((on) => row(m, on)); atLine.push(lines.length); lines.push(row(m)); };
   const projects = [...new Set(rows.map((m) => m.project))];
   for (const p of projects) {
     const mine = rows.filter((m) => m.project === p);
@@ -243,18 +293,18 @@ export function leadtimeFlow(d: LeadtimeData, o: ViewOpts): ViewOut {
         const r = sel(g[0])!;
         const name = g.map((m) => sel(m)!.version).find((v) => v) ?? (r.sha ? r.sha.slice(0, 8) : 'release');
         lines.push('   ' + o.c(code, glyph) + ' ' + o.c('1', name) + o.c('90', '  ' + label + ' ' + fmtWhen(first(g)) + ' · ' + g.length + ' MR' + (g.length === 1 ? '' : 's')));
-        for (const m of g) lines.push(row(m));
+        for (const m of g) add(m);
       }
     };
     const noStg = mine.filter((m) => !m.rel?.staging && !m.rel?.prod);
-    if (noStg.length) { lines.push('   ' + o.c('90', '○ not on staging yet · ' + noStg.length)); for (const m of noStg) lines.push(row(m)); }
+    if (noStg.length) { lines.push('   ' + o.c('90', '○ not on staging yet · ' + noStg.length)); for (const m of noStg) add(m); }
     out((m) => m.rel?.staging ?? null, 'on staging', '△', SEG_GLYPH.staging.code, mine.filter((m) => !m.rel?.prod && m.rel?.staging));
     out((m) => m.rel?.prod ?? null, 'in production', '▲', SEG_GLYPH.prod.code, mine.filter((m) => m.rel?.prod));
   }
   if (d.mrs.length > rows.length) lines.push(o.c('90', '   … ' + (d.mrs.length - rows.length) + ' older'));
   lines.push('');
   lines.push(...medianLines(d, projects.length > 1, o));
-  return { lines, legend };
+  return { lines, legend, ...pickRow(lines, draw, atLine, order, o) };
 }
 
 /** The footer: per project the median of each stretch and where the time is lost (the project named when there are several). */
@@ -280,7 +330,8 @@ function medianLines(d: LeadtimeData, multi: boolean, o: ViewOpts): string[] {
 export function leadtimeCalendar(d: LeadtimeData, o: ViewOpts): ViewOut {
   const legend = (Object.keys(SEG_NAME) as Array<Exclude<Ms, 'start'>>).map((k) => o.c(SEG_GLYPH[k].code, SEG_GLYPH[k].g.repeat(2)) + ' ' + SEG_NAME[k]).join('  ') + o.c('90', '  · dim = pending · ▲ release · m view');
   if (!d.mrs.length) return { lines: [' ' + o.c('90', notEnough(d.recorded, 'a lead-time flow') + ' · no merge request of mine in the last ' + o.days + ' days')], legend };
-  const rows = d.mrs.slice(0, Math.max(5, Math.min(30, o.h - 6)));
+  // the page scrolls to follow the picked row, so it is not cut to the screen: the newest ROWS_MAX
+  const rows = d.mrs.slice(0, ROWS_MAX);
   const idW = 6;
   const titleW = Math.max(14, Math.min(36, Math.floor(o.w * 0.22)));
   const relW = 11;
@@ -312,6 +363,9 @@ export function leadtimeCalendar(d: LeadtimeData, o: ViewOpts): ViewOut {
     for (let k = 0; k < cells.length;) { let e = k; while (e < cells.length && cells[e].code === cells[k].code) e++; out += cells[k].code ? o.c(cells[k].code, cells.slice(k, e).map((c) => c.ch).join('')) : cells.slice(k, e).map((c) => c.ch).join(''); k = e; }
     return out;
   };
+  const order: LtMr[] = [];
+  const draw: Array<(on: boolean) => string> = [];
+  const atLine: number[] = [];
   const projects = [...new Set(rows.map((m) => m.project))];
   for (const p of projects) {
     const mine = rows.filter((m) => m.project === p);
@@ -334,7 +388,7 @@ export function leadtimeCalendar(d: LeadtimeData, o: ViewOpts): ViewOut {
     }
     lines.push(indent + paint(lane));
     const guides = new Set(releases.map((r) => x(r.at)));
-    for (const m of mine) {
+    const calRow = (m: LtMr, on: boolean): string => {
       const cells: Array<{ ch: string; code: string }> = Array.from({ length: barW }, (_, k) => (guides.has(k) ? { ch: '┊', code: '90' } : { ch: ' ', code: '' }));
       const segs = segments(m, d.now);
       let cur = segs.length ? x(segs[0].from) : 0;
@@ -348,20 +402,21 @@ export function leadtimeCalendar(d: LeadtimeData, o: ViewOpts): ViewOut {
       const r = m.rel?.prod ?? m.rel?.staging ?? null;
       const rel = r ? (m.rel?.prod ? '▲' : '△') + (r.version ?? (r.sha ? r.sha.slice(0, 8) : '')) : '';
       const relCell = padW(rel ? o.c(m.rel?.prod ? SEG_GLYPH.prod.code : SEG_GLYPH.staging.code, clipW(rel, relW - 1)) : '', relW);
-      lines.push(' ' + padW('!' + m.iid, idW) + padW(clipW(m.title, titleW), titleW) + '  ' + paint(cells) + ' ' + relCell + padW(o.c(m.open ? '33' : '90', fmtSpan(total(segs))), 6, true));
-    }
+      return idCell(m, idW, titleW, on, o) + '  ' + paint(cells) + ' ' + relCell + padW(o.c(m.open ? '33' : '90', fmtSpan(total(segs))), 6, true);
+    };
+    for (const m of mine) { order.push(m); draw.push((on) => calRow(m, on)); atLine.push(lines.length); lines.push(calRow(m, false)); }
   }
   if (d.mrs.length > rows.length) lines.push(o.c('90', '   … ' + (d.mrs.length - rows.length) + ' older'));
   lines.push('');
   lines.push(...medianLines(d, projects.length > 1, o));
-  return { lines, legend };
+  return { lines, legend, ...pickRow(lines, draw, atLine, order, o) };
 }
 
 /** 'working' (the default) is the calendar, 'waiting' (m) the proportional view. */
 export const leadtimeView = (d: LeadtimeData, o: ViewOpts): ViewOut => (o.mode === 'waiting' ? leadtimeFlow(d, o) : leadtimeCalendar(d, o));
 
 /** "Tue 01 Dec 14:20", local time. */
-const fmtWhen = (t: number): string => new Date(t).toLocaleDateString('en-GB', { weekday: 'short', day: '2-digit', month: 'short' }) + ' ' + hhmm(t);
+const fmtWhen = (t: number, noWeekday = false): string => new Date(t).toLocaleDateString('en-GB', noWeekday ? { day: 'numeric', month: 'short' } : { weekday: 'short', day: '2-digit', month: 'short' }) + ' ' + hhmm(t);
 
 const shortProject = (p: string) => p.split('/').pop() ?? p;
 

@@ -77,8 +77,14 @@ export interface ViewOut {
   lines: string[];
   /** The one-line legend under the strip. */
   legend: string;
-  /** Swimlanes and Burn: how many entries ↑↓ can pick. */
+  /** Swimlanes, Burn and Lead time: how many entries ↑↓ can pick. */
   count?: number;
+  /** Lead time: the line (in `lines`) of the picked row, so the page can scroll it into view. */
+  selLine?: number;
+  /** Lead time: what enter / o and r open for each pickable row, in pick order. */
+  links?: ViewLink[];
 }
+/** A page the picked row can open: its merge request and the release it rode. */
+export interface ViewLink { mr: { url: string; label: string } | null; release: { url: string; label: string } | null }
 
 export const isView = (s: unknown): s is InsightsView => typeof s === 'string' && (VIEW_IDS as string[]).includes(s);

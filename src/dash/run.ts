@@ -789,7 +789,7 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
     // ←→ move between stage columns only while columns are drawn; the log pane's keys scroll what it showed
     if (!!frame.geo.graph !== !!ui.glGraph) ui = { ...ui, glGraph: !!frame.geo.graph };
     const shownLog = ui.glLog ? logReader.data(ui.glLog.jobId) : null;
-    drawnCtx = { ...ctx, log: ui.glLog && shownLog ? { lines: shownLog.lines, view: Math.max(1, (frame.geo.log?.h ?? 2) - 1) } : null };
+    drawnCtx = { ...ctx, log: ui.glLog && shownLog ? { lines: shownLog.lines, view: Math.max(1, (frame.geo.log?.h ?? 2) - 1) } : null, insightsLinks: frame.geo.insights?.links };
     const lines = frame.lines;
     out.write(diffFrame(prev, lines));
     prev = lines;

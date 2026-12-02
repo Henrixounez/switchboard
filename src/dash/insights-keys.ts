@@ -18,14 +18,20 @@ export function toInsights(ui: UiState, from: Tab): UiState {
 
 const back = (ui: UiState): UiState => ({ ...ui, tab: ui.insightsFrom && ui.insightsFrom !== 'insights' ? ui.insightsFrom : 'agents', focus: 'list' });
 
-export const INSIGHTS_HELP = 'Insights: ←→ or [ ] view · + / − period · m heatmap / burn / lead-time mode · ↑↓ scroll (swimlanes: pick a session, burn: a window) · I or esc back';
+export const INSIGHTS_HELP = 'Insights: ←→ or [ ] view · + / − period · m heatmap / burn / lead-time mode · ↑↓ scroll (swimlanes: pick a session, burn: a window, lead time: a row · enter / o its MR · r its release · y / Y copy the link) · I or esc back';
 
 export function insightsKey(ui: UiState, key: Key, ctx: DashCtx, now: number, reduce: Reduce): Reduced | null {
   const iu: InsightsUi = ui.insights ?? INSIGHTS_DEFAULT;
   const set = (p: Partial<InsightsUi>, extra: Partial<UiState> = {}): Reduced => ({ ui: { ...ui, insights: { ...iu, ...p }, ...extra }, action: null });
   const swim = iu.view === 'swimlane';
   /** ↑↓ pick an entry (a swimlane session, a burn window) instead of scrolling. */
-  const pick = swim || iu.view === 'burn';
+  const pick = swim || iu.view === 'burn' || iu.view === 'leadtime';
+  /** Lead time: open (or copy) the picked row's merge request or release. */
+  const openLink = (what: 'mr' | 'release', kind: 'open' | 'copy-url'): Reduced => {
+    const links = ctx.insightsLinks ?? [];
+    const l = links[Math.max(0, Math.min(iu.sel, links.length - 1))]?.[what];
+    return l ? { ui, action: { t: 'gl-link', kind, url: l.url, label: l.label } } : { ui: { ...ui, flash: 'no ' + (what === 'mr' ? 'merge request' : 'release') + ' link known for that row' }, action: null };
+  };
   const view = (d: -1 | 1): Reduced => {
     const i = VIEW_IDS.indexOf(iu.view);
     const next = VIEW_IDS[Math.max(0, Math.min(VIEW_IDS.length - 1, i + d))];
@@ -38,6 +44,7 @@ export function insightsKey(ui: UiState, key: Key, ctx: DashCtx, now: number, re
   };
   const move = (d: number): Reduced => (pick ? set({ sel: Math.max(0, iu.sel + d) }) : { ui: { ...ui, listOff: Math.max(0, (ui.listOff ?? 0) + d) }, action: null });
   switch (key.t) {
+    case 'enter': return iu.view === 'leadtime' ? openLink('mr', 'open') : { ui, action: null };
     case 'esc': return { ui: back(ui), action: null };
     case 'cancel': return { ui, action: { t: 'quit' } };
     case 'left': return view(-1);
@@ -50,6 +57,7 @@ export function insightsKey(ui: UiState, key: Key, ctx: DashCtx, now: number, re
     case 'btab': return { ui: goTab(ui, prevTab('insights'), 'insights'), action: null };
     case 'char': {
       const ch = key.ch;
+      if (iu.view === 'leadtime' && (ch === 'o' || ch === 'r' || ch === 'y' || ch === 'Y')) return openLink(ch === 'r' || ch === 'Y' ? 'release' : 'mr', ch === 'y' || ch === 'Y' ? 'copy-url' : 'open');
       if (ch === 'I') return { ui: back(ui), action: null };
       if (ch === 'T') return { ui: goTab(ui, 'day', 'insights'), action: null };
       if (ch === 'q') return { ui, action: { t: 'quit' } };
