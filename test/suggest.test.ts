@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import { DEFAULT_CONFIG, DEFAULT_PHASES } from '../src/config.ts';
@@ -13,7 +13,7 @@ import type { GitFs } from '../src/project/gitfs.ts';
 import { autoNameJobPath, wantsAutoHaiku, wantsLateName, type AutoNameJob } from '../src/rename.ts';
 import { runAutoName, suggestForSession } from '../src/rename-run.ts';
 import { assistantLine, cleanSuggestion, firstUserPrompts, nameContext, suggestInput, suggestName, userTextOf, SUGGEST_INSTRUCTION, SUGGEST_PROMPT_CLIP } from '../src/suggest.ts';
-import { NO_HOOKS_SETTINGS, SUGGEST_TIMEOUT_MS, summaryArgs } from '../src/summary.ts';
+import { haikuFailure, makeHaikuRunner, NO_HOOKS_SETTINGS, SUGGEST_TIMEOUT_MS, summaryArgs } from '../src/summary.ts';
 import type { HookRecord, Session } from '../src/state/model.ts';
 import { readRecord, removeRecord, writeJsonAtomic, writeRecord } from '../src/state/store.ts';
 import { cleanup, run, T0, tempDir } from './helpers.ts';
@@ -154,6 +154,66 @@ test('suggestForSession: resolves the session, asks once, stores nothing; says w
   assert.equal((await suggestForSession('nope', { sessions, git, run: async () => 'x' })).code, 1);
   // under node --test the default runner never spawns claude
   assert.equal((await suggestForSession('id-1', { sessions, git })).name, null);
+});
+
+test('suggestForSession: no message of the user in the transcript says so instead of blaming the call', async () => {
+  const p = transcript([]);
+  writeRecord({ ...rec({ transcriptPath: p }), sessionId: 'id-1' });
+  let called = false;
+  const r = await suggestForSession('id-1', { sessions: async () => [sess(1, 'x', { id: 'id-1' })], git, run: async () => { called = true; return 'X'; } });
+  assert.equal(r.code, 1);
+  assert.match(r.message, /nothing to name yet/);
+  assert.equal(called, false, 'no call for nothing to describe');
+});
+
+test('runAutoName: a name a few characters over 32 is kept; a far too long one says why', async () => {
+  const job = (prompt: string) => { writeRecord({ ...run([['SessionStart']]), sessionId: 's1', pid: 4242 }); writeJsonAtomic(autoNameJobPath('s1'), { prompt, branch: null }); };
+  job('p');
+  const r = await runAutoName('s1', { run: async () => 'Claude CLI Multi-Session Workflow', now: T0 });
+  assert.deepEqual(r, { ok: true, detail: 'Claude CLI Multi-Session Workflow' }, '33 characters, was refused');
+  job('p');
+  const bad = await runAutoName('s1', { run: async () => 'x'.repeat(60) });
+  assert.equal(bad.ok, false);
+  assert.match(bad.detail, /too long/);
+});
+
+/* ---------- the headless runner: why a call failed, one retry ---------- */
+
+function fakeClaude(script: string): { counter: string; restore: () => void } {
+  const bin = join(dir, 'bin');
+  mkdirSync(bin, { recursive: true });
+  const counter = join(dir, 'count');
+  writeFileSync(counter, '');
+  writeFileSync(join(bin, 'claude'), '#!/bin/sh\ncat >/dev/null\necho x >> "' + counter + '"\nn=$(wc -l < "' + counter + '")\n' + script + '\n');
+  chmodSync(join(bin, 'claude'), 0o755);
+  const old = process.env.PATH;
+  process.env.PATH = bin + ':' + old;
+  return { counter, restore: () => { process.env.PATH = old; } };
+}
+const calls = (f: { counter: string }) => readFileSync(f.counter, 'utf8').split('\n').filter(Boolean).length;
+
+test('makeHaikuRunner: a non-zero exit is retried once, then reports the stderr (the harmless Warning line dropped)', async () => {
+  const f = fakeClaude('if [ "$n" -lt 2 ]; then echo "Warning: Code Mode" >&2; echo "rate limited" >&2; exit 1; fi; echo "Fix Login"');
+  try {
+    assert.equal(await makeHaikuRunner(5000)('in'), 'Fix Login\n', 'the 2nd attempt answered');
+    assert.equal(calls(f), 2);
+    assert.equal(haikuFailure(), null, 'a success clears the reason');
+  } finally { f.restore(); }
+  const g = fakeClaude('echo "Warning: Code Mode" >&2; echo "boom" >&2; exit 3');
+  try {
+    assert.equal(await makeHaikuRunner(5000)('in'), null);
+    assert.equal(calls(g), 2, 'one retry, not more');
+    assert.equal(haikuFailure(), 'exit 3: boom');
+  } finally { g.restore(); }
+});
+
+test('makeHaikuRunner: a timeout is reported and never retried', async () => {
+  const f = fakeClaude('exec sleep 5');
+  try {
+    assert.equal(await makeHaikuRunner(300)('in'), null);
+    assert.equal(calls(f), 1);
+    assert.match(haikuFailure() ?? '', /^timeout after/);
+  } finally { f.restore(); }
 });
 
 /* ---------- the gates ---------- */

@@ -4,12 +4,12 @@ import { resolveRef } from './focus.ts';
 import { titleOwned } from './install/settings.ts';
 import { claudeSessionsDir } from './paths.ts';
 import { phasedTitle } from './autoname.ts';
-import { autoNameInput, autoNameJobPath, cleanAutoName, cleanUserName, displayName, isBranchTitle, setPendingName, type AutoNameJob } from './rename.ts';
+import { AUTO_NAME_ACCEPT_MAX, autoNameInput, autoNameJobPath, cleanAutoName, cleanUserName, displayName, isBranchTitle, setPendingName, type AutoNameJob } from './rename.ts';
 import type { HookRecord, Session } from './state/model.ts';
 import type { ResumeEntry } from './history/resume.ts';
 import { readJson, readRecord } from './state/store.ts';
 import { cleanSuggestion, nameContext, suggestInput, suggestName, type SuggestDeps } from './suggest.ts';
-import { runClaudeHaiku, runClaudeHaikuQuick, type RunClaude } from './summary.ts';
+import { haikuFailure, runClaudeHaiku, runClaudeHaikuQuick, type RunClaude } from './summary.ts';
 import type { TerminalAdapter } from './terminal/adapter.ts';
 import { tabTitle } from './title.ts';
 
@@ -96,8 +96,8 @@ export async function runAutoName(sessionId: string, deps: AutoNameRun = {}): Pr
   if (job.rich && !rich) return { ok: false, detail: 'no record for ' + sessionId };
   const name = rich
     ? cleanSuggestion(await run(suggestInput(nameContext(rich, {}, { branch: job.branch ?? null, prompt: job.prompt }))).catch(() => null))
-    : cleanAutoName(await run(autoNameInput(job.prompt, job.branch ?? null)));
-  if (!name) return { ok: false, detail: 'the model call produced no usable name' };
+    : cleanAutoName(await run(autoNameInput(job.prompt, job.branch ?? null)), AUTO_NAME_ACCEPT_MAX);
+  if (!name) return { ok: false, detail: 'the model call produced no usable name' + (haikuFailure() ? ' (' + haikuFailure() + ')' : ' (answer empty, on several lines or too long)') };
   // the user may have named it while Haiku was thinking
   const rec0 = readRecord(sessionId);
   const proc = readProcNaming(rec0?.pid);
@@ -118,6 +118,9 @@ export async function suggestForSession(ref: string, deps: SuggestRun): Promise<
   // an ended session may keep its hook record; when it does not, the transcript path and the folder are enough to name it
   const rec = s ? readRecord(s.id) : ended ? readRecord(ended.id) ?? ({ sessionId: ended.id, cwd: ended.cwd, transcriptPath: ended.transcriptPath } as HookRecord) : null;
   if ((!s && !ended) || !rec) return { code: 1, name: null, message: 'no session with a hook record matches "' + ref + '"' };
+  const prompts = nameContext(rec, { git: deps.git, transcript: deps.transcript }).prompts.length;
+  if (prompts === 0) return { code: 1, name: null, message: 'nothing to name yet: no message of yours in the transcript (type a name)' };
   const name = await suggestName(rec, { run: deps.run ?? guardedQuick, git: deps.git, transcript: deps.transcript });
-  return name ? { code: 0, name, message: 'haiku suggests: ' + name } : { code: 1, name: null, message: 'haiku gave no usable name (nothing to describe yet, or the call failed): type one' };
+  const why = haikuFailure();
+  return name ? { code: 0, name, message: 'haiku suggests: ' + name } : { code: 1, name: null, message: 'haiku gave no usable name (' + (why ?? 'its answer was empty, on several lines or too long') + '): type one' };
 }

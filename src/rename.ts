@@ -19,6 +19,8 @@ export const AUTO_NAME_MAX = 32;
 /** The longest name the dashboard's / CLI's Haiku suggestion may have (the automatic one keeps AUTO_NAME_MAX). */
 export const SUGGEST_NAME_MAX = 40;
 export const USER_NAME_MAX = 60;
+/** What the automatic name accepts: it is asked for AUTO_NAME_MAX, but a name a few characters over is still a good name (a 33-character answer used to get no name at all). */
+export const AUTO_NAME_ACCEPT_MAX = AUTO_NAME_MAX + 12;
 /** How much of the first prompt the auto-name sees. */
 export const PROMPT_CLIP = 1500;
 

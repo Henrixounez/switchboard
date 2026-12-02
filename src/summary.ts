@@ -85,16 +85,48 @@ export type RunClaude = (stdin: string) => Promise<string | null>;
  * no session saved, no tools, run in summarizerDir() (a temp-like dir under the state dir: gather.ts hides its transient session file),
  * stdin written then closed, killed after `timeoutMs`. null on any failure.
  */
-export const makeHaikuRunner = (timeoutMs: number): RunClaude => (stdin) => new Promise((resolve) => {
-  mkdirSync(summarizerDir(), { recursive: true });
-  const child = spawn(claudeBin(), summaryArgs(), { cwd: summarizerDir(), stdio: ['pipe', 'pipe', 'ignore'], env: { ...process.env, SWITCHBOARD_DISABLE: '1' } });
-  let out = '';
-  const timer = setTimeout(() => child.kill('SIGTERM'), timeoutMs);
-  child.stdout.on('data', (d) => (out += d));
-  child.on('error', () => { clearTimeout(timer); resolve(null); });
-  child.on('close', (code) => { clearTimeout(timer); resolve(code === 0 ? out : null); });
-  child.stdin.end(stdin);
-});
+/** Why the last headless call gave nothing ("timeout after 30s", "exit 1: <stderr tail>", "cannot start claude: …"); null after a success. The runners return null on any failure, this says which. */
+let lastFailure: string | null = null;
+export function haikuFailure(): string | null { return lastFailure; }
+
+interface Attempt { out: string | null; fail: string | null; retry: boolean }
+
+function attemptHaiku(stdin: string, timeoutMs: number): Promise<Attempt> {
+  return new Promise((resolve) => {
+    mkdirSync(summarizerDir(), { recursive: true });
+    const child = spawn(claudeBin(), summaryArgs(), { cwd: summarizerDir(), stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, SWITCHBOARD_DISABLE: '1' } });
+    let out = '';
+    let err = '';
+    let timedOut = false;
+    const timer = setTimeout(() => { timedOut = true; child.kill('SIGTERM'); }, timeoutMs);
+    child.stdout.on('data', (d) => (out += d));
+    // claude prints a harmless "Warning: …" line on every headless call: only what follows it says why the call failed
+    child.stderr.on('data', (d) => (err += d));
+    child.on('error', (e) => { clearTimeout(timer); resolve({ out: null, fail: 'cannot start claude: ' + e.message, retry: false }); });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      if (timedOut) return resolve({ out: null, fail: 'timeout after ' + Math.round(timeoutMs / 1000) + 's', retry: false });
+      if (code === 0) return resolve({ out, fail: null, retry: false });
+      const tail = err.split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('Warning:')).join(' ').slice(-160);
+      resolve({ out: null, fail: 'exit ' + code + (tail ? ': ' + tail : ''), retry: true });
+    });
+    child.stdin.on('error', () => { /* the child died before reading: its exit says why */ });
+    child.stdin.end(stdin);
+  });
+}
+
+/** One retry after a non-zero exit (a rate-limit blip, a claude that was still updating): never after a timeout, nobody should wait twice as long. */
+export const RETRY_DELAY_MS = 800;
+
+export const makeHaikuRunner = (timeoutMs: number): RunClaude => async (stdin) => {
+  let a = await attemptHaiku(stdin, timeoutMs);
+  if (a.retry) {
+    await new Promise((r) => setTimeout(r, RETRY_DELAY_MS));
+    a = await attemptHaiku(stdin, timeoutMs);
+  }
+  lastFailure = a.fail;
+  return a.out;
+};
 
 export const runClaudeHaiku: RunClaude = makeHaikuRunner(90_000);
 /** Somebody is waiting for the answer (the dashboard's Tab, sb rename --suggest): give up sooner. */
