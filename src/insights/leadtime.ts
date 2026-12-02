@@ -113,6 +113,9 @@ export function leadtimeData(i: {
       const first = firstEvent.get(owner.session) ?? null;
       const prev = (i.links.bySession.get(owner.session) ?? []).filter((l) => l.key !== key && l.source === 'created' && base > l.at).map((l) => l.at);
       start = first === null ? null : Math.max(first, ...prev.filter((t) => t >= first));
+      // a session that began after the MR was opened (it picked the MR up later) says nothing about when the work began: the MR's own opening does
+      const firstKnown = minOf([opened, mergedAt]);
+      if (start !== null && firstKnown !== null && start > firstKnown) start = null;
     }
     const proj = k.project.toLowerCase();
     const after = (env: 'staging' | 'production'): Rel | null => {

@@ -249,6 +249,9 @@ test('lead time data: milestones come from the ledger, the watcher events, merge
   const m = d.mrs.find((x) => x.iid === 7)!;
   assert.equal(m.title, 'feat: seven');
   assert.equal(m.at.start, at(9, 30), 'the session start is the MR it opened just before this one');
+  const late = leadtimeData({ now: NOW, days: 7, events: [ev(at(12), 's1', 'SessionStart', 'idle')], links: foldLinks([{ session: 's1', project: 'g/p', iid: 5, source: 'created', at: at(9) }]), fleet: [], merged: {}, fleetEvents: [{ id: 'o', at: at(9), type: 'mr-opened', mr: 'g/p!5' }], facts: {}, deploys: [] });
+  assert.equal(late.mrs[0].at.start, null, 'a session that began after the MR opened does not move its start');
+  assert.equal(segments(late.mrs[0], NOW)[0].from, at(9), 'the bar begins at the opening');
   assert.equal(m.at.opened, at(10), 'the earlier of the ledger and the event');
   assert.equal(m.at.green, at(10, 5), 'the first green pipeline');
   assert.equal(m.at.review, at(11));
