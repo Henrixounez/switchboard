@@ -257,6 +257,29 @@ test('lead time data: milestones come from the ledger, the watcher events, merge
   assert.equal(m.at.prod, at(15), 'the project path is case-insensitive, and another project does not count');
 });
 
+test('lead time view: split by project, then by the release each MR rode out in (staging △ and production ▲ blocks, version and date)', () => {
+  const rel = (v: string | null, h: number) => ({ at: at(h), version: v, sha: v ? 'sha-' + v : null });
+  const mk = (project: string, iid: number, prod: ReturnType<typeof rel> | null, stg: ReturnType<typeof rel> | null, merged: number | null) => ({
+    ...full({ opened: at(9), green: at(9, 30), merged, staging: stg?.at ?? null, prod: prod?.at ?? null }), key: project + '!' + iid, project, iid, title: 'mr ' + iid, open: merged === null, rel: { staging: stg, prod },
+  });
+  const mrs = [
+    mk('g/api', 12, null, null, null),
+    mk('g/api', 11, null, rel('v1.9.0', 13), at(12)),
+    mk('g/api', 10, rel('v1.8.0', 15), rel('v1.8.0', 13), at(11)),
+    mk('g/api', 9, rel('v1.8.0', 15), rel('v1.7.0', 10), at(10)),
+    mk('g/app', 5, rel(null, 17), null, at(16)),
+  ];
+  const text = leadtimeView({ mrs, recorded: 5, now: NOW }, opts()).lines.join('\n');
+  const at_ = (re: RegExp) => text.search(re);
+  assert.ok(at_(/api\b.*3?\d? merge requests?/) >= 0 && at_(/\bapp\b.*1 merge request/) > at_(/\bapi\b/), 'one block per project');
+  assert.match(text, /not on staging yet · 1/);
+  assert.match(text, /△ v1\.9\.0 +on staging \w{3} \d\d \w{3} 13:00 · 1 MR\b/);
+  assert.match(text, /▲ v1\.8\.0 +in production .*· 2 MRs/, 'two MRs share one production release');
+  assert.match(text, /▲ release +in production/, 'a release nobody gave a version to is still named');
+  assert.ok(at_(/not on staging yet/) < at_(/△ v1\.9\.0/) && at_(/△ v1\.9\.0/) < at_(/▲ v1\.8\.0/), 'oldest stage first');
+  assert.match(text, /median +api /, 'a median line per project when there are several');
+});
+
 test('lead time view: a bar per MR, glyphs per stretch, the median footer says where the time goes; fits 120 and 200; empty degrades', () => {
   const mrs = [
     full({ start: at(9), opened: at(10), green: at(10, 30), review: at(14), merged: at(15), staging: at(16), prod: at(18) }),

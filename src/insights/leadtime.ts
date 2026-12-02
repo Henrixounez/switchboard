@@ -15,7 +15,7 @@ import { readBeyond, readMerged, type MergedEntry } from '../gitlab/lot3-cache.t
 import type { FleetEvent, Mr } from '../gitlab/types.ts';
 import type { ReportEvent } from '../cost/report.ts';
 import { clipW, padW } from '../dash/text.ts';
-import { DAY_MS, fmtSpan, heading, median, notEnough } from './charts.ts';
+import { DAY_MS, fmtSpan, heading, hhmm, median, notEnough } from './charts.ts';
 import { readEventsCached, recordedDays } from './events.ts';
 import { readCache, writeCache } from './store.ts';
 import type { ReadDeps, RefreshCtx, ViewOpts, ViewOut } from './types.ts';
@@ -44,14 +44,17 @@ export interface LtMr {
   open: boolean;
   /** The fleet says approvals are still missing: an open MR past its CI is then waiting in review, else in the merge queue. */
   needsReview: boolean;
+  /** The first staging / production deploy after the merge: when, which version (null: nobody recorded one), which commit. */
+  rel?: { staging: Rel | null; prod: Rel | null };
 }
+export interface Rel { at: number; version: string | null; sha: string | null }
 export interface LeadtimeData { mrs: LtMr[]; recorded: number; now: number }
 
 /** What refreshLeadtime keeps per MR (insights/mrs.json). */
 export interface MrFacts { fetchedAt: number; openedAt: number | null; mergedAt: number | null; firstGreenAt: number | null; reviewAt: number | null; approvedAt: number | null; state: string; complete: boolean }
 interface MrCache { v: 1; mrs: Record<string, MrFacts> }
 
-export interface Deploy { project: string; env: 'staging' | 'production'; at: number; sha: string | null }
+export interface Deploy { project: string; env: 'staging' | 'production'; at: number; sha: string | null; version?: string | null }
 
 const envOf = (s: string): 'staging' | 'production' | null => (/prod/i.test(s) ? 'production' : /stag/i.test(s) ? 'staging' : null);
 
@@ -80,6 +83,9 @@ export function leadtimeData(i: {
   const fleetBy = new Map(i.fleet.map((m) => [linkKey(m.projectPath, m.iid), m] as const));
   const firstEvent = new Map<string, number>();
   for (const e of i.events) if (!firstEvent.has(e.session) || e.t < firstEvent.get(e.session)!) firstEvent.set(e.session, e.t);
+  // a deploy that names no version borrows the one another source recorded for the same commit
+  const versionOf = new Map<string, string>();
+  for (const dp of i.deploys) if (dp.version && dp.sha) versionOf.set(dp.project.toLowerCase() + '|' + dp.sha, dp.version);
   const out: LtMr[] = [];
   for (const [key, k] of keys) {
     const evs = (evBy.get(key) ?? []).sort((a, b) => a.at - b.at);
@@ -101,14 +107,20 @@ export function leadtimeData(i: {
       start = first === null ? null : Math.max(first, ...prev.filter((t) => t >= first));
     }
     const proj = k.project.toLowerCase();
-    const after = (env: 'staging' | 'production') => minOf(i.deploys.filter((d) => d.project.toLowerCase() === proj && d.env === env && mergedAt !== null && d.at >= mergedAt).map((d) => d.at));
-    const stg = mergedAt === null ? null : after('staging');
-    const prd = mergedAt === null ? null : after('production');
+    const after = (env: 'staging' | 'production'): Rel | null => {
+      let best: Deploy | null = null;
+      for (const dp of i.deploys) if (dp.project.toLowerCase() === proj && dp.env === env && mergedAt !== null && dp.at >= mergedAt && (!best || dp.at < best.at)) best = dp;
+      return best ? { at: best.at, sha: best.sha, version: best.version ?? (best.sha ? versionOf.get(proj + '|' + best.sha) ?? null : null) } : null;
+    };
+    const stgRel = mergedAt === null ? null : after('staging');
+    const prdRel = mergedAt === null ? null : after('production');
+    const stg = stgRel?.at ?? null;
+    const prd = prdRel?.at ?? null;
     const at: Record<Ms, number | null> = { start, opened, green, review, merged: mergedAt, staging: stg, prod: prd };
     const last = Math.max(...MS_ORDER.map((m) => at[m] ?? 0));
     if (last < since && !openKeys.has(key)) continue;
     if (last <= 0) continue;
-    out.push({ key, project: k.project, iid: k.iid, title: k.title || merged.get(key)?.title || '', session: owner?.session ?? null, at, open: mergedAt === null, needsReview: fleetBy.get(key)?.approved === false && (fleetBy.get(key)?.approvalsRequired ?? 0) > 0 });
+    out.push({ key, project: k.project, iid: k.iid, title: k.title || merged.get(key)?.title || '', session: owner?.session ?? null, at, rel: { staging: stgRel, prod: prdRel }, open: mergedAt === null, needsReview: fleetBy.get(key)?.approved === false && (fleetBy.get(key)?.approvalsRequired ?? 0) > 0 });
   }
   out.sort((a, b) => (b.at.opened ?? b.at.merged ?? 0) - (a.at.opened ?? a.at.merged ?? 0));
   return { mrs: out, recorded: recordedDays(i.events), now: i.now };
@@ -158,7 +170,7 @@ export function readDeploys(): Deploy[] {
   for (const e of safe(() => readFleetEvents(), [])) {
     if (e.type !== 'release-deployed') continue;
     const env = envOf(String(e.env ?? ''));
-    if (env && typeof e.projectPath === 'string') out.push({ project: e.projectPath, env, at: e.at, sha: typeof e.sha === 'string' ? e.sha : null });
+    if (env && typeof e.projectPath === 'string') out.push({ project: e.projectPath, env, at: e.at, sha: typeof e.sha === 'string' ? e.sha : null, version: typeof e.version === 'string' && e.version ? e.version : null });
   }
   for (const [p, b] of Object.entries(safe(() => readBeyond(), {}))) {
     for (const d of b.deploys?.list ?? []) {
@@ -170,8 +182,8 @@ export function readDeploys(): Deploy[] {
   const rc = safe(() => readCache<Record<string, any>>('releases'), null);
   for (const [p, v] of Object.entries(rc ?? {})) {
     if (!v || typeof v !== 'object') continue;
-    for (const x of Array.isArray(v.prod) ? v.prod : []) if (typeof x?.at === 'number') out.push({ project: p, env: 'production', at: x.at, sha: typeof x.sha === 'string' ? x.sha : null });
-    for (const x of Array.isArray(v.staging) ? v.staging : []) if (typeof x?.at === 'number') out.push({ project: p, env: 'staging', at: x.at, sha: typeof x.sha === 'string' ? x.sha : null });
+    for (const x of Array.isArray(v.prod) ? v.prod : []) if (typeof x?.at === 'number') out.push({ project: p, env: 'production', at: x.at, sha: typeof x.sha === 'string' ? x.sha : null, version: typeof x.version === 'string' && x.version ? x.version : null });
+    for (const x of Array.isArray(v.staging) ? v.staging : []) if (typeof x?.at === 'number') out.push({ project: p, env: 'staging', at: x.at, sha: typeof x.sha === 'string' ? x.sha : null, version: typeof x.version === 'string' && x.version ? x.version : null });
   }
   return out;
 }
@@ -197,8 +209,8 @@ export function leadtimeView(d: LeadtimeData, o: ViewOpts): ViewOut {
   const legend = (Object.keys(SEG_NAME) as Array<Exclude<Ms, 'start'>>).map((k) => o.c(SEG_GLYPH[k].code, SEG_GLYPH[k].g.repeat(2)) + ' ' + SEG_NAME[k]).join('  ') + o.c('90', '  · dim = still pending');
   if (!d.mrs.length) return { lines: [' ' + o.c('90', notEnough(d.recorded, 'a lead-time flow') + ' · no merge request of mine in the last ' + o.days + ' days')], legend };
   const rows = d.mrs.slice(0, Math.max(5, Math.min(30, o.h - 6)));
-  const segsOf = rows.map((m) => segments(m, d.now));
-  const maxTotal = Math.max(1, ...segsOf.map(total));
+  const segsOf = new Map(rows.map((m) => [m, segments(m, d.now)] as const));
+  const maxTotal = Math.max(1, ...[...segsOf.values()].map(total));
   const idW = 6;
   const titleW = Math.max(14, Math.min(44, Math.floor(o.w * 0.24)));
   const note = o.w >= 150;
@@ -206,25 +218,51 @@ export function leadtimeView(d: LeadtimeData, o: ViewOpts): ViewOut {
   // 1 margin, id, title, 2 gap, the bar, 7 for the total, then the per-stretch note
   const barW = Math.max(16, o.w - 1 - idW - titleW - 2 - 7 - (note ? 2 + durW : 0) - 1);
   const lines: string[] = [heading('last ' + o.days + ' days · ' + d.mrs.length + ' merge request' + (d.mrs.length === 1 ? '' : 's'), o.w - 1, o.c)];
-  rows.forEach((m, r) => {
-    const segs = segsOf[r];
+  const row = (m: LtMr): string => {
+    const segs = segsOf.get(m)!;
     const cells = allocate(segs, maxTotal, barW);
     const bar = segs.map((s, k) => { const g = SEG_GLYPH[s.ms]; return cells[k] ? o.c(s.pending ? '90' : g.code, g.g.repeat(cells[k])) : ''; }).join('');
-    const tot = total(segs);
     const detail = note ? segs.map((s) => (s.pending ? '…' : '') + SEG_NAME[s.ms] + ' ' + fmtSpan(s.to - s.from)).join(' · ') : '';
-    const tail = padW(o.c(m.open ? '33' : '90', fmtSpan(tot)), 7, true) + (detail ? '  ' + o.c('90', clipW(detail, durW)) : '');
-    lines.push(' ' + padW('!' + m.iid, idW) + padW(clipW(shortProject(m.project) + ' ' + m.title, titleW), titleW) + '  ' + padW(bar, barW) + tail);
-  });
+    const tail = padW(o.c(m.open ? '33' : '90', fmtSpan(total(segs))), 7, true) + (detail ? '  ' + o.c('90', clipW(detail, durW)) : '');
+    return ' ' + padW('!' + m.iid, idW) + padW(clipW(m.title, titleW), titleW) + '  ' + padW(bar, barW) + tail;
+  };
+  const projects = [...new Set(rows.map((m) => m.project))];
+  for (const p of projects) {
+    const mine = rows.filter((m) => m.project === p);
+    lines.push('');
+    lines.push(' ' + o.c('1', shortProject(p)) + o.c('90', '  ' + mine.length + ' merge request' + (mine.length === 1 ? '' : 's')));
+    // the way out, oldest stage first: not on staging yet, then one block per staging release, then one per production release (newest first)
+    const out = (sel: (m: LtMr) => Rel | null, label: string, glyph: string, code: string, list: LtMr[]) => {
+      const by = new Map<string, LtMr[]>();
+      for (const m of list) { const r = sel(m)!; const k = r.sha ?? r.version ?? String(r.at); by.set(k, [...(by.get(k) ?? []), m]); }
+      const first = (g: LtMr[]) => Math.min(...g.map((m) => sel(m)!.at));
+      for (const g of [...by.values()].sort((x, y) => first(y) - first(x))) {
+        const r = sel(g[0])!;
+        const name = g.map((m) => sel(m)!.version).find((v) => v) ?? (r.sha ? r.sha.slice(0, 8) : 'release');
+        lines.push('   ' + o.c(code, glyph) + ' ' + o.c('1', name) + o.c('90', '  ' + label + ' ' + fmtWhen(first(g)) + ' · ' + g.length + ' MR' + (g.length === 1 ? '' : 's')));
+        for (const m of g) lines.push(row(m));
+      }
+    };
+    const noStg = mine.filter((m) => !m.rel?.staging && !m.rel?.prod);
+    if (noStg.length) { lines.push('   ' + o.c('90', '○ not on staging yet · ' + noStg.length)); for (const m of noStg) lines.push(row(m)); }
+    out((m) => m.rel?.staging ?? null, 'on staging', '△', SEG_GLYPH.staging.code, mine.filter((m) => !m.rel?.prod && m.rel?.staging));
+    out((m) => m.rel?.prod ?? null, 'in production', '▲', SEG_GLYPH.prod.code, mine.filter((m) => m.rel?.prod));
+  }
   if (d.mrs.length > rows.length) lines.push(o.c('90', '   … ' + (d.mrs.length - rows.length) + ' older'));
-  const med = segmentMedians(d.mrs, d.now);
   lines.push('');
-  if (med.length) {
-    lines.push(' median  ' + med.map((x) => o.c(SEG_GLYPH[x.ms].code, SEG_GLYPH[x.ms].g) + ' ' + SEG_NAME[x.ms] + ' ' + fmtSpan(x.median)).join('   '));
+  for (const p of [...new Set(d.mrs.map((m) => m.project))]) {
+    const med = segmentMedians(d.mrs.filter((m) => m.project === p), d.now);
+    if (!med.length) continue;
+    const who = projects.length > 1 ? o.c('1', shortProject(p)) + '  ' : '';
+    lines.push(' median  ' + who + med.map((x) => o.c(SEG_GLYPH[x.ms].code, SEG_GLYPH[x.ms].g) + ' ' + SEG_NAME[x.ms] + ' ' + fmtSpan(x.median)).join('   '));
     const lost = [...med].filter((x) => x.ms !== 'opened').sort((a, b) => b.median - a.median)[0];
-    if (lost) lines.push(' most time lost in: ' + o.c('1', SEG_NAME[lost.ms]) + ' ' + fmtSpan(lost.median) + o.c('90', '  (median over ' + lost.n + ' merge request' + (lost.n === 1 ? '' : 's') + ')'));
+    if (lost) lines.push(' most time lost in: ' + o.c('1', SEG_NAME[lost.ms]) + ' ' + fmtSpan(lost.median) + o.c('90', '  (median over ' + lost.n + ' merge request' + (lost.n === 1 ? '' : 's') + (projects.length > 1 ? ', ' + shortProject(p) : '') + ')'));
   }
   return { lines, legend };
 }
+
+/** "Tue 01 Dec 14:20", local time. */
+const fmtWhen = (t: number): string => new Date(t).toLocaleDateString('en-GB', { weekday: 'short', day: '2-digit', month: 'short' }) + ' ' + hhmm(t);
 
 const shortProject = (p: string) => p.split('/').pop() ?? p;
 
