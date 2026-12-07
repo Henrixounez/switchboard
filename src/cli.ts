@@ -43,7 +43,8 @@ const HELP = `switchboard: juggle several Claude Code sessions (Terminal.app)
   sb notifier install [--dry-run]   build "Switchboard Notifier.app" (terminal-notifier with the Switchboard icon and name); --dry-run prints the steps
   sb doctor [--settings P] [--notify-test]
   sb channel                  the switchboard channel (an MCP server Claude Code starts; see README "Answer from the dashboard")
-  sb channel install [--apply]   print (--apply: register) the MCP entry and the fish alias that load it
+  sb channel install [--apply]   print (--apply: register) the MCP entry and the fish function that loads it
+  sb channel off|on|status       stop / resume loading the channel in new claude sessions (config channel.enabled; one call: SWITCHBOARD_CHANNEL=0 claude)
 ${LOT2_HELP}${LOT3_HELP}`;
 
 function flag(args: string[], name: string): string | null {
@@ -193,7 +194,15 @@ export async function main(cmd: string | undefined, args: string[]): Promise<num
     }
 
     case 'channel': {
-      if (args[0] !== 'install') { console.error('usage: sb channel (started by Claude Code) | sb channel install [--apply]'); return 2; }
+      if (args[0] === 'flag') {
+        const { runChannelFlag } = await import('./channel/install.ts');
+        return runChannelFlag(args.slice(1), (s) => console.log(s), loadConfig().channel?.enabled !== false);
+      }
+      if (args[0] === 'on' || args[0] === 'off' || args[0] === 'status') {
+        const { runChannelSwitch } = await import('./channel/install.ts');
+        return runChannelSwitch(args[0], (s) => console.log(s), (s) => console.error(s));
+      }
+      if (args[0] !== 'install') { console.error('usage: sb channel (started by Claude Code) | sb channel install [--apply] | sb channel on|off|status'); return 2; }
       const { runChannelInstall } = await import('./channel/install.ts');
       return runChannelInstall(args.slice(1), (s) => console.log(s), (s) => console.error(s));
     }

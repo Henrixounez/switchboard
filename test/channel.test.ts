@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { ChannelCore, INSTRUCTIONS, LATEST_PROTOCOL, RESOLVED_GRACE_MS, startChannel, type ChannelDeps } from '../src/channel/server.ts';
 import { briefViaChannel, channelCall } from '../src/channel/client.ts';
 import { channelFile, channelFor, channelProven, channelSock, readChannels, type ChannelInfo } from '../src/channel/state.ts';
-import { runChannelInstall, FISH_ALIAS, mcpEntry } from '../src/channel/install.ts';
+import { runChannelInstall, runChannelFlag, channelFlagArgs, FISH_FUNCTION, FISH_MARKER, LEGACY_FISH_ALIAS, DEV_FLAG, mcpEntry } from '../src/channel/install.ts';
 import { appDir } from '../src/install/app.ts';
 
 // unix socket paths are limited to 104 bytes on macOS: the temp home is too deep, so the channel dir is a short one
@@ -248,14 +248,38 @@ test('channel install: prints the entry (installed copy, absolute node) and the 
   assert.equal(entry.command, process.execPath);
   assert.ok(entry.command.startsWith('/'));
   assert.deepEqual(entry.args, [join(appDir(), 'bin', 'sb.ts'), 'channel']);
-  assert.equal(FISH_ALIAS, "alias claude 'claude --dangerously-load-development-channels server:switchboard'");
   assert.equal(runChannelInstall([], (s) => log.push(s), (s) => log.push(s), deps), 0);
   assert.ok(log.some((l) => l.includes(JSON.stringify(entry))));
-  assert.ok(log.some((l) => l.trim() === FISH_ALIAS));
+  assert.ok(log.some((l) => l.trim() === FISH_FUNCTION[1].trim()));
   assert.equal(calls.length, 0);
   assert.equal(existsSync(fish), false);
   assert.equal(runChannelInstall(['--apply'], () => {}, () => {}, deps), 0);
   assert.deepEqual(calls.map((c) => JSON.parse(c)), [entry]);
   assert.equal(runChannelInstall(['--apply'], () => {}, () => {}, deps), 0);
-  assert.equal(readFileSync(fish, 'utf8').split('\n').filter((l) => l === FISH_ALIAS).length, 1);
+  assert.equal(readFileSync(fish, 'utf8').split('\n').filter((l) => l === FISH_FUNCTION[0]).length, 1);
+});
+
+test('channel install --apply replaces the old alias (it put the flag before "update") with the function, keeping the rest of config.fish', () => {
+  const fish = join(mkdtempSync(join(tmpdir(), 'sbch-fish-')), 'config.fish');
+  writeFileSync(fish, 'set -x A 1\n' + FISH_MARKER + '\n' + LEGACY_FISH_ALIAS + '\nset -x B 2\n');
+  const deps = { addMcp: () => ({ code: 0, out: '' }), fishConfig: () => fish };
+  assert.equal(runChannelInstall(['--apply'], () => {}, () => {}, deps), 0);
+  assert.equal(readFileSync(fish, 'utf8'), 'set -x A 1\nset -x B 2\n' + FISH_MARKER + '\n' + FISH_FUNCTION.join('\n') + '\n');
+});
+
+test('channelFlagArgs: the flag goes last; off, a subcommand, or a non-interactive call leaves claude alone', () => {
+  const flag = DEV_FLAG.split(' ');
+  assert.deepEqual(channelFlagArgs([], true, {}), flag);
+  assert.deepEqual(channelFlagArgs(['fix the bug', '--resume'], true, {}), flag);
+  assert.deepEqual(channelFlagArgs([], false, {}), []);
+  for (const v of ['0', 'off', 'false']) assert.deepEqual(channelFlagArgs([], true, { SWITCHBOARD_CHANNEL: v }), []);
+  assert.deepEqual(channelFlagArgs([], true, { SWITCHBOARD_CHANNEL: '1' }), flag);
+  for (const sub of ['update', 'mcp', 'doctor', 'plugin']) assert.deepEqual(channelFlagArgs([sub, 'list'], true, {}), []);
+  for (const a of ['-p', '--print', '--version', '--help']) assert.deepEqual(channelFlagArgs([a, 'x'], true, {}), []);
+  const sub: string[] = [];
+  runChannelFlag(['--', 'update'], (s) => sub.push(s), true);
+  assert.equal(sub.length, 0);
+  const plain: string[] = [];
+  runChannelFlag(['--'], (s) => plain.push(s), true);
+  assert.deepEqual(plain, flag);
 });

@@ -65,6 +65,7 @@ export const SETTINGS: SettingDef[] = [
   }),
   def('update.everyHours', 'number', DEFAULT_UPDATE.everyHours, 'check for an update at most this often, in hours', { min: 0.5, max: 720, note: 'the watcher and an open dashboard look; a failed check retries after an hour at most' }),
   def('update.runTests', 'bool', DEFAULT_UPDATE.runTests, 'run the whole test suite before an update is copied to the installed copy', { note: 'off: an update is a pull and a copy (about 3 s); on: 10 to 25 s more, and a red suite leaves the installed copy as it was' }),
+  def('channel.enabled', 'bool', true, 'start claude with the switchboard channel (allow / deny and briefs from the dashboard)', { section: 'Channel', note: 'off while an admin has not enabled channels: claude starts as plain claude (sessions already running keep theirs). Same as sb channel off / on' }),
   def('notifications.backend', 'enum', DEFAULT_CONFIG.notifications.backend, 'what posts the banners', { options: ['auto', 'alerter', 'terminal-notifier', 'osascript'], section: 'Notifications', note: 'auto = alerter (action buttons: brew install vjeantet/tap/alerter) when installed, else terminal-notifier, else osascript' }),
   def('notifications.volume', 'number', DEFAULT_CONFIG.notifications.volume, 'sound volume, 0 (silent) to 1', { min: 0, max: 1, note: 'sound names: notifications.sounds in config.json (system sounds or ~/Library/Sounds)' }),
   def('notifications.speak', 'bool', DEFAULT_CONFIG.notifications.speak, 'say "<session> needs you" out loud (needs-you and escalations)'),

@@ -75,6 +75,8 @@ export interface Config {
   install?: { appDir?: string; binDir?: string };
   /** Update check against the checkout's origin/main (src/update/): off, notify (header chip + inbox) or auto (apply when safe). */
   update?: UpdateConfig;
+  /** The switchboard channel (sb channel install): false stops the fish function from adding the flag, for a while. */
+  channel?: { enabled: boolean };
 }
 
 export interface UpdateConfig {
@@ -310,6 +312,7 @@ export const DEFAULT_CONFIG: Config = {
   phases: DEFAULT_PHASES,
   gitlab: DEFAULT_GITLAB,
   update: DEFAULT_UPDATE,
+  channel: { enabled: true },
 };
 
 function merge<T>(base: T, over: unknown): T {

@@ -289,8 +289,8 @@ A session started with switchboard's channel can be answered from `sb dash` with
 Opt in:
 
 1. `sb self-update`: the channel runs the installed copy.
-2. `sb channel install` prints the user-scope MCP entry (absolute node path + `~/.local/share/switchboard/app/bin/sb.ts channel`) and the fish alias `alias claude 'claude --dangerously-load-development-channels server:switchboard'`. `sb channel install --apply` registers the entry with `claude mcp add-json --scope user` and appends the alias to `~/.config/fish/config.fish`.
-3. Start sessions with the alias. Each start shows Claude Code's development-channel warning, which you confirm.
+2. `sb channel install` prints the user-scope MCP entry (absolute node path + `~/.local/share/switchboard/app/bin/sb.ts channel`) and a fish function `claude` that runs `claude <your arguments> --dangerously-load-development-channels server:switchboard` (the flag takes a list, so it goes last: in front it swallowed `claude update`). `sb channel install --apply` registers the entry with `claude mcp add-json --scope user` and appends the function to `~/.config/fish/config.fish`, replacing the alias an earlier version wrote. The function asks `sb channel flag` on every call, which adds nothing for a subcommand (`update`, `mcp`, `doctor`, `plugin`…), for `-p` / `--version` / `--help`, and while the channel is off.
+3. Start sessions with `claude`. Each start shows Claude Code's development-channel warning, which you confirm.
 
 How it works: the server finds its session through its parent `claude` process (`~/.claude/sessions/<pid>.json`, the same file the hooks use). It writes `~/.local/state/switchboard/channels/<pid>.json` (the session and the waiting prompt) and listens on `<pid>.sock` beside it. The socket is mode 0600 in a 0700 directory. Both files are removed when the session ends. A prompt is dropped from the dashboard once the session stops needing you, for example when it was answered in the terminal.
 
@@ -298,6 +298,7 @@ Caveats:
 - Channels are a Claude Code **research preview**: the flag and the protocol may change. Custom channels load only with `--dangerously-load-development-channels`, never in `-p` mode.
 - Channels need claude.ai or Console authentication. On a Team or Enterprise plan an admin must enable them (`channelsEnabled`). Without that, the server connects but no prompt or message arrives, and the dashboard shows `channel loaded, not confirmed (org policy may block it)` instead of the `⌁` mark.
 - Only sessions started with the flag have a channel.
+- **Switch it off while an admin has not enabled channels:** `sb channel off` (config `channel.enabled: false`, also in the settings screen `,` under Channel) makes new `claude` calls start as plain claude; `sb channel on` brings it back, `sb channel status` shows it. One call only: `SWITCHBOARD_CHANNEL=0 claude`. Sessions already running keep their channel.
 - Relay covers tool approvals only. Plan approval, questions, trust and MCP consent dialogs stay in the terminal.
 - In auto mode the classifier answers, so no prompt reaches the channel.
 - Claude Code's v2 MCP runtime does not register a channel on protocol revision 2026-07-28. The server answers an older revision. If the channel still does not register, start Claude Code with `MCP_PROTOCOL_NEGOTIATION=legacy`.

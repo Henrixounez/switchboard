@@ -189,14 +189,14 @@ test('the screen marks values that differ from the default, explains the highlig
   const values = settingValues({ autoName: 'haiku', gitlab: { todos: 'all' } });
   const ui = { ...opened(values), settingValues: values };
   // tall enough for every setting (the Notifications section included): the window scrolls otherwise
-  const f = layoutFrame(input(), ui, { cols: 90, rows: 44 }, false);
+  const f = layoutFrame(input(), ui, { cols: 90, rows: 48 }, false);
   const text = f.lines.join('\n');
   assert.match(text, /▸ autoName\s+haiku\s+\*/);
   assert.match(text, /gitlab\.todos\s+all\s+\*/);
   assert.match(text, /dashboard\.tabTint\s+false\s{2,}[^*]/, 'a default value carries no mark');
   assert.match(text, /default true · values true \| false \| haiku · now haiku/);
   assert.match(text, /one Haiku call per new session/);
-  assert.ok(f.lines.every((l) => l.length <= 90) && f.lines.length <= 44);
+  assert.ok(f.lines.every((l) => l.length <= 90) && f.lines.length <= 48);
   assert.match(text, /Notifications/, 'the notification settings sit under their own heading');
   assert.equal(f.geo.overlay, 'settings');
   assert.equal(f.geo.detailX, 0);
