@@ -252,6 +252,8 @@ test('lead time data: milestones come from the ledger, the watcher events, merge
   const late = leadtimeData({ now: NOW, days: 7, events: [ev(at(12), 's1', 'SessionStart', 'idle')], links: foldLinks([{ session: 's1', project: 'g/p', iid: 5, source: 'created', at: at(9) }]), fleet: [], merged: {}, fleetEvents: [{ id: 'o', at: at(9), type: 'mr-opened', mr: 'g/p!5' }], facts: {}, deploys: [] });
   assert.equal(late.mrs[0].at.start, null, 'a session that began after the MR opened does not move its start');
   assert.equal(segments(late.mrs[0], NOW)[0].from, at(9), 'the bar begins at the opening');
+  const left = leadtimeData({ now: NOW, days: 7, events: [], links: foldLinks([{ session: 's1', project: 'g/p', iid: 5, source: 'created', at: at(9) }]), fleet: [], merged: {}, fleetEvents: [{ id: 'l', at: at(10), type: 'mr-left', mr: 'g/p!5', iid: 5, projectPath: 'g/p', title: 'feat: five' }], facts: {}, deploys: [] });
+  assert.equal(left.mrs[0].title, 'feat: five', 'an MR no longer in the fleet or the merged cache keeps the title its fleet events carried');
   assert.equal(m.at.opened, at(10), 'the earlier of the ledger and the event');
   assert.equal(m.at.green, at(10, 5), 'the first green pipeline');
   assert.equal(m.at.review, at(11));

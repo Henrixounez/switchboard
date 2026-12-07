@@ -78,6 +78,11 @@ export function leadtimeData(i: {
   const add = (project: string, iid: number, title: string) => { const k = linkKey(project, iid); if (!keys.has(k) || !keys.get(k)!.title) keys.set(k, { project, iid, title }); };
   for (const m of i.fleet) add(m.projectPath, m.iid, m.title);
   for (const m of Object.values(i.merged)) add(m.projectPath, m.iid, m.title);
+  // a merged entry is dropped once settled and the fleet only holds open MRs: the opened / left / merged events still carry the title (newest first)
+  for (const e of [...i.fleetEvents].sort((a, b) => b.at - a.at)) {
+    const iid = Number(e.iid), project = typeof e.projectPath === 'string' ? e.projectPath : '';
+    if (typeof e.title === 'string' && e.title && project && iid) add(project, iid, e.title);
+  }
   for (const l of i.links.owner.values()) add(l.project, l.iid, '');
   const evBy = new Map<string, FleetEvent[]>();
   for (const e of i.fleetEvents) if (e.mr) evBy.set(e.mr.toLowerCase(), [...(evBy.get(e.mr.toLowerCase()) ?? []), e]);
