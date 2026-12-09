@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { classifyFailure, findBin, type RunCli } from '../project/forge.ts';
 import { home } from '../paths.ts';
+import { ETAG_MAX_BODY, etagEligible, readEtag, writeEtag } from './etag.ts';
 
 export type ApiStatus = 'ok' | 'auth' | 'rate-limited' | 'forbidden' | 'not-found' | 'refused' | 'error';
 
@@ -150,7 +151,9 @@ async function call(args: string[], deps: GlabDeps): Promise<ApiResult> {
   const { holdUntil, remaining } = holdFrom(headers, now);
   let parsed: unknown = body;
   try { parsed = JSON.parse(body); } catch { /* a trace is plain text */ }
-  const failed = r.code !== 0 || (httpStatus !== null && httpStatus >= 400);
+  // 304 (a conditional GET that matched): glab exits 1 and prints the status line only. Not a failure; glabRest puts the stored body back.
+  const notModified = httpStatus === 304;
+  const failed = (r.code !== 0 && !notModified) || (httpStatus !== null && httpStatus >= 400);
   if (!failed) return { status: 'ok', body: parsed, httpStatus, headers, holdUntil, rateLimitRemaining: remaining };
   const text = r.stderr + '\n' + (typeof parsed === 'string' ? parsed : JSON.stringify(parsed ?? ''));
   return { status: classify(httpStatus, text), body: parsed, httpStatus, headers, holdUntil, rateLimitRemaining: remaining, error: oneLine(r.stderr || body) };
@@ -173,7 +176,24 @@ export async function glabRest(path: string, deps: GlabDeps, method = 'GET', hea
   if (why) return { status: 'refused', body: null, httpStatus: null, headers: {}, holdUntil: null, rateLimitRemaining: null, error: why };
   // "-X GET" always: glab switches to POST by itself as soon as a field is passed.
   const extra = Object.entries(headers).flatMap(([k, v]) => ['-H', k + ': ' + v]);
-  return call(['api', '-i', '-X', method.toUpperCase(), ...extra, path], deps);
+  if (!etagEligible(method, path, headers)) return call(['api', '-i', '-X', method.toUpperCase(), ...extra, path], deps);
+  return revalidated(path, deps);
+}
+
+/**
+ * A read of the etag allowlist (src/gitlab/etag.ts): sent with If-None-Match when an answer is stored, a 304 gives the stored body
+ * back as the same ok result a full answer would (httpStatus 200, the fresh headers so the rate-limit hold still works), a 200 with an
+ * etag and a body of at most 1 MB is stored. Only 200s are ever stored.
+ */
+async function revalidated(path: string, deps: GlabDeps): Promise<ApiResult> {
+  const now = (deps.now ?? Date.now)();
+  const stored = readEtag(path, now);
+  const r = await call(['api', '-i', '-X', 'GET', ...(stored ? ['-H', 'If-None-Match: ' + stored.etag] : []), path], deps);
+  if (r.status !== 'ok') return r;
+  if (r.httpStatus === 304) return stored ? { ...r, body: stored.body, httpStatus: 200 } : { ...r, status: 'error', error: 'HTTP 304 without a stored answer' };
+  const etag = r.headers['etag'];
+  if (r.httpStatus === 200 && etag && JSON.stringify(r.body).length <= ETAG_MAX_BODY) writeEtag(path, etag, r.body, now);
+  return r;
 }
 
 /**
