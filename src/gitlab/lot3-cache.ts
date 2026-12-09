@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { readJson, writeJsonAtomic } from '../state/store.ts';
 import { withFileLock } from '../state/lock.ts';
-import { gitlabDir } from './cache.ts';
+import { forgetJsonMemo, gitlabDir, readJsonMemo } from './cache.ts';
 import { isBranchHealthPipeline, type Deployment, type JobRun, type ProofReport } from './parse.ts';
 import type { PipelineRef, Todo, TrainDone, TrainLeft } from './types.ts';
 
@@ -12,6 +12,7 @@ const locked = <T>(file: string, fn: (cur: T | null) => T): T => {
   withFileLock(file + '.lock', () => {
     out = fn(readJson<T>(file));
     writeJsonAtomic(file, out);
+    forgetJsonMemo(file);
   });
   return out;
 };
@@ -33,11 +34,14 @@ export interface BeyondEntry {
   masterJobs?: { fetchedAt: number; pipelineId: number; ref: string; failed: string[] };
 }
 export function beyondFile(): string { return join(gitlabDir(), 'beyond.json'); }
+/** Shared between callers while the file is unchanged (see readJsonMemo): read it, never change it. */
 export function readBeyond(): Record<string, BeyondEntry> {
-  const all = readJson<Record<string, BeyondEntry>>(beyondFile()) ?? {};
-  // a branch's health is its own pipelines' only, whoever wrote the cache (a scheduled run is kept apart, see fetchMasterPipelines)
-  for (const e of Object.values(all)) if (e?.master && Array.isArray(e.master.pipelines)) e.master.pipelines = e.master.pipelines.filter(isBranchHealthPipeline);
-  return all;
+  return readJsonMemo(beyondFile(), () => {
+    const all = readJson<Record<string, BeyondEntry>>(beyondFile()) ?? {};
+    // a branch's health is its own pipelines' only, whoever wrote the cache (a scheduled run is kept apart, see fetchMasterPipelines)
+    for (const e of Object.values(all)) if (e?.master && Array.isArray(e.master.pipelines)) e.master.pipelines = e.master.pipelines.filter(isBranchHealthPipeline);
+    return all;
+  });
 }
 export function patchBeyond(projectPath: string, patch: Partial<BeyondEntry>): void {
   locked<Record<string, BeyondEntry>>(beyondFile(), (cur) => ({ ...(cur ?? {}), [projectPath]: { ...(cur?.[projectPath] ?? {}), ...patch } }));
@@ -76,7 +80,8 @@ export function pendingMerge(now: number, windowMs = 30 * 60_000): boolean {
   return Object.values(readMerged()).some((v) => !v.confirmed && now - v.seenAt < windowMs && v.checks < 30);
 }
 export function mergedFile(): string { return join(gitlabDir(), 'merged.json'); }
-export function readMerged(): Record<string, MergedEntry> { return readJson<Record<string, MergedEntry>>(mergedFile()) ?? {}; }
+/** Shared between callers while the file is unchanged (see readJsonMemo): read it, never change it. */
+export function readMerged(): Record<string, MergedEntry> { return readJsonMemo(mergedFile(), () => readJson<Record<string, MergedEntry>>(mergedFile()) ?? {}); }
 export function updateMerged(fn: (m: Record<string, MergedEntry>) => void): void {
   locked<Record<string, MergedEntry>>(mergedFile(), (cur) => {
     const m = { ...(cur ?? {}) };

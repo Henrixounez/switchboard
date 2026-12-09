@@ -7,7 +7,7 @@ import { gatherFacts } from './phase-hook.ts';
 import type { PhaseFacts } from './phase.ts';
 import { claudeSessionsDir, transcriptPathGuess } from './paths.ts';
 import { summarizerDir } from './summary.ts';
-import { pidAlive, psTable } from './proc.ts';
+import { pidAlive, psTableAsync } from './proc.ts';
 import { reconcile, type AgentRow, type ProcFile, type Snapshot } from './reconcile.ts';
 import { listRecords, removeRecord } from './state/store.ts';
 import type { Session } from './state/model.ts';
@@ -95,7 +95,7 @@ export async function takeSnapshot(adapter: TerminalAdapter, opts: GatherOptions
   const alivePids = new Set<number>();
   const deadPids = new Set<number>();
   for (const pid of pids) (pidAlive(pid) ? alivePids : deadPids).add(pid);
-  const ps = psTable();
+  const ps = await psTableAsync();
   const ttyByPid = new Map<number, string | null>();
   for (const r of ps) if (alivePids.has(r.pid)) ttyByPid.set(r.pid, r.tty);
 

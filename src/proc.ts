@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { claudeSessionsDir } from './paths.ts';
@@ -36,6 +36,17 @@ export function psTable(): PsRow[] {
   } catch {
     return [];
   }
+}
+
+/** psTable() without blocking the event loop (the dashboard's refresh). Same arguments, timeout and empty answer on failure. */
+export function psTableAsync(): Promise<PsRow[]> {
+  return new Promise((resolve) => {
+    try {
+      execFile('ps', ['-axo', 'pid=,ppid=,tty='], { encoding: 'utf8', timeout: 3000 }, (err, stdout) => resolve(err ? [] : parsePs(stdout)));
+    } catch {
+      resolve([]);
+    }
+  });
 }
 
 export function ttyOf(pid: number): string | null {

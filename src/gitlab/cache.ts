@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { stateDir } from '../paths.ts';
 import { readJson, writeJsonAtomic } from '../state/store.ts';
@@ -36,8 +36,31 @@ export interface FleetCache {
   trainsSkip?: Record<string, number>;
 }
 
-export function readFleetCache(): FleetCache | null { return readJson<FleetCache>(fleetFile()); }
-export function writeFleetCache(c: FleetCache): void { writeJsonAtomic(fleetFile(), c); }
+const jsonMemo = new Map<string, { sig: string; value: unknown }>();
+/** A file younger than this may still be rewritten inside the same mtime tick with the same size: not trusted as unchanged. */
+const MEMO_SETTLE_MS = 25;
+
+/**
+ * parse() of a cache file, run again only when the file changed (inode, size or mtime: the writers rename a new file over it).
+ * The dashboard reads these files several times per refresh; the value is shared between callers, so none may mutate it.
+ * A missing file clears the memo and gives parse()'s own answer. stat comes before the read: a write in between only costs one more read.
+ */
+export function readJsonMemo<T>(path: string, parse: () => T): T {
+  let st;
+  try { st = statSync(path); } catch { jsonMemo.delete(path); return parse(); }
+  const sig = st.ino + ':' + st.size + ':' + st.mtimeMs;
+  const hit = jsonMemo.get(path);
+  if (hit && hit.sig === sig) return hit.value as T;
+  const value = parse();
+  if (Date.now() - st.mtimeMs > MEMO_SETTLE_MS) jsonMemo.set(path, { sig, value });
+  else jsonMemo.delete(path);
+  return value;
+}
+/** A write by this process: the next read parses again whatever the stat says. */
+export function forgetJsonMemo(path: string): void { jsonMemo.delete(path); }
+
+export function readFleetCache(): FleetCache | null { return readJsonMemo(fleetFile(), () => readJson<FleetCache>(fleetFile())); }
+export function writeFleetCache(c: FleetCache): void { writeJsonAtomic(fleetFile(), c); forgetJsonMemo(fleetFile()); }
 
 export interface FleetView {
   fleet: Fleet | null;
