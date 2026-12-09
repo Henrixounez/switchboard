@@ -1,8 +1,8 @@
 import { glabRest, type ApiResult, type GlabDeps } from '../gitlab/glab.ts';
 import { claimTraceRead } from '../gitlab/trace-follow.ts';
 import type { Job } from '../gitlab/types.ts';
-import { DONE, shardOf, type GlTabData } from './gltab.ts';
-import { lanePipeline } from './lanegraph.ts';
+import { DONE, collapseShards, shardOf, type GlTabData } from './gltab.ts';
+import { laneGraphKey, lanePipeline } from './lanegraph.ts';
 import { parseTestProgress, type TestProgress } from './testprogress.ts';
 
 /**
@@ -39,29 +39,42 @@ export interface CountJob { jobId: number; projectPath: string; running: boolean
  * The test jobs of the pipeline the GitLab tab shows (an MR's head pipeline, then the child pipelines the watcher read; for a pinned
  * project's default-branch line, the pipeline its columns draw: the release in flight, else the latest master one), running or done:
  * the counter reads the running ones only. Empty off the GitLab tab or with nothing selected.
+ *
+ * `open` (UiState.glOpen) narrows it to the jobs whose cell is DRAWN: a shard's member jobs only show when its group is expanded
+ * ("<owner key> shard:<base><sfx>"), a folded group draws done/total from the job statuses and no count, so reading its logs
+ * (one glab call and a download each, every 20 s) was wasted. A job that is not part of a group is always drawn. Omitted: no
+ * narrowing (every test job of the pipeline).
  */
-export function shownTestJobs(d: GlTabData | null, tab: string, glSel: string | null): CountJob[] {
+export function shownTestJobs(d: GlTabData | null, tab: string, glSel: string | null, open?: readonly string[]): CountJob[] {
   if (!d || tab !== 'gitlab' || !glSel) return [];
   const laneId = /^(?:master|project):(.+)$/.exec(glSel)?.[1];
   const lane = laneId ? d.lanes?.[laneId] : undefined;
   const lp = lane ? lanePipeline(lane) : null;
   if (lane && lp) {
-    return lp.pipeline.stages.flatMap((s) => s.jobs).filter((j) => !j.retried && typeof j.id === 'number' && isTestJob(j.name) && (j.status === 'running' || DONE.has(j.status)))
+    return lp.pipeline.stages.flatMap((s) => drawn(s.jobs, laneGraphKey(lane.project), '', open)).filter((j) => typeof j.id === 'number' && isTestJob(j.name) && (j.status === 'running' || DONE.has(j.status)))
       .map((j) => ({ jobId: j.id as number, projectPath: lane.project, running: j.status === 'running' }));
   }
   const m = d.mrs.find((x) => 'mr:' + x.mr.key === glSel);
   const p = m?.mr.pipeline;
   if (!m || !p) return [];
   const out: CountJob[] = [];
-  const add = (jobs: Job[], projectPath: string) => {
-    for (const j of jobs) {
-      if (j.retried || typeof j.id !== 'number' || !isTestJob(j.name)) continue;
+  const add = (stageJobs: Job[][], projectPath: string, sfx: string) => {
+    for (const j of stageJobs.flatMap((js) => drawn(js, m.mr.key, sfx, open))) {
+      if (typeof j.id !== 'number' || !isTestJob(j.name)) continue;
       if (j.status === 'running' || DONE.has(j.status)) out.push({ jobId: j.id, projectPath, running: j.status === 'running' });
     }
   };
-  add(p.stages.flatMap((s) => s.jobs), m.mr.projectPath);
-  for (const c of p.downstream) if (typeof c.id === 'number' && m.childJobs?.[c.id]) add(m.childJobs[c.id], c.projectPath);
+  add(p.stages.map((s) => s.jobs), m.mr.projectPath, '');
+  // a child pipeline's jobs are drawn as stages of their own (childStages): its cells carry "@<pipeline id>"
+  for (const c of p.downstream) if (typeof c.id === 'number' && m.childJobs?.[c.id]) add([m.childJobs[c.id]], c.projectPath, '@' + c.id);
   return out;
+}
+
+/** One stage's attempts that are not retried, minus the members of a shard group that is folded (see shownTestJobs). */
+function drawn(stage: Job[], ownerKey: string, sfx: string, open: readonly string[] | undefined): Job[] {
+  const live = stage.filter((j) => !j.retried);
+  if (!open) return live;
+  return collapseShards(live).flatMap((x) => ('base' in x ? (open.includes(ownerKey + ' shard:' + x.base + sfx) ? x.jobs : []) : [x]));
 }
 
 export interface TestCountResult {

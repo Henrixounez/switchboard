@@ -1186,7 +1186,7 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
       // a due update check (update.mode, update.everyHours) runs as its own process; the result shows in the header next refresh
       if (t - updateAt > 60_000) { updateAt = t; try { updateTick(col.cfg, t, { state: col.update }); } catch { /* the next tick */ } }
       // the shown MR's running test jobs, minus the one the log pane already follows
-      counter.pump(shownTestJobs(col.glTab, ui.tab, ui.glSel).filter((j) => j.jobId !== (ui.tab === 'gitlab' ? ui.glLog?.jobId : undefined)));
+      counter.pump(shownTestJobs(col.glTab, ui.tab, ui.glSel, ui.glOpen ?? []).filter((j) => j.jobId !== (ui.tab === 'gitlab' ? ui.glLog?.jobId : undefined)));
       const nt = newToast(col.inbox, toasted, toastSince, Date.now(), col.cfg.notifications);
       if (nt.toast) ui = { ...ui, toast: nt.toast };
       if (nt.bell) out.write('\x07');

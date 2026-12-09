@@ -40,6 +40,31 @@ test('shownTestJobs: only on the GitLab tab with the MR selected; its test jobs,
   assert.equal(jobs.find((j) => names.get(j.jobId) === 'test:e2e 3/6')!.running, false, 'a done test job is passed, not running');
 });
 
+test('shownTestJobs with the expanded shards (glOpen): only the jobs whose cell is drawn are read; a folded group is not', () => {
+  const d = glData([caisseGl()]);
+  const mrKey = d.mrs[0].mr.key;
+  const drawnRunning = (open: string[]): number[] => {
+    const ids = new Map<string, number>();
+    for (const j of d.mrs[0].mr.pipeline!.stages.flatMap((s) => s.jobs)) if (typeof j.id === 'number') ids.set('job:' + j.name, j.id);
+    return graphBlocks(d.mrs[0], d, open, NOW)[0].columns.flatMap((c) => c.cells)
+      .filter((c) => c.key.startsWith('job:'))
+      .map((c) => ({ id: ids.get(c.key), name: c.names[0] }))
+      .filter((x) => x.id !== undefined && isTestJob(x.name) && d.mrs[0].mr.pipeline!.stages.flatMap((s) => s.jobs).find((j) => j.id === x.id)!.status === 'running')
+      .map((x) => x.id as number).sort((a, b) => a - b);
+  };
+  const picked = (open?: string[]): number[] => shownTestJobs(d, 'gitlab', KEY, open).filter((j) => j.running).map((j) => j.jobId).sort((a, b) => a - b);
+  const all = picked(undefined);
+  const folded = picked([]);
+  assert.ok(folded.length > 0 && folded.length < all.length, 'folding drops the members of the shard groups, keeps the plain test jobs');
+  assert.deepEqual(folded, drawnRunning([]), 'exactly the running test jobs the folded graph draws');
+  const shardKeys = [...new Set(d.mrs[0].mr.pipeline!.stages.flatMap((s) => s.jobs).map((j) => /^(.*\S)\s+\d+\/\d+$/.exec(j.name)?.[1]).filter((b): b is string => !!b))].map((b) => mrKey + ' shard:' + b);
+  assert.deepEqual(picked(shardKeys), all, 'every group expanded: every running test job is drawn and read');
+  assert.deepEqual(picked(shardKeys), drawnRunning(shardKeys));
+  const one = [shardKeys.find((k) => k.endsWith('shard:test:e2e')) ?? shardKeys[0]];
+  assert.deepEqual(picked(one), drawnRunning(one), 'one group expanded: its members join the plain jobs, the other groups stay out');
+  assert.ok(picked(one).length > folded.length && picked(one).length < all.length);
+});
+
 // --- ShardCounter -------------------------------------------------------------------------------------------------------------
 
 const okRes = (o: Partial<ApiResult> = {}): ApiResult => ({ status: 'ok', body: null, httpStatus: 200, headers: {}, holdUntil: null, rateLimitRemaining: null, ...o });
