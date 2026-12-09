@@ -6,6 +6,7 @@ import { appendFleetEvents, mergeReport, readDashAlive, readFleetCache, readFocu
 import { afterFleet, type Lot2Deps } from './extras.ts';
 import { afterFleetLot3, readTrainHeads } from './lot3.ts';
 import { patchBeyond, pendingMerge, readBeyond } from './lot3-cache.ts';
+import { runUnits, stopOf, unit } from './pool.ts';
 import { mergeLeft, trainDepartures } from './train-ledger.ts';
 import { releaseBusy, releaseTick } from './release-watch.ts';
 import { carryForward, diffFleet } from './diff.ts';
@@ -126,24 +127,29 @@ export class GitlabPoller {
     }
     const trainsSkip = { ...(c?.trainsSkip ?? {}) };
     const trainCars: Record<string, TrainCarInfo[]> = {};
-    for (const path of new Set(fleet.mrs.map((m) => m.projectPath))) {
-      if ((trainsSkip[path] ?? 0) > now) continue;
-      const t = await fetchTrains(path, this.glab);
-      if (t.value) {
-        for (const m of fleet.mrs) if (m.projectPath === path) m.train = t.value.get(m.iid) ?? null;
-        if (t.cars?.length) trainCars[path] = t.cars;
-        delete trainsSkip[path];
-        // a car on the previous poll's train and not on this one: noted for the train detail's HISTORY (merged, restarted or dropped is decided there)
-        const left = trainDepartures(c?.fleet?.trains?.[path], t.cars ?? [], now);
-        if (left.length) {
-          try { patchBeyond(path, { trainLeft: mergeLeft(readBeyond()[path]?.trainLeft, left, now) }); } catch (e) { logError('gitlab-train-left', e); }
+    // one read per project, side by side; what they change (the MRs' train, the skip list, the departure ledger) is applied in project order
+    const trainUnits = [...new Set(fleet.mrs.map((m) => m.projectPath))].filter((path) => !((trainsSkip[path] ?? 0) > now)).map((path) => unit({
+      read: () => fetchTrains(path, this.glab),
+      stop: stopOf,
+      apply: (t) => {
+        if (t.value) {
+          for (const m of fleet.mrs) if (m.projectPath === path) m.train = t.value.get(m.iid) ?? null;
+          if (t.cars?.length) trainCars[path] = t.cars;
+          delete trainsSkip[path];
+          // a car on the previous poll's train and not on this one: noted for the train detail's HISTORY (merged, restarted or dropped is decided there)
+          const left = trainDepartures(c?.fleet?.trains?.[path], t.cars ?? [], now);
+          if (left.length) {
+            try { patchBeyond(path, { trainLeft: mergeLeft(readBeyond()[path]?.trainLeft, left, now) }); } catch (e) { logError('gitlab-train-left', e); }
+          }
+        } else if (t.result.status === 'forbidden' || t.result.status === 'not-found') {
+          trainsSkip[path] = now + TRAINS_SKIP_MS; // no merge trains on this project (or no access): stop asking for a while
         }
-      } else if (t.result.status === 'forbidden' || t.result.status === 'not-found') {
-        trainsSkip[path] = now + TRAINS_SKIP_MS; // no merge trains on this project (or no access): stop asking for a while
-      } else if (t.result.status === 'auth' || t.result.status === 'rate-limited') {
-        this.failed(c, t.result, now);
-        return true;
-      }
+      },
+    }));
+    const trainsStopped = await runUnits(trainUnits);
+    if (trainsStopped) {
+      this.failed(c, trainsStopped, now);
+      return true;
     }
     const prev = c?.fleet ?? null;
     const heads = await readTrainHeads(fleet, prev, this.glab, now);

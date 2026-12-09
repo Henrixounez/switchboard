@@ -8,6 +8,7 @@ import {
   patchBeyond, readBeyond, readDropped, readMerged, readProof, readSnoozes, readTodos, updateMerged, writeProof, writeTodos,
   type BeyondEntry, type DroppedEntry, type Snooze,
 } from './lot3-cache.ts';
+import { runUnits, stopOf, unit, type Unit } from './pool.ts';
 import { gitlabProjects, projectFor, readKnownFlakes, type GitlabProject } from './projects.ts';
 import {
   failedJobNames, greenAfterRetry, isSnoozed, lastDeploys, PAUSE, latestFinishedMaster, masterHealth, masterMovedBanner, mergeCommandArgv, mergeConfirmed, newTodos, nightPushText, overdueFlakes,
@@ -42,12 +43,12 @@ export async function readTrainHeads(fleet: Fleet, prev: Fleet | null, glab: Gla
   const riding = [...fleet.mrs.filter((m) => m.train), ...(prev?.mrs ?? []).filter((m) => m.train)];
   for (const m of riding) pairs.set(headKey(m.projectPath, m.targetBranch), { projectPath: m.projectPath, branch: m.targetBranch });
   const heads: Record<string, BranchHead> = {};
-  for (const [k, p] of [...pairs].slice(0, 3)) {
-    const r = await fetchBranchHead(p.projectPath, p.branch, glab, now);
-    if (r.value) heads[k] = r.value;
-    else if (stop(r.result)) return { heads, stopped: r.result };
-  }
-  return { heads, stopped: null };
+  const stopped = await runUnits([...pairs].slice(0, 3).map(([k, p]) => unit({
+    read: () => fetchBranchHead(p.projectPath, p.branch, glab, now),
+    stop: stopOf,
+    apply: (r) => { if (r.value) heads[k] = r.value; },
+  })));
+  return { heads, stopped };
 }
 
 /**
@@ -66,22 +67,22 @@ export function implicitMasters(mrs: Mr[], configured: GitlabProject[]): Array<{
 }
 
 /**
- * The failed jobs of the latest finished default-branch pipeline, read once per pipeline id (a green or manual one has none: no call).
- * One REST call at most; `budget.reads` is the tick's shared count. Returns the first auth or rate-limit answer.
+ * The failed jobs of the latest finished default-branch pipeline, read once per pipeline id (a green or manual one has none: no call, a unit with
+ * nothing to read). One REST call at most; `budget.reads` is the tick's shared count, taken while planning. Null: nothing to do.
  */
-async function refreshMasterJobs(projectPath: string, ref: string, pipelines: PipelineRef[], cached: BeyondEntry['masterJobs'], glab: GlabDeps, now: number, budget: { reads: number }): Promise<ApiResult | null> {
+function masterJobsUnit(projectPath: string, ref: string, pipelines: PipelineRef[], cached: BeyondEntry['masterJobs'], glab: GlabDeps, now: number, budget: { reads: number }): Unit<any> | null {
   const fin = latestFinishedMaster(pipelines);
   if (!fin || (cached?.pipelineId === fin.id && cached.ref === ref)) return null;
   if (fin.status !== 'failed') {
-    patchBeyond(projectPath, { masterJobs: { fetchedAt: now, pipelineId: fin.id, ref, failed: [] } });
-    return null;
+    return unit({ read: async () => null, apply: () => patchBeyond(projectPath, { masterJobs: { fetchedAt: now, pipelineId: fin.id, ref, failed: [] } }) });
   }
   if (budget.reads >= 5) return null;
   budget.reads++;
-  const r = await fetchPipelineJobs(projectPath, fin.id, glab);
-  if (r.value) patchBeyond(projectPath, { masterJobs: { fetchedAt: now, pipelineId: fin.id, ref, failed: failedJobNames(r.value) } });
-  else if (stop(r.result)) return r.result;
-  return null;
+  return unit({
+    read: () => fetchPipelineJobs(projectPath, fin.id, glab),
+    stop: stopOf,
+    apply: (r) => { if (r.value) patchBeyond(projectPath, { masterJobs: { fetchedAt: now, pipelineId: fin.id, ref, failed: failedJobNames(r.value) } }); },
+  });
 }
 
 let seq = 0;
@@ -162,16 +163,25 @@ export async function afterFleetLot3(o: { glab: GlabDeps; now: number; prev: Fle
       if (ok) out.push(lot3Event(now, 'mr-merge-confirmed', key, { iid: v.iid, title: v.title, url: v.url, projectPath: v.projectPath, sourceBranch: v.sourceBranch, targetBranch: v.targetBranch, sha: h.value.sha }));
     }
 
+    // Steps 2 and 3 plan their reads from the state they find (the budget is counted while planning, in the order a sequential run would
+    // take them), read them side by side (pool.ts), then apply what they answered in that same order: the disk ends up as after a
+    // sequential run and the first auth / rate-limit answer (in plan order) is the one returned.
+    const units: Array<Unit<any>> = [];
+
     // 2. todos: review requests, and new ones as alerts (a first read is silent)
     const tc = readTodos();
     if (!tc || now - tc.fetchedAt > TODOS_MAX_AGE) {
-      const t = await fetchTodos(glab);
-      if (t.value) {
-        for (const td of visibleTodos(newTodos(tc?.todos ?? null, t.value), o.cfg.todos ?? 'own', next.username)) {
-          out.push(lot3Event(now, 'todo-new', td.projectPath + '!' + (td.targetIid ?? 0), { todoId: td.id, action: td.action, title: td.title, url: td.url, author: td.author, projectPath: td.projectPath, iid: td.targetIid, targetType: td.targetType }));
-        }
-        writeTodos({ fetchedAt: now, todos: t.value });
-      } else if (stop(t.result)) return t.result;
+      units.push(unit({
+        read: () => fetchTodos(glab),
+        stop: stopOf,
+        apply: (t) => {
+          if (!t.value) return;
+          for (const td of visibleTodos(newTodos(tc?.todos ?? null, t.value), o.cfg.todos ?? 'own', next.username)) {
+            out.push(lot3Event(now, 'todo-new', td.projectPath + '!' + (td.targetIid ?? 0), { todoId: td.id, action: td.action, title: td.title, url: td.url, author: td.author, projectPath: td.projectPath, iid: td.targetIid, targetType: td.targetType }));
+          }
+          writeTodos({ fetchedAt: now, todos: t.value });
+        },
+      }));
     }
 
     // 3. per configured project: default branch health, its manual jobs, deployments, job history, train history.
@@ -180,14 +190,41 @@ export async function afterFleetLot3(o: { glab: GlabDeps; now: number; prev: Fle
     const budget = { reads: 0 };
     const riding = new Set(next.mrs.filter((m) => m.train).map((m) => m.projectPath));
     const implicit = implicitMasters(next.mrs, projects);
+    // fallback: the pipelines kept when the read failed (not for an auth / rate-limit answer)
+    const masterUnit = (projectPath: string, ref: string, b: BeyondEntry, withManual: boolean, fallback: PipelineRef[]) => unit({
+      read: async (ctx) => {
+        const r = await fetchMasterPipelines(projectPath, glab, ref);
+        const top = r.value?.[0];
+        // manual jobs are a reminder only: they are listed, never played (not started when a read before this one stopped: nothing of this one is kept)
+        const mj = withManual && top && top.status === 'manual' && b.manual?.pipelineId !== top.id && !ctx.dropped() ? await fetchManualJobs(projectPath, top.id, glab) : null;
+        return { r, mj, stop: stopOf(r) ?? stopOf(mj) };
+      },
+      stop: (x) => x.stop,
+      partial: true,
+      apply: ({ r, mj }) => {
+        if (r.value) {
+          patchBeyond(projectPath, { master: { fetchedAt: now, ref, pipelines: r.value, schedule: r.schedule } });
+          if (!withManual) return;
+          const top = r.value[0];
+          if (mj) {
+            if (mj.value) patchBeyond(projectPath, { manual: { fetchedAt: now, pipelineId: top.id, pipelineIid: top.iid, jobs: mj.value.map((j) => ({ id: j.id, name: j.name, stage: j.stage, allowFailure: j.allowFailure })) } });
+          } else if (top && top.status !== 'manual' && b.manual) patchBeyond(projectPath, { manual: undefined });
+        } else if (!stopOf(r)) patchBeyond(projectPath, { master: { fetchedAt: now, ref, pipelines: fallback } });
+      },
+    });
+    const jobHistoryUnit = (projectPath: string, b: BeyondEntry) => unit({
+      read: () => fetchJobHistory(projectPath, glab),
+      stop: stopOf,
+      apply: (r) => {
+        if (r.value) patchBeyond(projectPath, { jobHistory: { fetchedAt: now, ...splitJobHistory(r.value) } });
+        else patchBeyond(projectPath, { jobHistory: { fetchedAt: now, runs: b.jobHistory?.runs ?? [], other: b.jobHistory?.other ?? [] } });
+      },
+    });
     for (const t of implicit) {
       const b: BeyondEntry = beyond[t.projectPath] ?? {};
       if (budget.reads < 4 && !(b.master && b.master.ref === t.ref && now - b.master.fetchedAt <= MASTER_MAX_AGE)) {
         budget.reads++;
-        const r = await fetchMasterPipelines(t.projectPath, glab, t.ref);
-        if (r.value) patchBeyond(t.projectPath, { master: { fetchedAt: now, ref: t.ref, pipelines: r.value, schedule: r.schedule } });
-        else if (stop(r.result)) return r.result;
-        else patchBeyond(t.projectPath, { master: { fetchedAt: now, ref: t.ref, pipelines: b.master?.ref === t.ref ? b.master.pipelines : [] } });
+        units.push(masterUnit(t.projectPath, t.ref, b, false, b.master?.ref === t.ref ? b.master.pipelines : []));
       }
     }
     // the progress of a running job needs its green runs, whether or not the project has a gitlab block (it was read for configured
@@ -196,10 +233,7 @@ export async function afterFleetLot3(o: { glab: GlabDeps; now: number; prev: Fle
       const b: BeyondEntry = beyond[t.projectPath] ?? {};
       if (budget.reads < 4 && (!b.jobHistory || now - b.jobHistory.fetchedAt > JOB_HISTORY_MAX_AGE)) {
         budget.reads++;
-        const r = await fetchJobHistory(t.projectPath, glab);
-        if (r.value) patchBeyond(t.projectPath, { jobHistory: { fetchedAt: now, ...splitJobHistory(r.value) } });
-        else if (stop(r.result)) return r.result;
-        else patchBeyond(t.projectPath, { jobHistory: { fetchedAt: now, runs: b.jobHistory?.runs ?? [], other: b.jobHistory?.other ?? [] } });
+        units.push(jobHistoryUnit(t.projectPath, b));
       }
     }
     // pinned projects first: they stay in the GitLab tab with no open MR, so their default branch is all they show
@@ -208,50 +242,51 @@ export async function afterFleetLot3(o: { glab: GlabDeps; now: number; prev: Fle
       const ref = p.cfg.defaultBranch || 'master';
       if (budget.reads < 4 && (!b.master || now - b.master.fetchedAt > MASTER_MAX_AGE || b.master.ref !== ref)) {
         budget.reads++;
-        const r = await fetchMasterPipelines(p.projectPath, glab, ref);
-        if (r.value) {
-          patchBeyond(p.projectPath, { master: { fetchedAt: now, ref, pipelines: r.value, schedule: r.schedule } });
-          const top = r.value[0];
-          // manual jobs are a reminder only: they are listed, never played
-          if (top && top.status === 'manual' && b.manual?.pipelineId !== top.id) {
-            const mj = await fetchManualJobs(p.projectPath, top.id, glab);
-            if (mj.value) patchBeyond(p.projectPath, { manual: { fetchedAt: now, pipelineId: top.id, pipelineIid: top.iid, jobs: mj.value.map((j) => ({ id: j.id, name: j.name, stage: j.stage, allowFailure: j.allowFailure })) } });
-            else if (stop(mj.result)) return mj.result;
-          } else if (top && top.status !== 'manual' && b.manual) patchBeyond(p.projectPath, { manual: undefined });
-        } else if (stop(r.result)) return r.result;
-        else patchBeyond(p.projectPath, { master: { fetchedAt: now, ref, pipelines: b.master?.pipelines ?? [] } });
+        units.push(masterUnit(p.projectPath, ref, b, true, b.master?.pipelines ?? []));
       }
       if (budget.reads < 4 && (!b.deploys || now - b.deploys.fetchedAt > DEPLOYS_MAX_AGE)) {
         budget.reads++;
-        const r = await fetchDeployments(p.projectPath, glab);
-        if (r.value) patchBeyond(p.projectPath, { deploys: { fetchedAt: now, list: r.value.slice(0, 50) } });
-        else if (stop(r.result)) return r.result;
-        else patchBeyond(p.projectPath, { deploys: { fetchedAt: now, list: [] } });
+        units.push(unit({
+          read: () => fetchDeployments(p.projectPath, glab),
+          stop: stopOf,
+          apply: (r) => {
+            if (r.value) patchBeyond(p.projectPath, { deploys: { fetchedAt: now, list: r.value.slice(0, 50) } });
+            else patchBeyond(p.projectPath, { deploys: { fetchedAt: now, list: [] } });
+          },
+        }));
       }
       if (budget.reads < 4 && (!b.jobHistory || now - b.jobHistory.fetchedAt > JOB_HISTORY_MAX_AGE)) {
         budget.reads++;
-        const r = await fetchJobHistory(p.projectPath, glab);
-        if (r.value) patchBeyond(p.projectPath, { jobHistory: { fetchedAt: now, ...splitJobHistory(r.value) } });
-        else if (stop(r.result)) return r.result;
-        else patchBeyond(p.projectPath, { jobHistory: { fetchedAt: now, runs: b.jobHistory?.runs ?? [], other: b.jobHistory?.other ?? [] } });
+        units.push(jobHistoryUnit(p.projectPath, b));
       }
     }
-    // the failed jobs of each default branch's latest finished pipeline, when that pipeline changed (a green one needs no call)
+    {
+      const stopped = await runUnits(units);
+      if (stopped) return stopped;
+    }
+    // the failed jobs of each default branch's latest finished pipeline, when that pipeline changed (a green one needs no call), and the merged-car
+    // history of a project with cars on its train (mine or anyone's): ONE read per project per TRAIN_HISTORY_MAX_AGE
     const fresh = readBeyond();
+    const tail: Array<Unit<any>> = [];
     for (const t of [...projects.map((p) => ({ projectPath: p.projectPath, ref: p.cfg.defaultBranch || 'master' })), ...implicit]) {
       const e = fresh[t.projectPath];
       if (!e?.master || e.master.ref !== t.ref) continue;
-      const stopped = await refreshMasterJobs(t.projectPath, t.ref, e.master.pipelines, e.masterJobs, glab, now, budget);
-      if (stopped) return stopped;
+      const u = masterJobsUnit(t.projectPath, t.ref, e.master.pipelines, e.masterJobs, glab, now, budget);
+      if (u) tail.push(u);
     }
-    // a project with cars on its train (mine or anyone's) keeps its merged-car history: ONE read per project per TRAIN_HISTORY_MAX_AGE
     for (const pp of new Set([...riding, ...Object.entries(next.trains ?? {}).filter(([, cars]) => cars.length > 0).map(([p]) => p)])) {
       const b = beyond[pp] ?? {};
       if (budget.reads >= 5 || (b.trainDurations?.done && now - b.trainDurations.fetchedAt < TRAIN_HISTORY_MAX_AGE)) continue;
       budget.reads++;
-      const r = await fetchTrainHistory(pp, glab);
-      if (r.value) patchBeyond(pp, { trainDurations: { fetchedAt: now, secs: r.value, done: r.done ?? [] } });
-      else if (stop(r.result)) return r.result;
+      tail.push(unit({
+        read: () => fetchTrainHistory(pp, glab),
+        stop: stopOf,
+        apply: (r) => { if (r.value) patchBeyond(pp, { trainDurations: { fetchedAt: now, secs: r.value, done: r.done ?? [] } }); },
+      }));
+    }
+    {
+      const stopped = await runUnits(tail);
+      if (stopped) return stopped;
     }
 
     // 4. the proof job's report of each head pipeline, once it finished

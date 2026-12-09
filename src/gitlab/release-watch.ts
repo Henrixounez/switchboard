@@ -1,7 +1,8 @@
 import { join } from 'node:path';
 import { readJson, writeJsonAtomic } from '../state/store.ts';
 import { withFileLock } from '../state/lock.ts';
-import { fetchMasterPipelines, fetchPipelineJobs } from './api.ts';
+import { fetchMasterPipelines, fetchPipelineJobs, type Fetched } from './api.ts';
+import { fetchConcurrency, mapLimit } from './pool.ts';
 import { gitlabDir } from './cache.ts';
 import { glabRest, type ApiResult, type GlabDeps } from './glab.ts';
 import type { BeyondEntry } from './lot3-cache.ts';
@@ -251,36 +252,96 @@ export async function releaseTick(o: { glab: GlabDeps; now: number; pinned: stri
       events.push(...chainEvents({ project: pp, profile, side, prev, next, announced, firstRead, now, version: versionOf(side, next, tags) }));
     };
 
-    // 1. the default branch's head pipeline: lot 3 lists it every 5 minutes; while a chain runs, every minute here
-    const lot3 = o.beyond[pp]?.master;
-    let top: PipeSnap | null = null;
-    if (inFlight && now - Math.max(w.master?.listedAt ?? 0, lot3?.fetchedAt ?? 0) >= FLIGHT_REFRESH_MS && spend('master-pipelines')) {
-      const r = await fetchMasterPipelines(pp, glab, profile.defaultBranch);
-      if (r.value?.[0]) top = snapOf(r.value[0], now, w.master);
-      else if (!r.value && stop(r.result)) { stopped = r.result; break; }
-    }
-    if (!top && lot3?.ref === profile.defaultBranch && lot3.pipelines[0]) {
-      const p = lot3.pipelines[0];
-      top = w.master && w.master.id === p.id && w.master.listedAt > lot3.fetchedAt ? { ...w.master } : snapOf(p, lot3.fetchedAt, w.master);
-    }
-    if (top) {
-      await readJobs('master', top, w.master);
-      w.master = top;
-    }
-    if (stopped) break;
+    if (share >= 4 && fetchConcurrency() > 1) {
+      // The default branch's chain (list, jobs) and the tag's chain (list, jobs) do not depend on each other, and the four reads fit in this
+      // project's share: read them side by side, then apply in the order of the sequential run below (read labels, state, events).
+      // (A smaller share, or a concurrency of 1, keeps the sequential path below, where each read spends from the share in turn.)
+      const lot3 = o.beyond[pp]?.master;
+      const doMasterList = inFlight && now - Math.max(w.master?.listedAt ?? 0, lot3?.fetchedAt ?? 0) >= FLIGHT_REFRESH_MS;
+      const tagFlight = !!before?.chainInFlight.some((j) => j.pipeline === 'tag' && j.status !== 'failed');
+      const doTag = now - (w.tagListedAt ?? 0) >= (tagFlight || inFlight ? FLIGHT_REFRESH_MS : IDLE_REFRESH_MS);
+      let halted = false;
+      const readMaster = async () => {
+        const list = doMasterList ? await fetchMasterPipelines(pp, glab, profile.defaultBranch) : null;
+        const listStop = list && !list.value && stop(list.result) ? list.result : null;
+        if (listStop) { halted = true; return { list, top: null, jobs: null, stop: listStop }; }
+        let top: PipeSnap | null = list?.value?.[0] ? snapOf(list.value[0], now, w.master) : null;
+        if (!top && lot3?.ref === profile.defaultBranch && lot3.pipelines[0]) {
+          const p = lot3.pipelines[0];
+          top = w.master && w.master.id === p.id && w.master.listedAt > lot3.fetchedAt ? { ...w.master } : snapOf(p, lot3.fetchedAt, w.master);
+        }
+        const jobs = top && needJobs(top, now) ? await fetchPipelineJobs(pp, top.id, glab) : null;
+        const jobsStop = jobs && !jobs.value && stop(jobs.result) ? jobs.result : null;
+        if (jobsStop) halted = true;
+        return { list, top, jobs, stop: jobsStop };
+      };
+      const readTag = async () => {
+        if (!doTag) return null;
+        const list = await fetchTagPipeline(pp, glab);
+        const t = list.value?.[0] ? snapOf(list.value[0], now, w.tag) : null;
+        const jobs = t && needJobs(t, now) && !halted ? await fetchPipelineJobs(pp, t.id, glab) : null;
+        return { list, t, jobs };
+      };
+      let m = null as unknown as Awaited<ReturnType<typeof readMaster>>;
+      let tg = null as Awaited<ReturnType<typeof readTag>>;
+      await mapLimit([0, 1], fetchConcurrency(), async (i) => { if (i === 0) m = await readMaster(); else tg = await readTag(); }, () => halted);
+      const settle = (side: 'master' | 'tag', next: PipeSnap, prev: PipeSnap | null | undefined, r: Fetched<Job[]> | null): void => {
+        if (r) spend(side + '-jobs');
+        if (r?.value) {
+          next.jobs = r.value; next.jobsAt = now; next.jobsStatus = next.status;
+          if (side === 'master') w.runs = keepRun(w.runs, masterRunOf(next, r.value));
+        } else if (r && stop(r.result)) { stopped = r.result; return; }
+        events.push(...chainEvents({ project: pp, profile, side, prev, next, announced, firstRead, now, version: versionOf(side, next, tags) }));
+      };
+      if (doMasterList) spend('master-pipelines');
+      if (m.stop && !m.top) { stopped = m.stop; break; }
+      if (m.top) {
+        settle('master', m.top, w.master, m.jobs);
+        w.master = m.top;
+      }
+      if (stopped) break;
+      if (doTag && tg) {
+        spend('tag-pipeline');
+        if (tg.list.value) {
+          w.tagListedAt = now;
+          if (tg.t) settle('tag', tg.t, w.tag, tg.jobs);
+          w.tag = tg.t;
+        } else if (stop(tg.list.result)) { stopped = tg.list.result; break; }
+      }
+      if (stopped) break;
+    } else {
+      // 1. the default branch's head pipeline: lot 3 lists it every 5 minutes; while a chain runs, every minute here
+      const lot3 = o.beyond[pp]?.master;
+      let top: PipeSnap | null = null;
+      if (inFlight && now - Math.max(w.master?.listedAt ?? 0, lot3?.fetchedAt ?? 0) >= FLIGHT_REFRESH_MS && spend('master-pipelines')) {
+        const r = await fetchMasterPipelines(pp, glab, profile.defaultBranch);
+        if (r.value?.[0]) top = snapOf(r.value[0], now, w.master);
+        else if (!r.value && stop(r.result)) { stopped = r.result; break; }
+      }
+      if (!top && lot3?.ref === profile.defaultBranch && lot3.pipelines[0]) {
+        const p = lot3.pipelines[0];
+        top = w.master && w.master.id === p.id && w.master.listedAt > lot3.fetchedAt ? { ...w.master } : snapOf(p, lot3.fetchedAt, w.master);
+      }
+      if (top) {
+        await readJobs('master', top, w.master);
+        w.master = top;
+      }
+      if (stopped) break;
 
-    // 2. the newest tag pipeline: every refresh, every minute while its chain runs
-    const tagFlight = !!before?.chainInFlight.some((j) => j.pipeline === 'tag' && j.status !== 'failed');
-    if (now - (w.tagListedAt ?? 0) >= (tagFlight || inFlight ? FLIGHT_REFRESH_MS : IDLE_REFRESH_MS) && spend('tag-pipeline')) {
-      const r = await fetchTagPipeline(pp, glab);
-      if (r.value) {
-        w.tagListedAt = now;
-        const t = r.value[0] ? snapOf(r.value[0], now, w.tag) : null;
-        if (t) await readJobs('tag', t, w.tag);
-        w.tag = t;
-      } else if (stop(r.result)) { stopped = r.result; break; }
+      // 2. the newest tag pipeline: every refresh, every minute while its chain runs
+      const tagFlight = !!before?.chainInFlight.some((j) => j.pipeline === 'tag' && j.status !== 'failed');
+      if (now - (w.tagListedAt ?? 0) >= (tagFlight || inFlight ? FLIGHT_REFRESH_MS : IDLE_REFRESH_MS) && spend('tag-pipeline')) {
+        const r = await fetchTagPipeline(pp, glab);
+        if (r.value) {
+          w.tagListedAt = now;
+          const t = r.value[0] ? snapOf(r.value[0], now, w.tag) : null;
+          if (t) await readJobs('tag', t, w.tag);
+          w.tag = t;
+        } else if (stop(r.result)) { stopped = r.result; break; }
+      }
+      if (stopped) break;
+
     }
-    if (stopped) break;
 
     // 3. the lane: positions, what is not on staging / production, their MRs
     // no read left for it this tick: leave its lane's age alone, so it goes first next tick
