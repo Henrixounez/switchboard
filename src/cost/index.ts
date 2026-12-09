@@ -11,6 +11,9 @@ interface CacheFile { v: 1; files: Record<string, FileState> }
 
 export function costIdsFile(): string { return join(stateDir(), 'cost-ids.txt'); }
 
+/** The dashboard's own cache: per-file states only, no shared ids (see CostIndex.loadDash). */
+export function costDashCacheFile(): string { return join(stateDir(), 'cost-dash-cache.json'); }
+
 /** A Set that remembers what was added since it was loaded, so only the new ids are appended to disk. */
 class IdSet extends Set<string> {
   added: string[] = [];
@@ -25,12 +28,15 @@ class IdSet extends Set<string> {
  * `CostIndex.load()` is the persistent flavour used by "sb cost" and "sb report": it keeps <stateDir>/cost-cache.json and
  * <stateDir>/cost-ids.txt and counts each message id once ACROSS files (about 17% of this machine's messages are copies of
  * a parent session's history). The dashboard uses `new CostIndex()`: in memory, per file, so a resumed session shows
- * what its own transcript holds.
+ * what its own transcript holds. `CostIndex.loadDash()` is that same per-file semantic kept across launches in
+ * <stateDir>/cost-dash-cache.json (the live dashboard only), so a launch reads appended bytes instead of whole transcripts.
  */
 export class CostIndex {
   files = new Map<string, FileState>();
   dirty = false;
   ids: IdSet | null = null;
+  /** The per-file persistent flavour (loadDash): save() writes cost-dash-cache.json. */
+  dash = false;
 
   static load(): CostIndex {
     const idx = new CostIndex();
@@ -48,7 +54,25 @@ export class CostIndex {
     return idx;
   }
 
+  /** Per-file like `new CostIndex()` (ids stay null), but seeded from, and saved to, cost-dash-cache.json. */
+  static loadDash(): CostIndex {
+    const idx = new CostIndex();
+    idx.dash = true;
+    const c = readJson<CacheFile>(costDashCacheFile());
+    if (c && c.v === 1 && c.files && typeof c.files === 'object') {
+      for (const [k, v] of Object.entries(c.files)) if (v && typeof v === 'object' && typeof v.offset === 'number' && v.days) idx.files.set(k, v);
+    }
+    return idx;
+  }
+
   save(): void {
+    if (this.dash) {
+      for (const p of [...this.files.keys()]) if (!existsSync(p)) { this.files.delete(p); this.dirty = true; }
+      if (!this.dirty) return;
+      writeJsonAtomic(costDashCacheFile(), { v: 1, files: Object.fromEntries(this.files) } satisfies CacheFile);
+      this.dirty = false;
+      return;
+    }
     if (!this.dirty && !(this.ids && this.ids.added.length)) return;
     mkdirSync(stateDir(), { recursive: true });
     if (this.ids) {

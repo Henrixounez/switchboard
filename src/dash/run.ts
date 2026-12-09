@@ -89,6 +89,9 @@ import { briefViaChannel, channelCall } from '../channel/client.ts';
 /** Everything the dashboard reads each refresh. One instance lives for the whole run. */
 export class Collector {
   idx = new CostIndex();
+  /** The cost index is kept in cost-dash-cache.json (the live dashboard only), saved at most every 30 s. */
+  persistCost = false;
+  costSavedAt = 0;
   paths = new Map<string, string | null>();
   agents: AgentRow[] = [];
   lastHarvest = 0;
@@ -135,8 +138,19 @@ export class Collector {
   codeChanged = false;
   resumeReader = new ResumeReader();
 
-  constructor(onInfo: () => void = () => {}) {
+  constructor(onInfo: () => void = () => {}, opts: { persistCost?: boolean } = {}) {
     this.info = new InfoCache(30_000, onInfo);
+    if (opts.persistCost) {
+      this.persistCost = true;
+      try { this.idx = CostIndex.loadDash(); } catch { /* unreadable cache: start empty */ }
+    }
+  }
+
+  /** Writes the cost index when it changed, at most every 30 s; never throws. */
+  saveCost(now = Date.now()): void {
+    if (!this.persistCost || !this.withCost || now - this.costSavedAt < 30_000) return;
+    this.costSavedAt = now;
+    try { this.idx.save(); } catch { /* a full disk must not stop the dashboard */ }
   }
 
   /** Re-read every source. `withCost` false skips the transcripts (first paint, menu bar). */
@@ -276,6 +290,7 @@ export class Collector {
 
   enrich(now = Date.now()): void {
     this.rows = enrichSessions(this.sessions, { idx: this.withCost ? this.idx : null, paths: this.paths, info: (id) => this.info.get(id), cfg: this.cfg, now, ci: (id) => this.ci.get(id) ?? null, eta: (id) => this.eta.get(id) ?? null, channel: (s) => channelFor(s, this.channels), links: (id) => this.rowLinks.get(id) ?? [] });
+    this.saveCost(now);
     // the ship track of each row's MRs: only rows that own one, and none whose MRs all left it (a day on production)
     if (!this.rows.some((r) => r.links?.length)) { this.recordShips(); return; }
     let src: Parameters<Collector['shipsOf']>[2];
@@ -640,7 +655,7 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
   /** The head of a mouse report cut at the end of a stdin chunk, waiting for its tail. */
   let carry = '';
   let escTimer: ReturnType<typeof setTimeout> | null = null;
-  const col = new Collector(() => draw());
+  const col = new Collector(() => draw(), { persistCost: true });
   /** The log pane's reads (what each job shows, the cache, the cadence) and where the cursor has been resting (auto-show). */
   const logReader = new LogReader({
     now: Date.now,
