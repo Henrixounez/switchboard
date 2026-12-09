@@ -4,7 +4,7 @@
  * (permission prompts, average wait). Lifetimes and waits come from events.jsonl; thinking and tools from the session's transcript
  * (each line carries a timestamp: an assistant line's span runs from the line before it, a tool's from its call to its result).
  */
-import { readFileSync, statSync } from 'node:fs';
+import { closeSync, openSync, readSync, statSync } from 'node:fs';
 import type { ReportEvent } from '../cost/report.ts';
 import { findTranscript } from '../cost/index.ts';
 import { padW, clipW } from '../dash/text.ts';
@@ -89,51 +89,183 @@ export function agentSpans(list: ReportEvent[], end: number): { spans: Iv[]; max
   return { spans, max };
 }
 
-interface Tr { think: Iv[]; tools: Map<string, Iv[]> }
-const trMemo = new Map<string, { key: string; tr: Tr }>();
+export interface Tr { think: Iv[]; tools: Map<string, Iv[]> }
+
+/**
+ * Stateful transcript parser: feed() takes whole lines (text ending at a newline, or the last line of a file) and keeps what it needs
+ * between calls (the line before, the tool calls still open), so a transcript that only grew is parsed from its new bytes alone.
+ */
+export class TrParser {
+  readonly tr: Tr = { think: [], tools: new Map() };
+  private open = new Map<string, { name: string; at: number }>();
+  private prev: number | null = null;
+
+  feed(text: string): void {
+    const { think, tools } = this.tr;
+    for (const line of text.split('\n')) {
+      if (!line || !(line.includes('"type":"assistant"') || line.includes('"type":"user"'))) continue;
+      let j: any;
+      try { j = JSON.parse(line); } catch { continue; }
+      if ((j.type !== 'assistant' && j.type !== 'user') || j.isSidechain === true) continue;
+      const ts = Date.parse(j.timestamp);
+      if (!Number.isFinite(ts)) continue;
+      const content = Array.isArray(j.message?.content) ? j.message.content : [];
+      if (j.type === 'assistant') {
+        const gen = content.some((b: any) => b?.type === 'thinking' || b?.type === 'text' || b?.type === 'tool_use');
+        if (gen && this.prev !== null && ts > this.prev) think.push([Math.max(this.prev, ts - THINK_CAP_MS), ts]);
+        for (const b of content) if (b?.type === 'tool_use' && typeof b.id === 'string') this.open.set(b.id, { name: String(b.name ?? 'tool'), at: ts });
+      } else {
+        for (const b of content) {
+          if (b?.type !== 'tool_result') continue;
+          const o = this.open.get(b.tool_use_id);
+          if (!o) continue;
+          this.open.delete(b.tool_use_id);
+          let spans = tools.get(o.name);
+          if (!spans) tools.set(o.name, (spans = []));
+          spans.push([o.at, Math.max(ts, o.at + 1000)]);
+        }
+      }
+      this.prev = ts;
+    }
+  }
+}
 
 /** Pure: thinking and tool spans from transcript text. */
 export function parseTranscript(text: string): Tr {
-  const think: Iv[] = [];
-  const tools = new Map<string, Iv[]>();
-  const open = new Map<string, { name: string; at: number }>();
-  let prev: number | null = null;
-  for (const line of text.split('\n')) {
-    if (!line || !(line.includes('"type":"assistant"') || line.includes('"type":"user"'))) continue;
-    let j: any;
-    try { j = JSON.parse(line); } catch { continue; }
-    if ((j.type !== 'assistant' && j.type !== 'user') || j.isSidechain === true) continue;
-    const ts = Date.parse(j.timestamp);
-    if (!Number.isFinite(ts)) continue;
-    const content = Array.isArray(j.message?.content) ? j.message.content : [];
-    if (j.type === 'assistant') {
-      const gen = content.some((b: any) => b?.type === 'thinking' || b?.type === 'text' || b?.type === 'tool_use');
-      if (gen && prev !== null && ts > prev) think.push([Math.max(prev, ts - THINK_CAP_MS), ts]);
-      for (const b of content) if (b?.type === 'tool_use' && typeof b.id === 'string') open.set(b.id, { name: String(b.name ?? 'tool'), at: ts });
-    } else {
-      for (const b of content) {
-        if (b?.type !== 'tool_result') continue;
-        const o = open.get(b.tool_use_id);
-        if (!o) continue;
-        open.delete(b.tool_use_id);
-        tools.set(o.name, [...(tools.get(o.name) ?? []), [o.at, Math.max(ts, o.at + 1000)]]);
-      }
-    }
-    prev = ts;
-  }
-  return { think, tools };
+  const p = new TrParser();
+  p.feed(text);
+  return p.tr;
 }
 
-function readTr(path: string): Tr {
+/** Read sizes of the incremental reader (mutable so a test can lower them) and a counter of the bytes it read. */
+export const trTuning = { chunkBytes: 8 * 1024 * 1024, probeBytes: 256 * 1024, bytesRead: 0 };
+/** The longest stretch a probe scans for a line with a timestamp before the search gives up and starts at 0. */
+const PROBE_SCAN_MAX = 64 * 1024 * 1024;
+
+interface TrMemo { key: string; size: number; offset: number; startOffset: number; parser: TrParser }
+const trMemo = new Map<string, TrMemo>();
+/** What the reader remembers of a path: where it started parsing and how far it got (for tests). */
+export const trMemoOf = (path: string): { startOffset: number; offset: number } | undefined => {
+  const m = trMemo.get(path);
+  return m && { startOffset: m.startOffset, offset: m.offset };
+};
+
+function readAt(fd: number, pos: number, len: number): Buffer {
+  const buf = Buffer.allocUnsafe(len);
+  let got = 0;
+  while (got < len) {
+    const n = readSync(fd, buf, got, len - got, pos + got);
+    if (n <= 0) break;
+    got += n;
+  }
+  trTuning.bytesRead += got;
+  return got === len ? buf : buf.subarray(0, got);
+}
+
+/** The first line starting at or after `pos` that carries a top-level timestamp: where it starts and its time; null when none before the end. */
+function probeLine(fd: number, pos: number, size: number): { start: number; ts: number } | null {
+  let cur = pos;
+  let carry: Buffer = Buffer.alloc(0);
+  let carryStart = pos;
+  let atBoundary = pos === 0;
+  const scanEnd = Math.min(size, pos + PROBE_SCAN_MAX);
+  while (cur < scanEnd || carry.length) {
+    const chunk = cur < size ? readAt(fd, cur, Math.min(trTuning.probeBytes, size - cur)) : Buffer.alloc(0);
+    cur += chunk.length;
+    let buf = carry.length ? Buffer.concat([carry, chunk]) : chunk;
+    let base = carryStart;
+    if (!atBoundary) {
+      // land on a line boundary: drop what is left of the line `pos` falls in
+      const nl = buf.indexOf(10);
+      if (nl < 0) {
+        if (!chunk.length) return null;
+        carry = buf; continue;
+      }
+      buf = buf.subarray(nl + 1); base += nl + 1; atBoundary = true;
+    }
+    let from = 0;
+    for (;;) {
+      const nl = buf.indexOf(10, from);
+      if (nl < 0) break;
+      const line = buf.toString('utf8', from, nl);
+      if (line.includes('"timestamp":"')) {
+        try {
+          const ts = Date.parse(JSON.parse(line).timestamp);
+          if (Number.isFinite(ts)) return { start: base + from, ts };
+        } catch { /* a line that is not JSON has no time */ }
+      }
+      from = nl + 1;
+    }
+    carry = Buffer.from(buf.subarray(from));
+    carryStart = base + from;
+    if (!chunk.length || cur >= scanEnd) return null;
+  }
+  return null;
+}
+
+/** The byte offset of a line start before which every line is older than `sinceMs` (lines are time-ordered); 0 when in doubt. */
+function startOffsetFor(fd: number, size: number, sinceMs: number): number {
+  let lo = 0;
+  let hi = size;
+  while (hi - lo > trTuning.probeBytes) {
+    const mid = Math.floor((lo + hi) / 2);
+    const p = probeLine(fd, mid, size);
+    if (!p) hi = mid;
+    else if (p.ts < sinceMs) lo = p.start;
+    else hi = mid;
+  }
+  return lo;
+}
+
+/** Feed the parser the whole lines in [from, size) in chunks; the offset reached is the byte after the last newline consumed. */
+function feedFrom(fd: number, parser: TrParser, from: number, size: number): number {
+  let pos = from;
+  let consumed = from;
+  let carry: Buffer = Buffer.alloc(0);
+  while (pos < size) {
+    const chunk = readAt(fd, pos, Math.min(trTuning.chunkBytes, size - pos));
+    if (!chunk.length) break;
+    pos += chunk.length;
+    const buf = carry.length ? Buffer.concat([carry, chunk]) : chunk;
+    const nl = buf.lastIndexOf(10);
+    if (nl < 0) { carry = Buffer.from(buf); continue; }
+    parser.feed(buf.toString('utf8', 0, nl + 1));
+    consumed += nl + 1;
+    carry = Buffer.from(buf.subarray(nl + 1));
+  }
+  return consumed;
+}
+
+/**
+ * Thinking and tool spans of a transcript, read incrementally: only the bytes appended since the last call are parsed (a line still
+ * being written is left for the next call), and the first read skips what is older than `sinceMs`.
+ */
+export function readTr(path: string, sinceMs = 0): Tr {
+  let fd: number | null = null;
   try {
     const st = statSync(path);
     const key = st.mtimeMs + ':' + st.size;
-    const hit = trMemo.get(path);
-    if (hit?.key === key) return hit.tr;
-    const tr = parseTranscript(readFileSync(path, 'utf8'));
-    trMemo.set(path, { key, tr });
-    return tr;
-  } catch { return { think: [], tools: new Map() }; }
+    let m = trMemo.get(path);
+    if (m?.key === key) return m.parser.tr;
+    fd = openSync(path, 'r');
+    if (!m || st.size <= m.size) {
+      // first read, or the file shrank or was rewritten: start over
+      trMemo.delete(path);
+      let start = 0;
+      if (sinceMs > 0) { try { start = startOffsetFor(fd, st.size, sinceMs); } catch { start = 0; } }
+      m = { key, size: st.size, offset: start, startOffset: start, parser: new TrParser() };
+    }
+    trMemo.set(path, m);
+    m.offset = feedFrom(fd, m.parser, m.offset, st.size);
+    m.size = st.size;
+    m.key = key;
+    return m.parser.tr;
+  } catch {
+    trMemo.delete(path);
+    return { think: [], tools: new Map() };
+  } finally {
+    if (fd !== null) try { closeSync(fd); } catch { /* nothing to do */ }
+  }
 }
 
 const clip = (iv: Iv[], from: number, to: number): Iv[] => iv.filter(([a, b]) => b > from && a < to).map(([a, b]) => [Math.max(a, from), Math.min(b, to)]);
@@ -178,7 +310,7 @@ export function readSwimlane(d: ReadDeps): SwimlaneData {
       if (!memo.has(id)) {
         const list = events.filter((e) => e.session === id);
         const path = findTranscript(id, { cwd: s.cwd });
-        memo.set(id, sessionLanes(list, path ? readTr(path) : null, d.now, s.live, ships));
+        memo.set(id, sessionLanes(list, path ? readTr(path, Math.max(0, s.to - WINDOW_MS - THINK_CAP_MS)) : null, d.now, s.live, ships));
       }
       return memo.get(id)!;
     },
