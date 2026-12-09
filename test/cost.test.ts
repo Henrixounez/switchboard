@@ -1,12 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { appendFileSync, copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { costOfRequest, priceFor, requestKey } from '../src/cost/prices.ts';
 import { advance, ingestLine, emptyState, localDay, tokensOfUsage } from '../src/cost/transcript.ts';
 import { CostIndex, findTranscript, leaderboard, sessionCost, subagentFiles } from '../src/cost/index.ts';
 import { contextPercent, contextTokens, readStatusline, type Statusline } from '../src/cost/statusline.ts';
-import { DEFAULT_WORK, addWorkMs, harvestQuota, lastQuota, project, readQuotaHistory, recordQuota, snapFromStatusline, workMsBetween, type QuotaSnap } from '../src/cost/quota.ts';
+import { DEFAULT_WORK, addWorkMs, compactQuota, harvestQuota, lastQuota, project, quotaFile, readQuotaHistory, recordQuota, snapFromStatusline, workMsBetween, type QuotaSnap } from '../src/cost/quota.ts';
 import { coldMinutes, contextLevel } from '../src/cost/warnings.ts';
 import { DASH_DEFAULTS } from '../src/dash/settings.ts';
 import { cleanup, tempDir } from './helpers.ts';
@@ -232,6 +232,61 @@ test('quota: harvest takes the newest reading of each changed statusline file, o
       assert.equal(harvestQuota(0, readStatusline), 1);
       assert.equal(harvestQuota(0, readStatusline), 0, 'unchanged reading');
       assert.equal(harvestQuota(Date.now() + 10_000, readStatusline), 0, 'file older than the cut-off');
+    });
+  } finally { cleanup(dir); }
+});
+
+test('quota: readings that alternate between sessions are not appended twice (the last line alone cannot tell)', () => {
+  const dir = tempDir();
+  try {
+    withEnv({ SWITCHBOARD_STATE_DIR: dir }, () => {
+      const a: QuotaSnap = { t: 1000, five: { pct: 11, resetsAt: 1795711200 } };
+      const b: QuotaSnap = { t: 2000, five: { pct: 12, resetsAt: 1795711200 } };
+      assert.equal(recordQuota(a), true);
+      assert.equal(recordQuota(b), true);
+      assert.equal(recordQuota(a), false, 'a was read before, b is only the last line');
+      assert.equal(recordQuota(b), false);
+      assert.equal(readQuotaHistory().length, 2);
+    });
+  } finally { cleanup(dir); }
+});
+
+test('quota: a fresh process does not harvest the statusline files the file already holds a newer reading than', () => {
+  const dir = tempDir();
+  try {
+    withEnv({ SWITCHBOARD_STATE_DIR: dir }, () => {
+      mkdirSync(join(dir, 'statusline'));
+      copyFileSync(FIX + 'statusline.real.json', join(dir, 'statusline', 'a.json'));
+      const other = statusline();
+      other.rate_limits!.five_hour!.used_percentage = 77;
+      writeFileSync(join(dir, 'statusline', 'b.json'), JSON.stringify(other));
+      const old = Date.now() - 3600_000;
+      utimesSync(join(dir, 'statusline', 'b.json'), old / 1000, old / 1000);
+      recordQuota({ t: Date.now() - 1800_000, five: { pct: 99, resetsAt: 1795711200 } });
+      assert.equal(harvestQuota(0, readStatusline), 1, 'only the file newer than the newest reading on record');
+      assert.equal(harvestQuota(0, readStatusline), 0);
+    });
+  } finally { cleanup(dir); }
+});
+
+test('quota: an oversized file is rewritten as its distinct readings of the last 35 days, and reads back the same', () => {
+  const dir = tempDir();
+  try {
+    withEnv({ SWITCHBOARD_STATE_DIR: dir }, () => {
+      const now = Date.now();
+      const snaps: QuotaSnap[] = [
+        { t: now - 40 * 86400_000, five: { pct: 1, resetsAt: 1 } },
+        { t: now - 2000, five: { pct: 5, resetsAt: 2 } },
+        { t: now - 1000, five: { pct: 6, resetsAt: 2 } },
+      ];
+      const lines = [snaps[1], snaps[2], snaps[1], snaps[2], snaps[0], snaps[1]].map((s) => JSON.stringify(s));
+      writeFileSync(quotaFile(), lines.join('\n') + '\n');
+      assert.equal(compactQuota(now, 10_000_000), false, 'under the threshold: untouched');
+      assert.equal(compactQuota(now, 10), true);
+      assert.deepEqual(readFileSync(quotaFile(), 'utf8').trim().split('\n').map((l) => (JSON.parse(l) as QuotaSnap).t), [now - 2000, now - 1000]);
+      assert.deepEqual(readQuotaHistory().map((h) => h.t), [now - 2000, now - 1000]);
+      recordQuota({ t: now, five: { pct: 7, resetsAt: 2 } });
+      assert.equal(readQuotaHistory().length, 3, 'appends after the rewrite are picked up');
     });
   } finally { cleanup(dir); }
 });

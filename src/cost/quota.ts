@@ -1,4 +1,4 @@
-import { appendFileSync, closeSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, statSync } from 'node:fs';
+import { appendFileSync, closeSync, fstatSync, mkdirSync, openSync, readSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { stateDir, statuslineDir } from '../paths.ts';
 import type { Statusline } from './statusline.ts';
@@ -54,12 +54,15 @@ export function lastQuota(): QuotaSnap | null {
   }
 }
 
-/** Append a snapshot unless it repeats the last one. Returns whether a line was written. */
+/** Append a snapshot unless it repeats the last one, or a line already in the file. Returns whether a line was written. */
 export function recordQuota(snap: QuotaSnap): boolean {
   const last = lastQuota();
   if (last && same(last.five, snap.five) && same(last.seven, snap.seven)) return false;
+  const line = JSON.stringify(snap);
+  // readings of two sessions alternate (each reads the limits at its own moment): the last line alone cannot tell a repeat
+  if (loadAll()?.seen.has(line)) return false;
   mkdirSync(stateDir(), { recursive: true });
-  appendFileSync(quotaFile(), JSON.stringify(snap) + '\n');
+  appendFileSync(quotaFile(), line + '\n');
   return true;
 }
 
@@ -69,25 +72,94 @@ export function recordQuotaFrom(sl: Statusline, t: number): boolean {
   return s ? recordQuota(s) : false;
 }
 
-export function readQuotaHistory(sinceMs = 0): QuotaSnap[] {
-  let text = '';
+/**
+ * The file as parsed so far, kept in memory per process: a refresh reads only the bytes appended since the last one, and a line
+ * seen before (the file once held 2.4 million lines, 5 800 of them distinct) is skipped before it is parsed.
+ */
+interface Memo { path: string; offset: number; snaps: QuotaSnap[]; seen: Set<string>; sorted: boolean; maxT: number }
+let memo: Memo | null = null;
+const CHUNK = 32 * 1024 * 1024;
+
+function loadAll(): Memo | null {
+  const path = quotaFile();
+  let fd: number;
   try {
-    text = readFileSync(quotaFile(), 'utf8');
+    fd = openSync(path, 'r');
   } catch {
-    return [];
+    memo = null;
+    return null;
   }
-  const out: QuotaSnap[] = [];
-  for (const l of text.split('\n')) {
-    if (!l) continue;
-    try {
-      const s = JSON.parse(l) as QuotaSnap;
-      if (typeof s.t === 'number' && s.t >= sinceMs) out.push(s);
-    } catch {
-      /* skip */
+  try {
+    const size = fstatSync(fd).size;
+    if (!memo || memo.path !== path || size < memo.offset) memo = { path, offset: 0, snaps: [], seen: new Set(), sorted: true, maxT: 0 };
+    const m = memo;
+    let pos = m.offset;
+    let carry: Buffer = Buffer.alloc(0);
+    const block = Buffer.allocUnsafe(Math.min(CHUNK, Math.max(1, size - pos)));
+    while (pos < size) {
+      const n = readSync(fd, block, 0, Math.min(block.length, size - pos), pos);
+      if (n <= 0) break;
+      pos += n;
+      const buf = carry.length ? Buffer.concat([carry, block.subarray(0, n)]) : block.subarray(0, n);
+      const nl = buf.lastIndexOf(10);
+      if (nl < 0) { carry = Buffer.from(buf); continue; }
+      for (const l of buf.subarray(0, nl).toString('utf8').split('\n')) {
+        if (!l || m.seen.has(l)) continue;
+        try {
+          const s = JSON.parse(l) as QuotaSnap;
+          if (typeof s.t !== 'number') continue;
+          m.seen.add(l);
+          if (m.snaps.length && s.t < m.snaps[m.snaps.length - 1].t) m.sorted = false;
+          m.snaps.push(s);
+          if (s.t > m.maxT) m.maxT = s.t;
+        } catch {
+          /* skip */
+        }
+      }
+      carry = Buffer.from(buf.subarray(nl + 1));
     }
+    m.offset = pos - carry.length;
+    return m;
+  } finally {
+    closeSync(fd);
   }
+}
+
+export function readQuotaHistory(sinceMs = 0): QuotaSnap[] {
+  const m = loadAll();
+  if (!m) return [];
   // appended in the order they were noticed, which is not always the order they were read
-  return out.sort((a, b) => a.t - b.t);
+  if (!m.sorted) { m.snaps.sort((a, b) => a.t - b.t); m.sorted = true; }
+  return m.snaps.filter((s) => s.t >= sinceMs);
+}
+
+const RETAIN_MS = 35 * 86400_000;
+const COMPACT_OVER = 8 * 1024 * 1024;
+
+/**
+ * Rewrites an oversized file as its distinct readings of the last 35 days, ordered by time (atomic rename). A line another process
+ * appends during the rewrite is lost; its statusline file is newer than the last reading kept, so the next harvest records it again.
+ */
+export function compactQuota(now = Date.now(), over = COMPACT_OVER): boolean {
+  try {
+    if (statSync(quotaFile()).size <= over) return false;
+    const m = loadAll();
+    if (!m) return false;
+    if (!m.sorted) { m.snaps.sort((a, b) => a.t - b.t); m.sorted = true; }
+    const keep = m.snaps.filter((s) => s.t >= now - RETAIN_MS);
+    const tmp = quotaFile() + '.' + process.pid + '.tmp';
+    try {
+      writeFileSync(tmp, keep.map((s) => JSON.stringify(s)).join('\n') + (keep.length ? '\n' : ''));
+      renameSync(tmp, quotaFile());
+    } catch (e) {
+      try { unlinkSync(tmp); } catch { /* nothing written */ }
+      throw e;
+    }
+    memo = null;
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -95,6 +167,10 @@ export function readQuotaHistory(sinceMs = 0): QuotaSnap[] {
  * whenever any sb command runs, not only while the dashboard is open.
  */
 export function harvestQuota(sinceMs: number, readSnapshot: (id: string) => { data: Statusline; mtimeMs: number } | null): number {
+  compactQuota();
+  // a statusline file no newer than the newest reading on record was read already: a fresh process (the menu bar runs every 5 s)
+  // starts with sinceMs 0 and must not append every old file again
+  sinceMs = Math.max(sinceMs, loadAll()?.maxT ?? 0);
   let files: string[] = [];
   try {
     files = readdirSync(statuslineDir());

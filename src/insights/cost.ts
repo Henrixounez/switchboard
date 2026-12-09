@@ -103,7 +103,7 @@ function quotaOf(now: number, deps: CostDeps): { last: QuotaSnap | null; history
   let st = '';
   try { const s = statSync(quotaFile()); st = s.size + ':' + s.mtimeMs; } catch { /* no file */ }
   const key = st + '|' + dayKey(now);
-  // the history is a 3 MB jsonl: parse it once per change, not per tick
+  // readQuotaHistory keeps the parsed file per process (only the appended bytes are read); the 8-day slice is rebuilt once per change, not per tick
   if (!quotaMemo || quotaMemo.key !== key) quotaMemo = { key, history: st ? readQuotaHistory(addDays(now, -8)) : [] };
   return { last: st ? lastQuota() : null, history: quotaMemo.history };
 }
