@@ -41,7 +41,7 @@ test('menubar title counts what needs attention and takes the colour of the most
   assert.equal(menubarTitle([sess(1, 'a', 'working')]).color, '#0a60ff,#64a8ff');
   assert.deepEqual(menubarTitle([sess(1, 'a', 'idle')]), { text: '○', color: '#6e6e73,#98989d' });
   assert.equal(menubarTitle([sess(1, 'a', 'done', { unseen: true })]).text, '✅1');
-  assert.equal(menubarTitle([sess(1, 'a', 'done', { unseen: false })]).text, '○');
+  assert.equal(menubarTitle([sess(1, 'a', 'done', { unseen: false })]).text, '✅1');
   assert.equal(menubarTitle([sess(1, 'a', 'stuck'), sess(2, 'b', 'working')]).color, '#c93400,#ff9f0a');
 });
 

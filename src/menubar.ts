@@ -76,9 +76,8 @@ export function menubarTitle(sessions: Session[]): { text: string; color: string
   if (n('failed')) bits.push('❌' + n('failed'));
   if (n('stuck')) bits.push('⚠' + n('stuck'));
   if (n('working')) bits.push('●' + n('working'));
-  const unseenDone = sessions.filter((s) => s.state === 'done' && s.unseen).length;
-  if (unseenDone) bits.push('✅' + unseenDone);
-  const top = URGENCY.find((st) => (st === 'done' ? unseenDone > 0 : n(st) > 0)) ?? 'idle';
+  if (n('done')) bits.push('✅' + n('done'));
+  const top = URGENCY.find((st) => n(st) > 0) ?? 'idle';
   return { text: bits.length ? bits.join(' ') : '○', color: COLORS[top] };
 }
 
