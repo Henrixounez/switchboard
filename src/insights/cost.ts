@@ -1,6 +1,7 @@
 /**
  * Cost & usage view: daily cost bars split by project, per-project rows, and the subscription quota meters.
- * Reader: transcripts through the shared CostIndex (read-only here: save() belongs to "sb cost"), the daily aggregates cached on disk
+ * Reader: transcripts through the shared CostIndex (saved here after each pass, so a new process reads only the bytes a live session
+ * appended since; the background indexer, burn-index.ts, runs the pass off the screen), the daily aggregates cached on disk
  * (insights/cost-days.json: a file whose size and mtime match is never parsed again), the quota history memoised by mtime/size.
  * Renderer: pure. No GitLab, no refresher.
  */
@@ -17,8 +18,13 @@ import type { ReadDeps, ViewOpts, ViewOut } from './types.ts';
 
 /** The disk cache always covers the longest period, so toggling 7 / 14 / 30 never re-parses anything. */
 const HORIZON_DAYS = 30;
-/** A reader runs on the dashboard tick: parse for this long at most per call, the next call carries on (the cache keeps the progress). */
-const BUDGET_MS = 1500;
+/**
+ * A reader runs on the dashboard's thread: parse for this long at most per call, between two sessions (one session is never cut), the
+ * next call carries on (the cache keeps the progress). The first build over a big history is the indexer child's (burn-index.ts).
+ */
+const BUDGET_MS = 400;
+/** The indexer child's budget for the same pass. */
+export const INDEX_COST_BUDGET_MS = 4 * 60_000;
 const TOP = 5;
 
 export interface CostProject {
@@ -206,6 +212,9 @@ function indexFiles(now: number, deps: CostDeps): { files: Record<string, FileEn
   }
   if (!dirty && Object.keys(cache).length !== Object.keys(next).length) dirty = true;
   if (dirty) { try { writeCache(CACHE, { v: 1, prices: PRICES_AS_OF, files: next } satisfies DiskCache); } catch { /* read-only state: next call rebuilds */ } }
+  // the file states persist: a live session that grew is read from where it stopped, not from byte 0 (a 20 MB session with its
+  // sub-agents took 24 s to parse again in every new process, on the dashboard's thread). An injected index belongs to its caller.
+  if (!deps.index) { try { idx.save(); } catch { /* read-only state: the next process parses again */ } }
   return { files: next, pending };
 }
 

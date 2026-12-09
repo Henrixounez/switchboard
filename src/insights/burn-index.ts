@@ -7,7 +7,9 @@ import { spawn } from 'node:child_process';
 import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { pidAlive } from '../proc.ts';
 import { sbScriptPath } from '../paths.ts';
+import { foldLinks } from '../gitlab/links.ts';
 import { indexBurn } from './burn.ts';
+import { INDEX_COST_BUDGET_MS, readCost } from './cost.ts';
 import { insightsDir, insightsFile } from './store.ts';
 
 /** The dashboard looks for new transcript bytes this often. */
@@ -52,6 +54,8 @@ export function runIndex(now: number = Date.now(), pid: number = process.pid): n
   if (!claimIndexer(pid)) return null;
   try {
     const d = indexBurn(now);
+    // the Cost view's pass too (its daily aggregates and file states), so the tab only reads what this child saved
+    try { readCost({ now, days: 30, sessions: [], links: foldLinks([]), pinned: [] }, { budgetMs: INDEX_COST_BUDGET_MS }); } catch { /* the view builds it itself */ }
     return d.pending;
   } finally {
     releaseIndexer(pid);

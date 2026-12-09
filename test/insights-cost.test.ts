@@ -242,6 +242,31 @@ test('disk cache: size alone or mtime alone changing is enough to read a file ag
   } finally { cleanup(t.dir); }
 });
 
+test('readCost: the shared index is saved, so a new process reads a live session from where it stopped (the file states persist)', () => {
+  const t = setup();
+  try {
+    rmSync(join(stateDir(), 'cost-cache.json'), { force: true });
+    rmSync(join(stateDir(), 'cost-ids.txt'), { force: true });
+    const now = Date.now();
+    const a = t.file('p/a.jsonl', [line(t.uid(), new Date(now - 3600_000).toISOString(), '/w/alpha', 1)]);
+    const groups = [{ id: a, main: a, subs: [] }];
+    const noIdx = () => t.deps(groups, { index: undefined });
+    near(readCost(rd(30, now), noIdx()).total, 1);
+    assert.equal(CostIndex.load().files.get(a)?.offset, statSync(a).size, 'the first pass saved the state at the end of the file');
+    appendFileSync(a, line(t.uid(), new Date(now).toISOString(), '/w/alpha', 2) + '\n');
+    resetCostMemo(); // a new process: nothing in memory, the saved state is all it has
+    near(readCost(rd(30, now), noIdx()).total, 3);
+    const st = CostIndex.load().files.get(a);
+    assert.equal(st?.offset, statSync(a).size, 'the second pass advanced it by the appended bytes');
+    assert.equal(st?.messages, 2, 'two messages counted once each, not the whole file twice');
+  } finally {
+    // the saved index would hand its message ids to the next test (ids repeat from msg_t1 in every test)
+    rmSync(join(stateDir(), 'cost-cache.json'), { force: true });
+    rmSync(join(stateDir(), 'cost-ids.txt'), { force: true });
+    cleanup(t.dir);
+  }
+});
+
 test('readCost: an exhausted budget builds nothing and reports the files still pending; the next call carries on', () => {
   const t = setup();
   try {
