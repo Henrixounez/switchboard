@@ -15,6 +15,7 @@ import type { GitlabPoller } from '../gitlab/poller.ts';
 import { logError } from '../state/store.ts';
 import { CI_ALERT_TTL_MS, CI_PREFIX, processCiAlerts } from '../gitlab/alerts.ts';
 import { processLot3Alerts } from '../gitlab/lot3-alerts.ts';
+import { pruneGitlabCache } from '../gitlab/prune.ts';
 import { processEscalations } from './escalate.ts';
 import { stampChanged } from '../update/state.ts';
 
@@ -61,12 +62,14 @@ export function dropDeadAlerts(isAlive: (pid: number) => boolean = pidAlive, now
 const SHIP_TICK_MS = 10_000;
 /** The update check is looked at this often (a cycle starts only when update.everyHours has passed; see src/update/cycle.ts). */
 const UPDATE_TICK_MS = 60_000;
+/** The GitLab cache directories are pruned (src/gitlab/prune.ts) once after the poller's first tick, then at most this often. */
+const PRUNE_TICK_MS = 3_600_000;
 
 /**
  * The GitLab poller rides the watcher: one process already claimed by watch.pid, so two pollers can never run.
  * Its glab calls run beside the sweep, never awaited by it, so a slow glab never delays clearing an alert.
  */
-export async function watchLoop(deps: { adapter: TerminalAdapter; backend: NotifyBackend | null; gitlab?: GitlabPoller | null; /** Records the derived shipping state (src/dash/shipping-watch.ts); throttled here, and run once more before the watcher exits. */ shipping?: (() => void) | null; /** Starts an update cycle (a child process) when a check is due; throttled here. */ update?: ((startup?: boolean) => unknown) | null; /** The stamp of the tree this process runs from (src/update/state.ts): when it changes the code was replaced, so the watcher exits and the next sb command respawns it on the new code. */ codeStamp?: (() => { sha: string | null; mtimeMs: number } | null) | null }, opts: { idleExit: boolean; intervalMs?: number; idleExitAfterMs?: number; maxIterations?: number }): Promise<void> {
+export async function watchLoop(deps: { adapter: TerminalAdapter; backend: NotifyBackend | null; gitlab?: GitlabPoller | null; /** Records the derived shipping state (src/dash/shipping-watch.ts); throttled here, and run once more before the watcher exits. */ shipping?: (() => void) | null; /** Starts an update cycle (a child process) when a check is due; throttled here. */ update?: ((startup?: boolean) => unknown) | null; /** The stamp of the tree this process runs from (src/update/state.ts): when it changes the code was replaced, so the watcher exits and the next sb command respawns it on the new code. */ codeStamp?: (() => { sha: string | null; mtimeMs: number } | null) | null; /** Prunes the old, unreferenced GitLab cache files; default: pruneGitlabCache when the poller runs, none otherwise. Throttled here. */ prune?: ((now: number) => unknown) | null }, opts: { idleExit: boolean; intervalMs?: number; idleExitAfterMs?: number; maxIterations?: number }): Promise<void> {
   if (!claimWatcher(process.pid, { parent: process.ppid })) return; // another watcher runs
   const interval = opts.intervalMs ?? 1500;
   const idleAfter = opts.idleExitAfterMs ?? 120_000;
@@ -75,6 +78,10 @@ export async function watchLoop(deps: { adapter: TerminalAdapter; backend: Notif
   let lastShipAt = 0;
   let lastUpdateAt = 0;
   let startedUpdate = false;
+  // pruning reads the fleet cache the poller wrote: it waits for the first tick (none to wait for without a poller)
+  const prune = deps.prune !== undefined ? deps.prune : deps.gitlab ? (now: number) => pruneGitlabCache(now) : null;
+  let ticked = !deps.gitlab;
+  let lastPruneAt = -Infinity;
   const stamp0 = deps.codeStamp ? deps.codeStamp() : null;
   const recordShips = () => {
     lastShipAt = Date.now();
@@ -82,7 +89,7 @@ export async function watchLoop(deps: { adapter: TerminalAdapter; backend: Notif
   };
   for (let i = 0; opts.maxIterations === undefined || i < opts.maxIterations; i++) {
     if (deps.gitlab && !inflight) {
-      inflight = deps.gitlab.tick().catch((e) => logError('gitlab-tick', e)).finally(() => { inflight = null; });
+      inflight = deps.gitlab.tick().catch((e) => logError('gitlab-tick', e)).finally(() => { inflight = null; ticked = true; });
     }
     try {
       if (deps.gitlab?.wantsAlive()) lastBusy = Date.now();
@@ -115,6 +122,10 @@ export async function watchLoop(deps: { adapter: TerminalAdapter; backend: Notif
       dropDeadAlerts();
     } catch {
       /* keep watching */
+    }
+    if (prune && ticked && Date.now() - lastPruneAt >= PRUNE_TICK_MS) {
+      lastPruneAt = Date.now();
+      try { prune(lastPruneAt); } catch (e) { logError('gitlab-prune', e); }
     }
     if (Object.keys(readShown()).length > 0) lastBusy = Date.now();
     if (deps.shipping && Date.now() - lastShipAt >= SHIP_TICK_MS) recordShips();
