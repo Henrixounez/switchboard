@@ -968,7 +968,7 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
         col.cfg = loadConfig();
         const set = dashSettings(col.cfg);
         // what the dashboard itself runs on takes the new value now, not at the next start
-        if (d.id === 'dashboard.refreshMs') { if (timer) clearInterval(timer); timer = setInterval(() => { void tick(); }, set.refreshMs); }
+        if (d.id === 'dashboard.refreshMs') startLoop();
         if (d.id === 'dashboard.grouping') ui = { ...ui, group: set.grouping };
         col.known = knownProjects(col.cfg, col.sessions.map((s) => s.cwd));
         col.defs = settingDefs(col.known);
@@ -1052,7 +1052,7 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
 
   let done: (code: number) => void = () => {};
   const result = new Promise<number>((resolve) => { done = resolve; });
-  let timer: ReturnType<typeof setInterval> | null = null;
+  let timer: ReturnType<typeof setTimeout> | null = null;
   let agentTimer: ReturnType<typeof setInterval> | null = null;
 
   // This tab's own title: set on start, put back on every exit path (finish, a signal, an uncaught error).
@@ -1096,7 +1096,8 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
   function finish(code: number): void {
     if (finished) return;
     finished = true;
-    if (timer) clearInterval(timer);
+    loopGen++;
+    if (timer) clearTimeout(timer);
     if (agentTimer) clearInterval(agentTimer);
     if (digitTimer) clearTimeout(digitTimer);
     if (logWake) clearTimeout(logWake);
@@ -1123,7 +1124,37 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
       });
   }
 
-  const dataHandler = (buf: Buffer) => { void onKeys(buf.toString('utf8')); };
+  const dataHandler = (buf: Buffer) => { lastInputAt = Date.now(); void onKeys(buf.toString('utf8')); };
+  /**
+   * The refresh loop: the next tick is scheduled when the last one ends, never on a fixed clock (a setInterval whose refresh took
+   * longer than its period ran the next one at once, so the loop never left the CPU and keys waited behind it). The gap is the
+   * refresh interval, at least twice the last refresh (it never takes more than a third of the time), and idleRefreshMs once no
+   * key was pressed for a minute (the header and the notifications do not need a 1 s pace for a screen nobody touches).
+   */
+  const IDLE_AFTER_MS = 60_000;
+  const IDLE_REFRESH_MS = 3_000;
+  let lastInputAt = Date.now();
+  let lastTickMs = 0;
+  let loopGen = 0;
+  const nextGapMs = (): number => {
+    const base = Math.max(dashSettings(col.cfg).refreshMs, lastTickMs * 2);
+    return Date.now() - lastInputAt > IDLE_AFTER_MS ? Math.max(base, IDLE_REFRESH_MS) : base;
+  };
+  /** (Re)starts the loop: a tick already scheduled or running belongs to the old generation and does not schedule another. */
+  function startLoop(): void {
+    const gen = ++loopGen;
+    if (timer) clearTimeout(timer);
+    const step = (): void => {
+      timer = setTimeout(() => {
+        const t0 = Date.now();
+        void tick().finally(() => {
+          lastTickMs = Date.now() - t0;
+          if (!finished && gen === loopGen) step();
+        });
+      }, nextGapMs());
+    };
+    step();
+  }
   async function tick(): Promise<void> {
     if (refreshing || finished) return;
     refreshing = true;
@@ -1175,7 +1206,7 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
   await tick();
   // the start-up check: after the first frame, in a child process (never blocks the screen); the chip appears when it lands. Skipped when the last check is under 10 minutes old
   try { updateTick(col.cfg, Date.now(), { state: col.update, startup: true }); } catch { /* the periodic one */ }
-  timer = setInterval(() => { void tick(); }, dashSettings(col.cfg).refreshMs);
+  startLoop();
   const code = await result;
   if (reloadRequested) return reexecDashboard();
   return code;
