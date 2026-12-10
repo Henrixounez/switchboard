@@ -32,6 +32,7 @@ function machine(procs: Record<number, string> = {}, opts: { noPid?: boolean } =
     command: (pid) => procs[pid] ?? null,
     kill: (pid) => { killed.push(pid); delete procs[pid]; },
     file,
+    muteFile: join(dir, 'caffeinate-mute.json'),
     spawnFn: ((cmd: string, argv: string[], o: Record<string, unknown>) => {
       spawned.push({ cmd, argv, opts: o });
       const pid = opts.noPid ? undefined : next++;
@@ -42,7 +43,7 @@ function machine(procs: Record<number, string> = {}, opts: { noPid?: boolean } =
   return { deps, spawned, killed, procs };
 }
 
-const run = (o: Partial<CaffeinateState> = {}): CaffeinateState => ({ pid: 4242, flags: '-ims', startedAt: T0 - 5 * MIN, until: null, ...o });
+const run = (o: Partial<CaffeinateState> = {}): CaffeinateState => ({ pid: 4242, flags: '-ims', startedAt: T0 - 5 * MIN, until: null, by: 'manual', ...o });
 
 test('flags: -ims keeps the system awake, -dims adds the display', () => {
   assert.equal(caffFlags(false), '-ims');
@@ -82,7 +83,7 @@ test('wording: time left, the chip, the status line, the duration', () => {
 });
 
 test('parseCaffeinate drops anything that is not a run', () => {
-  assert.deepEqual(parseCaffeinate({ pid: 7, flags: '-dims', startedAt: 1, until: 9 }), { pid: 7, flags: '-dims', startedAt: 1, until: 9 });
+  assert.deepEqual(parseCaffeinate({ pid: 7, flags: '-dims', startedAt: 1, until: 9 }), { pid: 7, flags: '-dims', startedAt: 1, until: 9, by: 'manual' });
   assert.equal(parseCaffeinate({ pid: 7, flags: '-dims', startedAt: 1 })!.until, null);
   assert.equal(parseCaffeinate(null), null);
   assert.equal(parseCaffeinate({ pid: 1, flags: '-ims', startedAt: 1 }), null, 'pid 1 is never ours');
@@ -99,8 +100,8 @@ test('start: a detached caffeinate with the flags (and -t for a timed run), reco
   assert.deepEqual(m.spawned[0].argv, ['-dims', '-t', '7200']);
   assert.equal(m.spawned[0].opts.detached, true);
   assert.equal(m.spawned[0].opts.stdio, 'ignore');
-  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { pid: 5000, flags: '-dims', startedAt: T0, until: T0 + 7200_000 });
-  assert.deepEqual(r.state, { pid: 5000, flags: '-dims', startedAt: T0, until: T0 + 7200_000 });
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { pid: 5000, flags: '-dims', startedAt: T0, until: T0 + 7200_000, by: 'manual' });
+  assert.deepEqual(r.state, { pid: 5000, flags: '-dims', startedAt: T0, until: T0 + 7200_000, by: 'manual' });
   assert.match(r.message, /caffeinate -dims, 2 hours/);
   const forever = startCaffeinate({ display: false, seconds: null }, machine().deps);
   assert.equal(forever.state!.until, null);

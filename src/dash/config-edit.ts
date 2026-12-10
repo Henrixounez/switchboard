@@ -1,6 +1,6 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { DEFAULT_CONFIG, DEFAULT_GITLAB, DEFAULT_PHASES, DEFAULT_TRAIN_HEALTH, DEFAULT_UPDATE } from '../config.ts';
+import { DEFAULT_CAFFEINATE, DEFAULT_CONFIG, DEFAULT_GITLAB, DEFAULT_PHASES, DEFAULT_TRAIN_HEALTH, DEFAULT_UPDATE } from '../config.ts';
 import { configFile, home } from '../paths.ts';
 import { DASH_DEFAULTS } from './settings.ts';
 
@@ -65,6 +65,8 @@ export const SETTINGS: SettingDef[] = [
   }),
   def('update.everyHours', 'number', DEFAULT_UPDATE.everyHours, 'check for an update at most this often, in hours', { min: 0.5, max: 720, note: 'the watcher and an open dashboard look; a failed check retries after an hour at most' }),
   def('update.runTests', 'bool', DEFAULT_UPDATE.runTests, 'run the whole test suite before an update is copied to the installed copy', { note: 'off: an update is a pull and a copy (about 3 s); on: 10 to 25 s more, and a red suite leaves the installed copy as it was' }),
+  def('caffeinate.whileWorking', 'bool', DEFAULT_CAFFEINATE.whileWorking, 'keep the Mac awake by itself while a session works', { section: 'Keep awake', note: 'the watcher runs caffeinate -ims while any session works and lets go 2 minutes after the last one stops (a run you started with K is never touched; stopping the automatic one pauses it for an hour). K in the dashboard, sb caffeinate' }),
+  def('caffeinate.display', 'bool', DEFAULT_CAFFEINATE.display, 'the automatic keep-awake keeps the screen on too (-dims)'),
   def('channel.enabled', 'bool', true, 'start claude with the switchboard channel (allow / deny and briefs from the dashboard)', { section: 'Channel', note: 'off while an admin has not enabled channels: claude starts as plain claude (sessions already running keep theirs). Same as sb channel off / on' }),
   def('notifications.backend', 'enum', DEFAULT_CONFIG.notifications.backend, 'what posts the banners', { options: ['auto', 'alerter', 'terminal-notifier', 'osascript'], section: 'Notifications', note: 'auto = alerter (action buttons: brew install vjeantet/tap/alerter) when installed, else terminal-notifier, else osascript' }),
   def('notifications.volume', 'number', DEFAULT_CONFIG.notifications.volume, 'sound volume, 0 (silent) to 1', { min: 0, max: 1, note: 'sound names: notifications.sounds in config.json (system sounds or ~/Library/Sounds)' }),

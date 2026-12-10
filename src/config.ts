@@ -77,6 +77,22 @@ export interface Config {
   update?: UpdateConfig;
   /** The switchboard channel (sb channel install): false stops the fish function from adding the flag, for a while. */
   channel?: { enabled: boolean };
+  /** Keep the Mac awake by itself while a session works (src/caffeinate/auto.ts). */
+  caffeinate?: CaffeinateConfig;
+}
+
+export interface CaffeinateConfig {
+  /** The watcher runs caffeinate while at least one session works, and lets go two minutes after the last one stops. Off by default. */
+  whileWorking: boolean;
+  /** The automatic run also keeps the screen on (-dims instead of -ims). */
+  display: boolean;
+}
+
+export const DEFAULT_CAFFEINATE: CaffeinateConfig = { whileWorking: false, display: false };
+
+export function caffeinateConfig(cfg: { caffeinate?: Partial<CaffeinateConfig> } | undefined): CaffeinateConfig {
+  const c = cfg?.caffeinate;
+  return { whileWorking: typeof c?.whileWorking === 'boolean' ? c.whileWorking : DEFAULT_CAFFEINATE.whileWorking, display: typeof c?.display === 'boolean' ? c.display : DEFAULT_CAFFEINATE.display };
 }
 
 export interface UpdateConfig {
@@ -313,6 +329,7 @@ export const DEFAULT_CONFIG: Config = {
   gitlab: DEFAULT_GITLAB,
   update: DEFAULT_UPDATE,
   channel: { enabled: true },
+  caffeinate: DEFAULT_CAFFEINATE,
 };
 
 function merge<T>(base: T, over: unknown): T {

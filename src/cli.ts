@@ -18,6 +18,7 @@ import { runPicker } from './picker.ts';
 import { shippingTick } from './dash/shipping-watch.ts';
 import { updateTick } from './update/cycle.ts';
 import { CAFFEINATE_HELP, runCaffeinate } from './caffeinate/cli.ts';
+import { makeAutoTick } from './caffeinate/auto.ts';
 import { readCodeStamp } from './update/state.ts';
 import { formatList, formatRow } from './render.ts';
 import type { Session } from './state/model.ts';
@@ -174,7 +175,7 @@ export async function main(cmd: string | undefined, args: string[]): Promise<num
       const cfg = loadConfig();
       const gl = cfg.gitlab ?? DEFAULT_GITLAB;
       const gitlab = gitlabEnabled(gl) ? new GitlabPoller(gl, {}, Date.now, { projects: () => gitlabProjects(loadConfig()) }) : null;
-      await watchLoop({ adapter, backend: chooseBackend(cfg.notifications.backend, cfg.notifications.icons !== false), gitlab, shipping: () => { shippingTick(loadConfig()); }, update: (startup) => updateTick(loadConfig(), Date.now(), { startup: !!startup }), codeStamp: readCodeStamp }, { idleExit: args.includes('--idle-exit') });
+      await watchLoop({ adapter, backend: chooseBackend(cfg.notifications.backend, cfg.notifications.icons !== false), gitlab, shipping: () => { shippingTick(loadConfig()); }, update: (startup) => updateTick(loadConfig(), Date.now(), { startup: !!startup }), keepAwake: ((tick) => (now: number) => tick(loadConfig(), now))(makeAutoTick()), codeStamp: readCodeStamp }, { idleExit: args.includes('--idle-exit') });
       return 0;
     }
 

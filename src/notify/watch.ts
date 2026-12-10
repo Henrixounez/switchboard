@@ -18,6 +18,7 @@ import { processLot3Alerts } from '../gitlab/lot3-alerts.ts';
 import { pruneGitlabCache } from '../gitlab/prune.ts';
 import { processEscalations } from './escalate.ts';
 import { stampChanged } from '../update/state.ts';
+import type { Config } from '../config.ts';
 
 /**
  * "Cleared when seen": if the frontmost tab belongs to a session, mark it seen,
@@ -62,6 +63,8 @@ export function dropDeadAlerts(isAlive: (pid: number) => boolean = pidAlive, now
 const SHIP_TICK_MS = 10_000;
 /** The update check is looked at this often (a cycle starts only when update.everyHours has passed; see src/update/cycle.ts). */
 const UPDATE_TICK_MS = 60_000;
+/** The automatic keep-awake (caffeinate.whileWorking) looks at the sessions this often. */
+const KEEP_AWAKE_TICK_MS = 10_000;
 /** The GitLab cache directories are pruned (src/gitlab/prune.ts) once after the poller's first tick, then at most this often. */
 const PRUNE_TICK_MS = 3_600_000;
 
@@ -69,7 +72,7 @@ const PRUNE_TICK_MS = 3_600_000;
  * The GitLab poller rides the watcher: one process already claimed by watch.pid, so two pollers can never run.
  * Its glab calls run beside the sweep, never awaited by it, so a slow glab never delays clearing an alert.
  */
-export async function watchLoop(deps: { adapter: TerminalAdapter; backend: NotifyBackend | null; gitlab?: GitlabPoller | null; /** Records the derived shipping state (src/dash/shipping-watch.ts); throttled here, and run once more before the watcher exits. */ shipping?: (() => void) | null; /** Starts an update cycle (a child process) when a check is due; throttled here. */ update?: ((startup?: boolean) => unknown) | null; /** The stamp of the tree this process runs from (src/update/state.ts): when it changes the code was replaced, so the watcher exits and the next sb command respawns it on the new code. */ codeStamp?: (() => { sha: string | null; mtimeMs: number } | null) | null; /** Prunes the old, unreferenced GitLab cache files; default: pruneGitlabCache when the poller runs, none otherwise. Throttled here. */ prune?: ((now: number) => unknown) | null }, opts: { idleExit: boolean; intervalMs?: number; idleExitAfterMs?: number; maxIterations?: number }): Promise<void> {
+export async function watchLoop(deps: { adapter: TerminalAdapter; backend: NotifyBackend | null; gitlab?: GitlabPoller | null; /** Records the derived shipping state (src/dash/shipping-watch.ts); throttled here, and run once more before the watcher exits. */ shipping?: (() => void) | null; /** Starts an update cycle (a child process) when a check is due; throttled here. */ update?: ((startup?: boolean) => unknown) | null; /** The stamp of the tree this process runs from (src/update/state.ts): when it changes the code was replaced, so the watcher exits and the next sb command respawns it on the new code. */ codeStamp?: (() => { sha: string | null; mtimeMs: number } | null) | null; /** Prunes the old, unreferenced GitLab cache files; default: pruneGitlabCache when the poller runs, none otherwise. Throttled here. */ prune?: ((now: number) => unknown) | null; /** The automatic keep-awake (src/caffeinate/auto.ts): returns whether its run is in progress, which keeps the watcher alive so it can let go. Throttled here. */ keepAwake?: ((now: number) => boolean) | null }, opts: { idleExit: boolean; intervalMs?: number; idleExitAfterMs?: number; maxIterations?: number }): Promise<void> {
   if (!claimWatcher(process.pid, { parent: process.ppid })) return; // another watcher runs
   const interval = opts.intervalMs ?? 1500;
   const idleAfter = opts.idleExitAfterMs ?? 120_000;
@@ -77,6 +80,7 @@ export async function watchLoop(deps: { adapter: TerminalAdapter; backend: Notif
   let inflight: Promise<unknown> | null = null;
   let lastShipAt = 0;
   let lastUpdateAt = 0;
+  let lastAwakeAt = 0;
   let startedUpdate = false;
   // pruning reads the fleet cache the poller wrote: it waits for the first tick (none to wait for without a poller)
   const prune = deps.prune !== undefined ? deps.prune : deps.gitlab ? (now: number) => pruneGitlabCache(now) : null;
@@ -129,6 +133,10 @@ export async function watchLoop(deps: { adapter: TerminalAdapter; backend: Notif
     }
     if (Object.keys(readShown()).length > 0) lastBusy = Date.now();
     if (deps.shipping && Date.now() - lastShipAt >= SHIP_TICK_MS) recordShips();
+    if (deps.keepAwake && Date.now() - lastAwakeAt >= KEEP_AWAKE_TICK_MS) {
+      lastAwakeAt = Date.now();
+      try { if (deps.keepAwake(lastAwakeAt)) lastBusy = lastAwakeAt; } catch (e) { logError('keep-awake', e); }
+    }
     if (deps.update && Date.now() - lastUpdateAt >= UPDATE_TICK_MS) {
       lastUpdateAt = Date.now();
       // the first look after the watcher starts is a start-up check (skipped when the last check is under 10 minutes old)
