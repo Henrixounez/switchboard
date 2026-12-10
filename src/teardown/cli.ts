@@ -20,7 +20,7 @@ export async function runTeardownCli(args: string[], adapter: TerminalAdapter, c
     const s = resolveRef(ref!, sessions);
     if (!s) { io.err('no session matches "' + ref + '": run sb list'); return 1; }
     const info = await getProjectInfo(s, sessions, { cfg }).catch(() => null);
-    plan = await planTeardown(s, cfg, adapter, { merged: !!info?.merged }, deps);
+    plan = await planTeardown(s, cfg, adapter, { merged: !!info?.merged, others: sessions }, deps);
   }
   for (const l of planLines(plan)) io.log(l);
   const worktree = args.includes('--worktree');

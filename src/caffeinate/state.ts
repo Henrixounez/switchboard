@@ -20,6 +20,8 @@ export interface CaffeinateState {
   until: number | null;
   /** Who started it: you (K, sb caffeinate) or the watcher (caffeinate.whileWorking, src/caffeinate/auto.ts). */
   by: 'manual' | 'auto';
+  /** `ps -o lstart=` of the pid when it started (absent in files written before it was recorded): the run is the same process only while it matches. */
+  lstart?: string;
 }
 
 /** The durations the overlay cycles through, in seconds; null = until stopped. */
@@ -74,7 +76,7 @@ export function parseCaffeinate(v: unknown): CaffeinateState | null {
   if (typeof o.pid !== 'number' || !Number.isInteger(o.pid) || o.pid <= 1 || typeof o.startedAt !== 'number') return null;
   const flags = o.flags === '-dims' ? '-dims' : o.flags === '-ims' ? '-ims' : null;
   if (!flags) return null;
-  return { pid: o.pid, flags, startedAt: o.startedAt, until: typeof o.until === 'number' ? o.until : null, by: o.by === 'auto' ? 'auto' : 'manual' };
+  return { pid: o.pid, flags, startedAt: o.startedAt, until: typeof o.until === 'number' ? o.until : null, by: o.by === 'auto' ? 'auto' : 'manual', ...(typeof o.lstart === 'string' && o.lstart ? { lstart: o.lstart } : {}) };
 }
 
 export interface CaffDeps {
@@ -82,6 +84,8 @@ export interface CaffDeps {
   alive: (pid: number) => boolean;
   /** The pid's command line, or null when there is no such process. */
   command: (pid: number) => string | null;
+  /** `ps -o lstart= -p pid`, or null. */
+  lstart: (pid: number) => string | null;
   spawnFn: typeof spawn;
   kill: (pid: number) => void;
   file: string;
@@ -96,10 +100,19 @@ export function psCommand(pid: number): string | null {
   }
 }
 
+export function psLstart(pid: number): string | null {
+  try {
+    return execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', timeout: 2000 }).trim() || null;
+  } catch {
+    return null;
+  }
+}
+
 export const defaultCaffDeps = (): CaffDeps => ({
   now: () => Date.now(),
   alive: pidAlive,
   command: psCommand,
+  lstart: psLstart,
   spawnFn: spawn,
   kill: (pid) => { process.kill(pid, 'SIGTERM'); },
   file: caffeinateFile(),
@@ -137,7 +150,7 @@ export function readCaffeinate(deps: Partial<CaffDeps> = {}): CaffeinateState | 
     if (!d.alive(s.pid)) return null;
     const key = s.pid + ':' + s.startedAt;
     if (!confirmed.has(key)) {
-      if (!isCaffeinate(d.command(s.pid))) return null;
+      if (!isCaffeinate(d.command(s.pid)) || (s.lstart && d.lstart(s.pid) !== s.lstart)) return null;
       confirmed.add(key);
     }
     return s;
@@ -157,15 +170,17 @@ export function stopCaffeinate(deps: Partial<CaffDeps> = {}, opts: { quiet?: boo
   const d = { ...defaultCaffDeps(), ...deps };
   let s: CaffeinateState | null = null;
   try { s = parseCaffeinate(readJson<unknown>(d.file)); } catch { /* unreadable: nothing to stop */ }
-  forget(d.file);
   // stopping the automatic run yourself pauses the automatic one, else the watcher would start it again at its next look
   if (s?.by === 'auto' && !opts.quiet) muteAuto(d.now() + AUTO_MUTE_MS, d.muteFile);
-  if (!s || !d.alive(s.pid) || !isCaffeinate(d.command(s.pid))) return { ok: true, message: 'keep-awake was not running', state: null };
+  if (!s || !d.alive(s.pid) || !isCaffeinate(d.command(s.pid)) || (s.lstart && d.lstart(s.pid) !== s.lstart)) { forget(d.file); return { ok: true, message: 'keep-awake was not running', state: null }; }
   try {
     d.kill(s.pid);
   } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ESRCH') { forget(d.file); return { ok: true, message: 'keep-awake was not running', state: null }; }
+    // the file stays: something can still stop it
     return { ok: false, message: "could not stop caffeinate (pid " + s.pid + '): ' + (e as Error).message, state: s };
   }
+  forget(d.file);
   confirmed.delete(s.pid + ':' + s.startedAt);
   return { ok: true, message: 'keep-awake stopped', state: null };
 }
@@ -184,7 +199,8 @@ export function startCaffeinate(opts: { display: boolean; seconds: number | null
     child.unref();
     if (!child.pid) return { ok: false, message: 'could not start caffeinate (macOS only; it is not on this PATH)', state: null };
     const startedAt = d.now();
-    const state: CaffeinateState = { pid: child.pid, flags, startedAt, until: opts.seconds !== null ? startedAt + opts.seconds * 1000 : null, by: opts.by ?? 'manual' };
+    const lstart = d.lstart(child.pid);
+    const state: CaffeinateState = { pid: child.pid, flags, startedAt, until: opts.seconds !== null ? startedAt + opts.seconds * 1000 : null, by: opts.by ?? 'manual', ...(lstart ? { lstart } : {}) };
     writeJsonAtomic(d.file, state);
     confirmed.add(state.pid + ':' + state.startedAt);
     return { ok: true, message: 'keeping the Mac awake (caffeinate ' + flags + ', ' + durationWords(opts.seconds) + ')', state };

@@ -48,11 +48,12 @@ function world(opts: { alivePids?: number[]; ignoreTerm?: number[] } = {}) {
     ps: () => [{ pid: 8000, ppid: 1, tty: null }, { pid: 8001, ppid: 8000, tty: null }, { pid: 8002, ppid: 1, tty: null }, { pid: 8003, ppid: 1, tty: null }],
     cwdOf: async () => new Map([[8001, wt + '/apps/api'], [8002, wt], [8003, '/elsewhere']]),
     comm: async (p) => 'node' + p,
+    lstart: async (p) => 'L' + p,
     alive: (p) => procs.has(p),
     kill: (p, sig) => { signals.push([p, sig]); if (!opts.ignoreTerm?.includes(p) || sig === 'SIGKILL') procs.delete(p); },
     sleep: async () => {},
     protect: () => [1, 2],
-    tidy: { ps: () => '  600 ttys004 -zsh\n', records: () => [], ownTty: () => 'ttys009', alive: () => false },
+    tidy: { ps: () => '  600     1 ttys004   601   600 /usr/bin/login\n  601   600 ttys004   601   601 -zsh\n', records: () => [], ownTty: () => 'ttys009', alive: () => false },
     ...o,
   });
   return { procs, signals, svc, deps };
@@ -69,7 +70,7 @@ test('plan: running services, the dev servers that run from this checkout (not o
   assert.equal(p.mainRoot, main);
   assert.equal(p.branch, 'feat');
   assert.deepEqual(p.services, ['api']);
-  assert.deepEqual(p.listeners.map((l) => [l.port, l.pid, l.comm]), [[41234, 8002, 'node8002']], '8001 belongs to our service (child of 8000); 8003 is another checkout');
+  assert.deepEqual(p.listeners.map((l) => [l.port, l.pid, l.comm, l.lstart]), [[41234, 8002, 'node8002', 'L8002']], '8001 belongs to our service (child of 8000); 8003 is another checkout');
   assert.equal(p.tab, 'ttys004');
   assert.deepEqual(p.notes, []);
   assert.equal(planIsEmpty(p), false);
@@ -81,10 +82,11 @@ test('plan: a session that still runs keeps its tab and worktree; a protected pi
   assert.equal(live.alive, true);
   assert.equal(live.tab, null);
   assert.match(live.notes[0], /still runs/);
-  assert.deepEqual(live.listeners.map((l) => l.pid), [8001], 'our own ancestors (8002 here) are never candidates');
+  assert.deepEqual(live.listeners, [], 'a session that still runs: its dev servers are not in the plan');
+  assert.deepEqual(live.services, []);
   assert.equal(live.tree!.removable, false);
   assert.match(live.tree!.why, /still runs/);
-  const busy = await planTeardown(session(), cfg(), adapter(), {}, world().deps({ tidy: { ps: () => '  600 ttys004 -zsh\n  601 ttys004 node\n', records: () => [], ownTty: () => 'ttys009', alive: () => false } }));
+  const busy = await planTeardown(session(), cfg(), adapter(), {}, world().deps({ tidy: { ps: () => '  600     1 ttys004   602   600 /usr/bin/login\n  601   600 ttys004   602   601 -zsh\n  602   601 ttys004   602   602 node\n', records: () => [], ownTty: () => 'ttys009', alive: () => false } }));
   assert.equal(busy.tab, null);
   assert.match(busy.notes[0], /runs something else/);
 });
@@ -201,4 +203,45 @@ test('dash: the menu offers it for the selected session (and says when its MR is
   assert.deepEqual(r.action, { t: 'teardown-plan', id: 'a' });
   const none = reduceDash({ ...initialUi(), menu: { q: '', cmd: 'teardown' } }, { t: 'enter' }, toCtx([]), T0);
   assert.equal(none.action, null);
+});
+
+test('plan: our own ancestors are never candidates', async () => {
+  const w = world();
+  const p = await planTeardown(session(), cfg(), adapter(), {}, w.deps({ protect: () => [8002, 8001] }));
+  assert.deepEqual(p.listeners, []);
+});
+
+test('plan: another live session in the same checkout keeps its servers and its worktree', async () => {
+  const w = world({ alivePids: [777] });
+  startService(wt, 'api', { command: 'x', port: 'api' }, w.svc);
+  const p = await planTeardown(session(), cfg(), adapter(), { merged: true, others: [{ id: 'other', cwd: wt + '/apps', pid: 777, state: 'working' }] }, w.deps());
+  assert.deepEqual(p.services, []);
+  assert.deepEqual(p.listeners, []);
+  assert.match(p.notes[0], /another session still works in this checkout/);
+  assert.equal(p.tree!.removable, false);
+  assert.match(p.tree!.why, /another session works here/);
+  const gone = await planTeardown(session(), cfg(), adapter(), { merged: true, others: [{ id: 'other', cwd: wt, pid: 777, state: 'ended' }] }, w.deps());
+  assert.deepEqual(gone.services, ['api'], 'an ended one does not count');
+});
+
+test('plan: from a main checkout, a server of a worktree below it is not ours to stop', async () => {
+  const nested = join(main, '.claude', 'worktrees', 'x');
+  sh(main, 'worktree', 'add', '-q', '-b', 'nested', nested);
+  const w = world();
+  const p = await planTeardown(session({ cwd: main }), cfg(), adapter(), {}, w.deps({ cwdOf: async () => new Map([[8001, main + '/apps/api'], [8002, nested + '/apps/api'], [8003, main]]) }));
+  assert.deepEqual(p.listeners.map((l) => l.pid), [8001, 8003]);
+});
+
+test('run: the plan may be minutes old: a pid that no longer is the listed process is left alone; a running session is refused', async () => {
+  const w = world({ alivePids: [8001, 8002] });
+  const plan = await planTeardown(session(), cfg(), adapter(), {}, w.deps());
+  assert.deepEqual(plan.listeners.map((l) => l.pid), [8001, 8002]);
+  const reused = await runTeardown(plan, {}, w.deps({ lstart: async (p) => 'another start time ' + p }), undefined, 100);
+  assert.deepEqual(w.signals, []);
+  assert.ok(reused.filter((r) => r.step === 'listener').every((r) => /not the process that was listed: left alone/.test(r.message)));
+  const refused = await runTeardown({ ...plan, alive: true }, { worktree: true }, w.deps(), adapter(), 100);
+  assert.deepEqual(refused.map((r) => r.ok), [false]);
+  assert.match(refused[0].message, /still runs: nothing done/);
+  assert.deepEqual(w.signals, []);
+  assert.match(planLines({ ...plan, alive: true }).join('\n'), /nothing is touched while the session runs/);
 });

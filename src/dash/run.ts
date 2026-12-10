@@ -1084,7 +1084,7 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
       const s = col.sessions.find((x) => x.id === a.id);
       if (!s) { ui = { ...ui, flash: 'that session is gone' }; return; }
       const merged = !!col.rows.find((r) => r.s.id === a.id)?.info?.merged;
-      void planTeardown(s, col.cfg, adapter, { merged }).then((plan) => {
+      void planTeardown(s, col.cfg, adapter, { merged, others: col.sessions }).then((plan) => {
         planCache.set(a.id, plan);
         if (planIsEmpty(plan)) ui = { ...ui, flash: 'nothing to tear down for ' + s.title + (plan.notes.length ? ' (' + plan.notes[0] + ')' : '') + (plan.tree?.removable ? ' · its worktree is clean: sb teardown --worktree removes it' : '') };
         else {

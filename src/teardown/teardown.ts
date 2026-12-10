@@ -15,7 +15,7 @@ import type { TerminalAdapter } from '../terminal/adapter.ts';
 import { closeIdleTabs, findIdleTabs, type TidyDeps } from '../tidy/tidy.ts';
 import type { Session } from '../state/model.ts';
 
-export interface StrayListener { port: number; pid: number; comm: string }
+export interface StrayListener { port: number; pid: number; comm: string; /** `ps -o lstart=\` when the plan was made: the process is signalled only if it still has it. */ lstart: string }
 
 export interface TeardownPlan {
   session: { id: string; title: string; tty: string | null };
@@ -45,6 +45,7 @@ export interface TeardownDeps {
   /** The working directory of each pid (lsof), by pid. */
   cwdOf: (pids: number[]) => Promise<Map<number, string>>;
   comm: (pid: number) => Promise<string>;
+  lstart: (pid: number) => Promise<string>;
   alive: (pid: number) => boolean;
   kill: (pid: number, sig: NodeJS.Signals) => void;
   sleep: (ms: number) => Promise<void>;
@@ -70,6 +71,7 @@ export const defaultTeardownDeps = (): TeardownDeps => ({
     });
   }),
   comm: (pid) => new Promise((resolve) => execFile('ps', ['-o', 'comm=', '-p', String(pid)], { timeout: 2000 }, (_e, out) => resolve(String(out ?? '').trim().split('/').pop() ?? ''))),
+  lstart: (pid) => new Promise((resolve) => execFile('ps', ['-o', 'lstart=', '-p', String(pid)], { timeout: 2000 }, (_e, out) => resolve(String(out ?? '').trim()))),
   alive: pidAlive,
   kill: (pid, sig) => { process.kill(pid, sig); },
   sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
@@ -81,7 +83,7 @@ export const defaultTeardownDeps = (): TeardownDeps => ({
 
 const inside = (p: string, root: string): boolean => p === root || p.startsWith(root + sep);
 
-export async function planTeardown(s: Pick<Session, 'id' | 'title' | 'cwd' | 'pid' | 'tty' | 'state'>, cfg: Config, adapter: TerminalAdapter, opts: { merged?: boolean } = {}, deps: Partial<TeardownDeps> = {}): Promise<TeardownPlan> {
+export async function planTeardown(s: Pick<Session, 'id' | 'title' | 'cwd' | 'pid' | 'tty' | 'state'>, cfg: Config, adapter: TerminalAdapter, opts: { merged?: boolean; /** Every session the dashboard knows: another one working in this checkout keeps its servers and worktree. */ others?: Array<Pick<Session, 'id' | 'cwd' | 'pid' | 'state'>> } = {}, deps: Partial<TeardownDeps> = {}): Promise<TeardownPlan> {
   const d = { ...defaultTeardownDeps(), ...deps };
   const alive = s.state !== 'ended' && s.pid !== null && d.alive(s.pid);
   const plan: TeardownPlan = { session: { id: s.id, title: s.title, tty: s.tty }, root: null, mainRoot: null, branch: null, worktree: null, alive, services: [], listeners: [], tab: null, tree: null, notes: [] };
@@ -89,11 +91,17 @@ export async function planTeardown(s: Pick<Session, 'id' | 'title' | 'cwd' | 'pi
   if (g) {
     plan.root = g.repoRoot; plan.mainRoot = g.mainRoot; plan.branch = g.branch; plan.worktree = g.worktree;
     const pc = projectConfigFor(cfg, g);
-    const live = Object.keys(pc?.services ?? {}).map((n) => ({ n, run: liveRun(g.repoRoot, n, d.svc) })).filter((x) => x.run);
+    const sharer = (opts.others ?? []).find((o) => o.id !== s.id && o.state !== 'ended' && o.pid !== null && d.alive(o.pid) && inside(o.cwd, g.repoRoot));
+    if (sharer) plan.notes.push('another session still works in this checkout: its services, dev servers and worktree stay');
+    if (alive) plan.notes.push('the session still runs: its services, dev servers, tab and worktree stay (sb services stops services by hand)');
+    const hold = alive || !!sharer;
+    const live = hold ? [] : Object.keys(pc?.services ?? {}).map((n) => ({ n, run: liveRun(g.repoRoot, n, d.svc) })).filter((x) => x.run);
     plan.services = live.map((x) => x.n);
     // dev servers listening on the project's ports that run from this checkout and that none of our services owns
     const ports = resolvePorts(g.repoRoot, pc?.devStack?.ports ?? {});
-    if (Object.keys(ports).length) {
+    // a main checkout holds linked worktrees below it (.claude/worktrees/...): their servers are theirs
+    const nested = ((await d.gitRead(g.repoRoot, ['worktree', 'list', '--porcelain'])) ?? '').split('\n').filter((l) => l.startsWith('worktree ')).map((l) => l.slice(9).trim()).filter((p) => p !== g.repoRoot && inside(p, g.repoRoot));
+    if (!hold && Object.keys(ports).length) {
       const held = await d.listeners();
       const ps = d.ps();
       const protect = new Set([...d.protect(), ...(s.pid !== null ? [s.pid] : [])]);
@@ -106,8 +114,8 @@ export async function planTeardown(s: Pick<Session, 'id' | 'title' | 'cwd' | 'pi
         const chain = ancestry(c.pid, ps);
         if (ownedBy.some((o) => chain.includes(o))) continue;
         const cwd = cwds.get(c.pid);
-        if (!cwd || !inside(cwd, g.repoRoot)) continue;
-        plan.listeners.push({ port: c.port, pid: c.pid, comm: await d.comm(c.pid) });
+        if (!cwd || !inside(cwd, g.repoRoot) || nested.some((n) => inside(cwd, n))) continue;
+        plan.listeners.push({ port: c.port, pid: c.pid, comm: await d.comm(c.pid), lstart: await d.lstart(c.pid) });
       }
     }
     if (g.worktree) {
@@ -116,12 +124,12 @@ export async function planTeardown(s: Pick<Session, 'id' | 'title' | 'cwd' | 'pi
       const unpushed = ahead === null ? null : Number(ahead.trim());
       const merged = !!opts.merged;
       const why = !clean ? 'uncommitted changes' : unpushed === null && !merged ? 'no upstream and its MR is not merged' : unpushed !== null && unpushed > 0 && !merged ? unpushed + ' unpushed commit' + (unpushed === 1 ? '' : 's') : '';
-      plan.tree = { path: g.repoRoot, clean, unpushed, merged, removable: why === '' && !alive, why: alive ? 'the session still runs' : why };
+      const reason = alive ? 'the session still runs' : sharer ? 'another session works here' : why;
+      plan.tree = { path: g.repoRoot, clean, unpushed, merged, removable: why === '' && !alive && !sharer, why: reason };
     }
   }
   if (s.tty) {
-    if (alive) plan.notes.push('the session still runs: its tab and worktree stay');
-    else {
+    if (!alive) {
       const idle = (await findIdleTabs(adapter, d.tidy)).find((t) => t.tty === s.tty);
       if (idle) plan.tab = s.tty;
       else plan.notes.push('its tab ' + s.tty + ' runs something else or is gone: left as it is');
@@ -140,7 +148,8 @@ export function planLines(p: TeardownPlan): string[] {
   if (p.tab) out.push('  close its Terminal tab ' + p.tab + ' (the session ended, only its shell is left)');
   if (p.tree) out.push('  worktree ' + p.tree.path + ': ' + (p.tree.removable ? 'clean, nothing would be lost: git worktree remove (pass --worktree to do it)' : 'kept (' + p.tree.why + ')'));
   for (const n of p.notes) out.push('  note: ' + n);
-  if (planIsEmpty(p) && !p.tree?.removable) out.push('  nothing to tear down');
+  if (p.alive) out.push('  nothing is touched while the session runs');
+  else if (planIsEmpty(p) && !p.tree?.removable) out.push('  nothing to tear down');
   return out;
 }
 
@@ -150,17 +159,20 @@ export interface StepResult { step: string; ok: boolean; message: string }
 export async function runTeardown(p: TeardownPlan, opts: { worktree?: boolean }, deps: Partial<TeardownDeps> = {}, adapter?: TerminalAdapter, graceMs = 3000): Promise<StepResult[]> {
   const d = { ...defaultTeardownDeps(), ...deps };
   const out: StepResult[] = [];
+  if (p.alive) return [{ step: 'refused', ok: false, message: 'the session still runs: nothing done' }];
   if (p.root && p.services.length) {
     for (const r of await stopNamed(p.root, p.services, d.svc)) out.push({ step: 'service', ok: r.ok, message: r.message });
   }
   const protect = new Set(d.protect());
   for (const l of p.listeners) {
     if (protect.has(l.pid) || !d.alive(l.pid)) { out.push({ step: 'listener', ok: true, message: ':' + l.port + ' already gone' }); continue; }
+    // the plan may be minutes old (the y/N line): only the very process that was listed is signalled
+    if ((await d.lstart(l.pid)) !== l.lstart) { out.push({ step: 'listener', ok: true, message: ':' + l.port + ' pid ' + l.pid + ' is not the process that was listed: left alone' }); continue; }
     try { d.kill(l.pid, 'SIGTERM'); } catch { /* gone */ }
     let waited = 0;
     while (d.alive(l.pid) && waited < graceMs) { await d.sleep(100); waited += 100; }
     let how = 'stopped';
-    if (d.alive(l.pid)) { try { d.kill(l.pid, 'SIGKILL'); how = 'killed'; } catch { /* gone */ } await d.sleep(100); }
+    if (d.alive(l.pid) && (await d.lstart(l.pid)) === l.lstart) { try { d.kill(l.pid, 'SIGKILL'); how = 'killed'; } catch { /* gone */ } await d.sleep(100); }
     out.push({ step: 'listener', ok: !d.alive(l.pid), message: ':' + l.port + ' ' + (l.comm || 'pid ' + l.pid) + ' ' + (d.alive(l.pid) ? 'would not stop' : how) });
   }
   if (p.tab && adapter) {

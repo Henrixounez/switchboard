@@ -126,7 +126,8 @@ export async function stopService(root: string, name: string, deps: Partial<SvcD
   while (d.alive(run.pid) && d.now() - t0 < graceMs) await d.sleep(100);
   let killed = false;
   if (d.alive(run.pid)) {
-    try { d.killGroup(run.pid, 'SIGKILL'); killed = true; } catch { /* gone */ }
+    // still the process we started (the pid cannot have been reused while its group lives, but say so)
+    if (liveRun(root, name, d)) { try { d.killGroup(run.pid, 'SIGKILL'); killed = true; } catch { /* gone */ } }
     await d.sleep(100);
   }
   try { unlinkSync(file); } catch { /* none */ }

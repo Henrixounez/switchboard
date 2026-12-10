@@ -30,6 +30,7 @@ function machine(procs: Record<number, string> = {}, opts: { noPid?: boolean } =
     now: () => T0,
     alive: (pid) => pid in procs,
     command: (pid) => procs[pid] ?? null,
+    lstart: (pid) => (pid in procs ? 'L' + pid : null),
     kill: (pid) => { killed.push(pid); delete procs[pid]; },
     file,
     muteFile: join(dir, 'caffeinate-mute.json'),
@@ -100,8 +101,8 @@ test('start: a detached caffeinate with the flags (and -t for a timed run), reco
   assert.deepEqual(m.spawned[0].argv, ['-dims', '-t', '7200']);
   assert.equal(m.spawned[0].opts.detached, true);
   assert.equal(m.spawned[0].opts.stdio, 'ignore');
-  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { pid: 5000, flags: '-dims', startedAt: T0, until: T0 + 7200_000, by: 'manual' });
-  assert.deepEqual(r.state, { pid: 5000, flags: '-dims', startedAt: T0, until: T0 + 7200_000, by: 'manual' });
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { pid: 5000, flags: '-dims', startedAt: T0, until: T0 + 7200_000, by: 'manual', lstart: 'L5000' });
+  assert.deepEqual(r.state, { pid: 5000, flags: '-dims', startedAt: T0, until: T0 + 7200_000, by: 'manual', lstart: 'L5000' });
   assert.match(r.message, /caffeinate -dims, 2 hours/);
   const forever = startCaffeinate({ display: false, seconds: null }, machine().deps);
   assert.equal(forever.state!.until, null);
@@ -298,4 +299,29 @@ test('sb uninstall --purge knows the keep-awake run: nothing running is reported
   assert.equal(r.removed, false);
   assert.match(r.detail, /no caffeinate was running/);
   assert.equal(existsSync(join(dir, 'caffeinate.json')), false);
+});
+
+test('identity: a run recorded with its start time is the same process only while the start time matches', () => {
+  const m = machine({ 4242: 'caffeinate -ims' });
+  writeFileSync(file, JSON.stringify(run({ lstart: 'L4242' })));
+  assert.equal(readCaffeinate(m.deps)!.pid, 4242);
+  // after a reboot the pid is another caffeinate (the user's own): not ours, never signalled
+  const other = machine({ 4242: 'caffeinate -dims -w 123' });
+  other.deps.lstart = () => 'Mon Jan  1 00:00:00 2026';
+  writeFileSync(file, JSON.stringify(run({ pid: 4242, startedAt: T0 - 1, lstart: 'L4242' })));
+  assert.equal(readCaffeinate(other.deps), null);
+  const r = stopCaffeinate(other.deps);
+  assert.deepEqual(other.killed, []);
+  assert.match(r.message, /was not running/);
+});
+
+test('stop: a failed signal leaves the file (something can still stop it); a process that is already gone is just stopped', () => {
+  const m = machine({ 4242: 'caffeinate -ims' });
+  writeFileSync(file, JSON.stringify(run()));
+  const denied = stopCaffeinate({ ...m.deps, kill: () => { const e: any = new Error('EPERM'); e.code = 'EPERM'; throw e; } });
+  assert.equal(denied.ok, false);
+  assert.equal(existsSync(file), true);
+  const gone = stopCaffeinate({ ...m.deps, kill: () => { const e: any = new Error('ESRCH'); e.code = 'ESRCH'; throw e; } });
+  assert.equal(gone.ok, true);
+  assert.equal(existsSync(file), false);
 });
