@@ -34,6 +34,8 @@ export function updateFile(): string { return join(stateDir(), 'update.json'); }
 export function updateLogFile(): string { return join(stateDir(), 'updates.jsonl'); }
 /** The keep-awake run (src/caffeinate/state.ts): { pid, flags, startedAt, until }. */
 export function caffeinateFile(): string { return join(stateDir(), 'caffeinate.json'); }
+/** The services switchboard started (src/services/state.ts): one <hash>-<name>.json and .log per service of a checkout. */
+export function servicesDir(): string { return join(stateDir(), 'services'); }
 /** Until when the automatic keep-awake stays off after you stopped one of its runs: { until }. */
 export function caffeinateMuteFile(): string { return join(stateDir(), 'caffeinate-mute.json'); }
 /** Held (pid + time) by the process running an update cycle, so the watcher, the dashboard and a manual `sb update` never overlap. */

@@ -20,6 +20,7 @@ import { updateTick } from './update/cycle.ts';
 import { CAFFEINATE_HELP, runCaffeinate } from './caffeinate/cli.ts';
 import { makeAutoTick } from './caffeinate/auto.ts';
 import { TIDY_HELP, runTidy } from './tidy/cli.ts';
+import { SERVICES_HELP, runServices } from './services/cli.ts';
 import { readCodeStamp } from './update/state.ts';
 import { formatList, formatRow } from './render.ts';
 import type { Session } from './state/model.ts';
@@ -44,6 +45,7 @@ const HELP = `switchboard: juggle several Claude Code sessions (Terminal.app)
   sb update [--check] [--yes]   look for new commits on the checkout's origin/main (a git fetch); plain: lists them, asks y/N, then pull --ff-only, tests, copy to the installed copy; --check only reports; --yes does not ask. update.mode in config: off | notify (default: header ⬆ + inbox) | auto
 ${CAFFEINATE_HELP}
 ${TIDY_HELP}
+${SERVICES_HELP}
   sb uninstall [--settings P] [--statusline P] [--purge [--yes]] [--dry-run]
   sb notifier install [--dry-run]   build "Switchboard Notifier.app" (terminal-notifier with the Switchboard icon and name); --dry-run prints the steps
   sb doctor [--settings P] [--notify-test]
@@ -198,6 +200,9 @@ export async function main(cmd: string | undefined, args: string[]): Promise<num
 
     case 'tidy':
       return runTidy(args, adapter);
+
+    case 'services':
+      return runServices(args);
 
     case 'update': {
       const { runUpdate } = await import('./update/cli.ts');

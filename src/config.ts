@@ -242,6 +242,18 @@ export const DEFAULT_PHASES: PhaseConfig = {
   parkedHours: 8,
 };
 
+/** One service of a project: what runs in a session's checkout, detached, with its output in a log file under the state dir. */
+export interface ServiceDef {
+  /** argv (run directly) or one string (run by sh -c). */
+  command: string | string[];
+  /** Relative to the checkout (worktree) root; default the root. */
+  cwd?: string;
+  /** The name of one of devStack.ports: the service is "up" once something listens there (else once it runs). */
+  port?: string;
+  /** Added to switchboard's own environment. */
+  env?: Record<string, string>;
+}
+
 /** Where a dev-stack port is written: env files (globs relative to the worktree root, later files win) and the key to read. */
 export interface PortSource {
   files: string[];
@@ -255,6 +267,8 @@ export interface ProjectConfig {
   /** auto-detected from the origin remote when omitted. */
   forge?: 'gitlab' | 'github' | 'none';
   handoff?: { path?: string; staleHours?: number };
+  /** Long-running commands of the project (dev servers, watchers) that switchboard starts, stops and tails from the dashboard (S) and `sb services`. */
+  services?: Record<string, ServiceDef>;
   /** argv run in the main checkout by "sb new"; {name} and {base} are substituted. Omitted: plain git worktree add. */
   worktree?: { command?: string[]; base?: string; dir?: string };
   editor?: string[];

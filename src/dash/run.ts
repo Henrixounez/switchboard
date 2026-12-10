@@ -83,6 +83,12 @@ import type { UpdateView } from './update-pane.ts';
 import { readCaffeinate, startCaffeinate, stopCaffeinate, type CaffeinateState } from '../caffeinate/state.ts';
 import type { CaffView } from './caffeinate-pane.ts';
 import { closeIdleTabs, findIdleTabs } from '../tidy/tidy.ts';
+import { gitInfo } from '../project/git.ts';
+import { projectConfigFor } from '../config.ts';
+import { namesOf, restartNamed, startNamed, stopNamed, summarize } from '../services/control.ts';
+import { tailLog } from '../services/state.ts';
+import { serviceRows } from '../services/status.ts';
+import type { ServicesView } from './services-pane.ts';
 import { spawnSync } from 'node:child_process';
 import { gitlabEnabled } from '../gitlab/poller.ts';
 import { runAction } from '../project/actions.ts';
@@ -198,6 +204,20 @@ export class Collector {
     try {
       this.update = readUpdateState();
       this.codeChanged = stampChanged(this.stamp0, readCodeStamp());
+    } catch { /* keep the last */ }
+  }
+
+  /** The services page's data for the checkout it is open on (read while it is open), and what it was read for. */
+  services: ServicesView | null = null;
+
+  /** Reads the services of `root` (state files, ps, lsof, the selected log's tail). Never throws. */
+  async readServices(root: string, at: number): Promise<void> {
+    try {
+      const g = await gitInfo(root).catch(() => null);
+      const pc = g ? projectConfigFor(this.cfg, g) : null;
+      const rows = await serviceRows(root, pc);
+      const sel = rows[Math.max(0, Math.min(at, rows.length - 1))];
+      this.services = { root, label: g?.worktree ?? root.split('/').pop() ?? root, configured: rows.length > 0, rows, tailName: sel?.name ?? null, tail: sel ? tailLog(root, sel.name, 40) : [] };
     } catch { /* keep the last */ }
   }
 
@@ -735,6 +755,7 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
     fr.ctx.inbox = col.inbox;
     fr.ctx.update = col.updateView();
     fr.ctx.caffeinate = col.caffView();
+    if (col.services) fr.ctx.services = col.services;
     return fr;
   };
   /** Notifications posted before the dashboard opened never toast; each one after it toasts once. */
@@ -1045,6 +1066,17 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
       const r = a.op === 'stop' ? stopCaffeinate() : startCaffeinate({ display: a.display, seconds: a.seconds });
       col.caffeinate = readCaffeinate();
       ui = { ...ui, flash: r.message };
+    } else if (a.t === 'service') {
+      // processes start and stop beside the screen; the page reads the result on the next refresh
+      void (async () => {
+        const g = await gitInfo(a.root).catch(() => null);
+        const pc = g ? projectConfigFor(col.cfg, g) : null;
+        const names = a.name ? namesOf(pc, [a.name]).names : namesOf(pc, 'all').names;
+        const rs = a.op === 'start' || a.op === 'start-all' ? await startNamed(a.root, pc, names) : a.op === 'stop' || a.op === 'stop-all' ? await stopNamed(a.root, names) : await restartNamed(a.root, pc, names);
+        ui = { ...ui, flash: summarize(rs) };
+        await col.readServices(a.root, ui.services?.at ?? 0);
+        if (!finished) draw();
+      })();
     } else if (a.t === 'tidy-scan') {
       // osascript and ps run beside the screen: the list comes back as a y/N line naming the tabs
       void findIdleTabs(adapter).then((tabs) => {
@@ -1212,6 +1244,7 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
         ensureWatcher();
       }
       await col.refresh(adapter);
+      if (ui.services) await col.readServices(ui.services.root, ui.services.at);
       // a due update check (update.mode, update.everyHours) runs as its own process; the result shows in the header next refresh
       if (t - updateAt > 60_000) { updateAt = t; try { updateTick(col.cfg, t, { state: col.update }); } catch { /* the next tick */ } }
       // the shown MR's running test jobs, minus the one the log pane already follows

@@ -41,6 +41,7 @@ import { PANEL_MAX_ROWS, PANEL_MIN_ROWS, panelEntries, type PanelEntry } from '.
 import { inboxCursor, type Toast } from './keys.ts';
 import { updateChip, updatePane } from './update-pane.ts';
 import { caffeinateChip, caffeinatePane } from './caffeinate-pane.ts';
+import { servicesPane } from './services-pane.ts';
 import { unreadCount, type InboxEntry } from '../notify/inbox.ts';
 
 /** The lane of a GitLab tab line, when it is a pinned project's default-branch line (or its placeholder) with a release profile. */
@@ -1003,7 +1004,7 @@ function footerLine(ui: UiState, ctx: DashCtx, cols: number, c: Paint): string {
     return ' ' + c('33', p.label.endsWith('@') ? p.label : p.label + ' ') + (p.busy ? c('35', '✨ asking haiku…') : p.buf + c('36', '▏')) + (ui.flash ? '   ' + c('31', oneLineSafe(ui.flash)) : c('90', hint));
   }
   if (ui.confirm) return ' ' + c('33', oneLineSafe(ui.confirm.text)) + c('1', '  [y/N]');
-  if (ui.settings || ui.inbox || ui.update || ui.caffeinate) {
+  if (ui.settings || ui.inbox || ui.update || ui.caffeinate || ui.services) {
     const left = ' ' + (ui.flash ? c('33', oneLineSafe(ui.flash)) : '');
     const right = c('90', 'esc back  q quit ');
     return cols - visibleWidth(left) - visibleWidth(right) >= 2 ? left + ' '.repeat(cols - visibleWidth(left) - visibleWidth(right)) + right : left;
@@ -1141,7 +1142,7 @@ export function layoutFrame(inp: LayoutInput, ui: UiState, size: Size, color = t
 
   const top: string[] = [headerLine({ rows: allRows, queue: queue.length, pending: !!inp.pending, health, quota: inp.quota, now: inp.now, unread: unreadCount(ctx.inbox ?? []), update: updateChip(ctx.update), caffeinate: caffeinateChip(ctx.caffeinate, inp.now) }, cols, c)];
   if (inp.warning) top.push(' ' + c('33', inp.warning));
-  if (ui.toast && inp.now < ui.toast.until && !ui.inbox && !ui.update && !ui.caffeinate) top.push(toastLine(ui.toast, cols, c));
+  if (ui.toast && inp.now < ui.toast.until && !ui.inbox && !ui.update && !ui.caffeinate && !ui.services) top.push(toastLine(ui.toast, cols, c));
   const tabNames: Array<{ tab: Tab; text: string }> = [{ tab: 'board', text: 'Board' }, { tab: 'agents', text: 'Agents' }, { tab: 'gitlab', text: 'GitLab' }, { tab: 'day', text: 'Day' }, { tab: 'insights', text: 'Insights' }];
   const tabPos: Geometry['tabs'] = [];
   let tabsText = '';
@@ -1235,11 +1236,13 @@ export function layoutFrame(inp: LayoutInput, ui: UiState, size: Size, color = t
     const data: LogData = inp.glLog ?? { lines: [], totalBytes: 0, truncated: false, fetchedAt: null, error: null, loading: true };
     return [...up.slice(0, upH), ...logPaneLines(ui.glLog, data, w, logH, inp.now, c, { running: !!inp.glLogRunning, waiting: !!inp.glLogWaiting })];
   };
-  const overlay: Geometry['overlay'] = ui.inbox ? 'inbox' : ui.update ? 'update' : ui.caffeinate ? 'caffeinate' : ui.menu ? 'menu' : ui.picker ? 'picker' : ui.mrPick ? 'mrpick' : ui.settings ? 'settings' : null;
+  const overlay: Geometry['overlay'] = ui.inbox ? 'inbox' : ui.update ? 'update' : ui.caffeinate ? 'caffeinate' : ui.services ? 'services' : ui.menu ? 'menu' : ui.picker ? 'picker' : ui.mrPick ? 'mrpick' : ui.settings ? 'settings' : null;
   const detail = (w: number): Pane => ui.update
     ? updatePane(ui.update.at, ctx.update, w, h, c, inp.now)
     : ui.caffeinate
     ? caffeinatePane(ui.caffeinate, ctx.caffeinate, w, h, c, inp.now)
+    : ui.services
+    ? servicesPane(ui.services, ctx.services && ctx.services.root === ui.services.root ? ctx.services : undefined, w, h, c, inp.now)
     : ui.menu
     ? menuPane(ui.tab === 'board' ? boardAs(ui, ctx) : ui, ctx, w, h, c)
     : ui.picker
