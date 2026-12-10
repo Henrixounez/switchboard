@@ -40,6 +40,7 @@ import { INSIGHTS_DEFAULT } from '../insights/types.ts';
 import { PANEL_MAX_ROWS, PANEL_MIN_ROWS, panelEntries, type PanelEntry } from './actions-panel.ts';
 import { inboxCursor, type Toast } from './keys.ts';
 import { updateChip, updatePane } from './update-pane.ts';
+import { caffeinateChip, caffeinatePane } from './caffeinate-pane.ts';
 import { unreadCount, type InboxEntry } from '../notify/inbox.ts';
 
 /** The lane of a GitLab tab line, when it is a pinned project's default-branch line (or its placeholder) with a release profile. */
@@ -192,6 +193,8 @@ export interface HeaderInput {
   unread?: number;
   /** The update chip (update-pane.ts): "⬆ 3" commits wait, or "⟳ updated · U" once the installed copy was replaced. Never dropped. */
   update?: { text: string; reload: boolean; warn: boolean } | null;
+  /** The keep-awake chip ("☕ 1h12"), while caffeinate runs. */
+  caffeinate?: string | null;
 }
 
 /**
@@ -206,7 +209,7 @@ export function headerLine(h: HeaderInput, cols: number, c: Paint): string {
   const notFresh = !!g && g.stale !== 'fresh';
   const build = (drop: number): string => {
     const waiting = [need ? c('1;33', '✋' + need + ' need you') : null, h.queue ? c('1', '⎵' + h.queue) : null].filter((x): x is string => x !== null);
-    const left = (waiting.length ? waiting.join(' · ') : c('90', 'all clear')) + (h.pending ? c('36', ' ↻') : '') + (h.unread ? ' ' + c('1;36', '✉ ' + h.unread) : '') + (h.update ? ' ' + c(h.update.reload ? '1;32' : h.update.warn ? '33' : '36', h.update.text) : '');
+    const left = (waiting.length ? waiting.join(' · ') : c('90', 'all clear')) + (h.pending ? c('36', ' ↻') : '') + (h.unread ? ' ' + c('1;36', '✉ ' + h.unread) : '') + (h.update ? ' ' + c(h.update.reload ? '1;32' : h.update.warn ? '33' : '36', h.update.text) : '') + (h.caffeinate ? ' ' + c('33', h.caffeinate) : '');
     const parts: string[] = [left];
     if ((g?.masters?.length ?? 0) > 1) parts.push(g!.masters!.map((m) => m.project + ' ' + paintGlyphs(drop < 4 ? m.glyphs : [...m.glyphs][0] ?? '', c, notFresh)).join('  '));
     else if (g?.master) parts.push('master ' + paintGlyphs(g.master.glyphs.replace(/\s+/g, ''), c, notFresh));
@@ -1000,7 +1003,7 @@ function footerLine(ui: UiState, ctx: DashCtx, cols: number, c: Paint): string {
     return ' ' + c('33', p.label.endsWith('@') ? p.label : p.label + ' ') + (p.busy ? c('35', '✨ asking haiku…') : p.buf + c('36', '▏')) + (ui.flash ? '   ' + c('31', oneLineSafe(ui.flash)) : c('90', hint));
   }
   if (ui.confirm) return ' ' + c('33', oneLineSafe(ui.confirm.text)) + c('1', '  [y/N]');
-  if (ui.settings || ui.inbox || ui.update) {
+  if (ui.settings || ui.inbox || ui.update || ui.caffeinate) {
     const left = ' ' + (ui.flash ? c('33', oneLineSafe(ui.flash)) : '');
     const right = c('90', 'esc back  q quit ');
     return cols - visibleWidth(left) - visibleWidth(right) >= 2 ? left + ' '.repeat(cols - visibleWidth(left) - visibleWidth(right)) + right : left;
@@ -1136,9 +1139,9 @@ export function layoutFrame(inp: LayoutInput, ui: UiState, size: Size, color = t
   const stale = !!health && health.stale !== 'fresh';
   const allRows = ctx.visible.length ? ctx.visible : selectableRows(inp.items);
 
-  const top: string[] = [headerLine({ rows: allRows, queue: queue.length, pending: !!inp.pending, health, quota: inp.quota, now: inp.now, unread: unreadCount(ctx.inbox ?? []), update: updateChip(ctx.update) }, cols, c)];
+  const top: string[] = [headerLine({ rows: allRows, queue: queue.length, pending: !!inp.pending, health, quota: inp.quota, now: inp.now, unread: unreadCount(ctx.inbox ?? []), update: updateChip(ctx.update), caffeinate: caffeinateChip(ctx.caffeinate, inp.now) }, cols, c)];
   if (inp.warning) top.push(' ' + c('33', inp.warning));
-  if (ui.toast && inp.now < ui.toast.until && !ui.inbox && !ui.update) top.push(toastLine(ui.toast, cols, c));
+  if (ui.toast && inp.now < ui.toast.until && !ui.inbox && !ui.update && !ui.caffeinate) top.push(toastLine(ui.toast, cols, c));
   const tabNames: Array<{ tab: Tab; text: string }> = [{ tab: 'board', text: 'Board' }, { tab: 'agents', text: 'Agents' }, { tab: 'gitlab', text: 'GitLab' }, { tab: 'day', text: 'Day' }, { tab: 'insights', text: 'Insights' }];
   const tabPos: Geometry['tabs'] = [];
   let tabsText = '';
@@ -1232,9 +1235,11 @@ export function layoutFrame(inp: LayoutInput, ui: UiState, size: Size, color = t
     const data: LogData = inp.glLog ?? { lines: [], totalBytes: 0, truncated: false, fetchedAt: null, error: null, loading: true };
     return [...up.slice(0, upH), ...logPaneLines(ui.glLog, data, w, logH, inp.now, c, { running: !!inp.glLogRunning, waiting: !!inp.glLogWaiting })];
   };
-  const overlay: Geometry['overlay'] = ui.inbox ? 'inbox' : ui.update ? 'update' : ui.menu ? 'menu' : ui.picker ? 'picker' : ui.mrPick ? 'mrpick' : ui.settings ? 'settings' : null;
+  const overlay: Geometry['overlay'] = ui.inbox ? 'inbox' : ui.update ? 'update' : ui.caffeinate ? 'caffeinate' : ui.menu ? 'menu' : ui.picker ? 'picker' : ui.mrPick ? 'mrpick' : ui.settings ? 'settings' : null;
   const detail = (w: number): Pane => ui.update
     ? updatePane(ui.update.at, ctx.update, w, h, c, inp.now)
+    : ui.caffeinate
+    ? caffeinatePane(ui.caffeinate, ctx.caffeinate, w, h, c, inp.now)
     : ui.menu
     ? menuPane(ui.tab === 'board' ? boardAs(ui, ctx) : ui, ctx, w, h, c)
     : ui.picker
@@ -1250,6 +1255,13 @@ export function layoutFrame(inp: LayoutInput, ui: UiState, size: Size, color = t
     const plain = stripSgr(top[0]);
     const at = plain.indexOf(chip.text);
     if (at >= 0) geo.updateChip = { x0: strWidth(plain.slice(0, at)), x1: strWidth(plain.slice(0, at)) + strWidth(chip.text) };
+  }
+  // the keep-awake chip's span (a click on it is K)
+  const cchip = caffeinateChip(ctx.caffeinate, inp.now);
+  if (cchip) {
+    const plain = stripSgr(top[0]);
+    const at = plain.indexOf(cchip);
+    if (at >= 0) geo.caffChip = { x0: strWidth(plain.slice(0, at)), x1: strWidth(plain.slice(0, at)) + strWidth(cchip) };
   }
   // the ACTIONS box sits at the bottom of the left column, blank rows between it and the list (not over the timeline, nor
   // while the settings screen is up)

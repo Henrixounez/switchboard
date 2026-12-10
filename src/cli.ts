@@ -17,6 +17,7 @@ import { reconcile, nextTarget } from './reconcile.ts';
 import { runPicker } from './picker.ts';
 import { shippingTick } from './dash/shipping-watch.ts';
 import { updateTick } from './update/cycle.ts';
+import { CAFFEINATE_HELP, runCaffeinate } from './caffeinate/cli.ts';
 import { readCodeStamp } from './update/state.ts';
 import { formatList, formatRow } from './render.ts';
 import type { Session } from './state/model.ts';
@@ -39,6 +40,7 @@ const HELP = `switchboard: juggle several Claude Code sessions (Terminal.app)
   sb setup [--settings P] [--statusline P] [--yes]   the first-run checklist any time: what is done, the exact action for what is not
   sb self-update [--tests] [--force] [--dry-run]   copy this checkout to the installed copy (no tests unless --tests or update.runTests; a red suite refuses, --force overrides)
   sb update [--check] [--yes]   look for new commits on the checkout's origin/main (a git fetch); plain: lists them, asks y/N, then pull --ff-only, tests, copy to the installed copy; --check only reports; --yes does not ask. update.mode in config: off | notify (default: header ⬆ + inbox) | auto
+${CAFFEINATE_HELP}
   sb uninstall [--settings P] [--statusline P] [--purge [--yes]] [--dry-run]
   sb notifier install [--dry-run]   build "Switchboard Notifier.app" (terminal-notifier with the Switchboard icon and name); --dry-run prints the steps
   sb doctor [--settings P] [--notify-test]
@@ -187,6 +189,9 @@ export async function main(cmd: string | undefined, args: string[]): Promise<num
 
     case 'self-update':
       return selfUpdate(updateConfig(loadConfig()).runTests ? ['--tests', ...args] : args, (s) => console.log(s), (s) => console.error(s));
+
+    case 'caffeinate':
+      return runCaffeinate(args);
 
     case 'update': {
       const { runUpdate } = await import('./update/cli.ts');

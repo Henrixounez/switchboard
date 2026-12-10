@@ -80,6 +80,8 @@ import { updateConfig } from '../config.ts';
 import { readCodeStamp, readUpdateState, stampChanged, type CodeStamp, type UpdateState } from '../update/state.ts';
 import { runUpdateChild, updateTick } from '../update/cycle.ts';
 import type { UpdateView } from './update-pane.ts';
+import { readCaffeinate, startCaffeinate, stopCaffeinate, type CaffeinateState } from '../caffeinate/state.ts';
+import type { CaffView } from './caffeinate-pane.ts';
 import { spawnSync } from 'node:child_process';
 import { gitlabEnabled } from '../gitlab/poller.ts';
 import { runAction } from '../project/actions.ts';
@@ -131,6 +133,8 @@ export class Collector {
   inbox: InboxEntry[] = [];
   /** The update check's cache (update.json), re-read every refresh. */
   update: UpdateState | null = null;
+  /** The keep-awake run (caffeinate.json), re-read every refresh. */
+  caffeinate: CaffeinateState | null = null;
   /** A check or an apply this dashboard started is running (the overlay says so, U / c refuse a second). */
   updateBusy = false;
   /** The installed copy's version stamp when this dashboard started: a later one means its code in memory is old. */
@@ -185,6 +189,7 @@ export class Collector {
     this.readResume(now);
     this.readInbox();
     this.readUpdate();
+    this.caffeinate = readCaffeinate();
   }
 
   /** The update cache and whether the installed copy was replaced under this process. Never throws. */
@@ -193,6 +198,10 @@ export class Collector {
       this.update = readUpdateState();
       this.codeChanged = stampChanged(this.stamp0, readCodeStamp());
     } catch { /* keep the last */ }
+  }
+
+  caffView(): CaffView {
+    return { state: this.caffeinate };
   }
 
   updateView(): UpdateView {
@@ -500,7 +509,7 @@ export interface OnceGl {
 }
 
 /** One frame of the dashboard as plain lines, for `sb dash --once` and for tests of the whole path. `peek` is accepted and ignored: the detail always shows. */
-export async function renderOnce(adapter: TerminalAdapter, opts: { cols: number; rows: number; peek?: boolean; group?: 'state' | 'project'; color?: boolean; tab?: 'board' | 'agents' | 'gitlab' | 'day' | 'insights'; settings?: boolean; update?: boolean; gl?: OnceGl; insights?: Partial<InsightsUi> }): Promise<string[]> {
+export async function renderOnce(adapter: TerminalAdapter, opts: { cols: number; rows: number; peek?: boolean; group?: 'state' | 'project'; color?: boolean; tab?: 'board' | 'agents' | 'gitlab' | 'day' | 'insights'; settings?: boolean; update?: boolean; caffeinate?: boolean; gl?: OnceGl; insights?: Partial<InsightsUi> }): Promise<string[]> {
   const col = new Collector();
   col.withCost = true;
   col.writesShipped = false;
@@ -510,7 +519,7 @@ export async function renderOnce(adapter: TerminalAdapter, opts: { cols: number;
   await new Promise((r) => setTimeout(r, 30));
   col.enrich();
   const now = Date.now();
-  let ui: UiState = { ...initialUi(opts.group ?? dashSettings(col.cfg).grouping), tab: opts.tab ?? 'agents', ...(opts.tab === 'insights' ? { insights: { ...INSIGHTS_DEFAULT, ...opts.insights } } : {}), listRoom: Math.max(1, opts.rows - 3), settingDefs: col.defs, ...(opts.settings ? { settings: { at: col.defs[0].id }, settingValues: settingValues(col.cfg, col.defs) } : {}), ...(opts.update ? { update: { at: 0 } } : {}) };
+  let ui: UiState = { ...initialUi(opts.group ?? dashSettings(col.cfg).grouping), tab: opts.tab ?? 'agents', ...(opts.tab === 'insights' ? { insights: { ...INSIGHTS_DEFAULT, ...opts.insights } } : {}), listRoom: Math.max(1, opts.rows - 3), settingDefs: col.defs, ...(opts.settings ? { settings: { at: col.defs[0].id }, settingValues: settingValues(col.cfg, col.defs) } : {}), ...(opts.update ? { update: { at: 0 } } : {}), ...(opts.caffeinate ? { caffeinate: { at: 0, dur: 0 } } : {}) };
   const first = buildFrame(col.rows, col.gitlab, ui, now, null, col.glTab, col.resume);
   ui = ensureSelection({ ...ui, known: observeGl(observeRows(ui.known, first.av.visible), first.ctx.gl) }, first.av.order, 0, first.ctx.gl, 0, first.av.nav);
   const g = opts.gl;
@@ -554,6 +563,7 @@ export async function renderOnce(adapter: TerminalAdapter, opts: { cols: number;
   const row = av.order.find((r) => r.s.id === ui.selectedId) ?? (resSel ? resumeRow(resSel, now) : null);
   const peek = row ? readPeek(col.paths.get(row.s.id) ?? row.s.transcriptPath) : [];
   ctx.update = col.updateView();
+  ctx.caffeinate = col.caffView();
   const input = { items: av.items, quota: col.quota, warning: col.warning, quiet: col.quiet, now, peek, hiddenArchived: hiddenArchived(col.rows, ui), ciLog: logTail(row?.ci ?? null), gitlab: col.gitlab, glPeek: glOnce(ui, ctx, col), queue: ctx.queue, pending: av.pending, health: col.health, ctx, glTab: glItems && col.glTab ? { items: glItems, data: col.glTab } : null, glLog, glLogRunning: ui.glLog ? logJobRunning(col.glTab, ui.glLog) : false, glLogWaiting: ui.glLog ? logJobWaiting(col.glTab, ui.glLog) : false, actionsPanel: dashSettings(col.cfg).actionsPanel, ...(ui.tab === 'insights' ? { insights: readInsights((ui.insights ?? INSIGHTS_DEFAULT).view, { now, days: periodOf((ui.insights ?? INSIGHTS_DEFAULT).view, (ui.insights ?? INSIGHTS_DEFAULT).days), sessions: col.sessions, links: col.links, pinned: col.glTab?.pinned ?? [], cfg: col.cfg }) } : {}), ...(ui.tab === 'day' ? { timeline: readTimeline({ now, seq: col.seq, sessions: col.sessions, links: col.links }), recap: readRecap({ now, cfg: col.cfg, sessions: col.sessions, links: col.links, resume: col.resume, idx: col.idx }) } : {}) };
   // the columns-or-tree decision is the frame's: draw once to learn it, then again with it (the cursor's keys read it)
   const probe = layoutFrame(input, ui, { cols: opts.cols, rows: opts.rows }, false);
@@ -723,6 +733,7 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
     const fr = buildFrame(col.rows, col.gitlab, ui, Date.now(), snap, glShown(), col.resume);
     fr.ctx.inbox = col.inbox;
     fr.ctx.update = col.updateView();
+    fr.ctx.caffeinate = col.caffView();
     return fr;
   };
   /** Notifications posted before the dashboard opened never toast; each one after it toasts once. */
@@ -1028,6 +1039,11 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
         ui = { ...ui, flash: code === null ? 'could not run sb update' : applying ? s?.lastApply?.message ?? 'update finished (exit ' + code + ')' : s?.error ? s.error : s && s.behind > 0 ? s.behind + ' commit' + (s.behind === 1 ? '' : 's') + ' behind origin/main' : 'up to date' };
         if (!finished) draw();
       });
+    } else if (a.t === 'caffeinate') {
+      // the process is detached: it outlives this dashboard; the file says what runs
+      const r = a.op === 'stop' ? stopCaffeinate() : startCaffeinate({ display: a.display, seconds: a.seconds });
+      col.caffeinate = readCaffeinate();
+      ui = { ...ui, flash: r.message };
     } else if (a.t === 'update-reload') {
       reloadRequested = true;
       finish(0);

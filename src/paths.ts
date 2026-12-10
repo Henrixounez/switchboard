@@ -32,6 +32,8 @@ export function errorsFile(): string { return join(stateDir(), 'errors.log'); }
 export function updateFile(): string { return join(stateDir(), 'update.json'); }
 /** The update audit log: one line per apply (src/update/state.ts). */
 export function updateLogFile(): string { return join(stateDir(), 'updates.jsonl'); }
+/** The keep-awake run (src/caffeinate/state.ts): { pid, flags, startedAt, until }. */
+export function caffeinateFile(): string { return join(stateDir(), 'caffeinate.json'); }
 /** Held (pid + time) by the process running an update cycle, so the watcher, the dashboard and a manual `sb update` never overlap. */
 export function updateRunFile(): string { return join(stateDir(), 'update.run'); }
 

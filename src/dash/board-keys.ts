@@ -12,6 +12,7 @@ import { RELEASE_PREFIX, RESUME_PREFIX } from './view.ts';
 import { BOARD_RES, BOARD_RESFOLD, RESUME_FOLD } from './resume-view.ts';
 import { insightsKey, toInsights } from './insights-keys.ts';
 import { openUpdate } from './update-keys.ts';
+import { openCaffeinate } from './caffeinate-keys.ts';
 import { INSIGHTS_DEFAULT } from '../insights/types.ts';
 
 export const TAB_ORDER: Tab[] = ['board', 'agents', 'gitlab', 'day', 'insights'];
@@ -179,6 +180,8 @@ export function boardKeys(ui0: UiState, key: Key, ctx: DashCtx, now: number, red
   const ui: UiState = { ...ui0, lastKeyAt: now, flash: null, digitBuf: '' };
   // U: the update overlay (or the reload once the installed copy changed) from any tab, the Day and Insights tabs included
   if (!busy && key.t === 'char' && key.ch === 'U') return openUpdate(ui, ctx);
+  // K: the keep-awake overlay from any tab too
+  if (!busy && key.t === 'char' && key.ch === 'K') return openCaffeinate(ui, ctx);
   if (ui0.tab === 'day' && !busy) return dayKey(ui, key, ctx, now, reduce);
   if (ui0.tab === 'insights' && !busy) return insightsKey(ui, key, ctx, now, reduce);
   // I: the Insights tab from any tab (I or esc there come back)

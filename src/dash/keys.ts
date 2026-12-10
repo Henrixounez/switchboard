@@ -24,6 +24,8 @@ import type { RetryTarget } from '../gitlab/retry.ts';
 import type { InboxEntry } from '../notify/inbox.ts';
 import { openUpdate, updateKey } from './update-keys.ts';
 import type { UpdateView } from './update-pane.ts';
+import { caffeinateKey, openCaffeinate } from './caffeinate-keys.ts';
+import type { CaffView } from './caffeinate-pane.ts';
 
 /** A mouse report (SGR 1006): 0-based cell, `press` is the left button, `other` is any other button, motion or a modified click. */
 export interface MouseKey { t: 'mouse'; kind: 'press' | 'release' | 'wheel-up' | 'wheel-down' | 'other'; x: number; y: number }
@@ -177,6 +179,8 @@ export interface UiState {
   inbox?: { at: string | null } | null;
   /** The update overlay (U): the first incoming commit subject on screen. */
   update?: { at: number } | null;
+  /** The keep-awake overlay (K): the row under the cursor (keep awake, keep awake + screen, stop) and the chosen duration (an index of CAFF_DURATIONS). */
+  caffeinate?: { at: number; dur: number } | null;
 }
 
 /** A notification shown as the dashboard's top line until `until`. */
@@ -252,6 +256,9 @@ export type Action =
   | { t: 'update-check' }
   | { t: 'update-apply' }
   | { t: 'update-reload' }
+  /** The keep-awake overlay: start caffeinate (-ims, or -dims with the display) for `seconds` (null = until stopped), or stop it. */
+  | { t: 'caffeinate'; op: 'start'; display: boolean; seconds: number | null }
+  | { t: 'caffeinate'; op: 'stop' }
   | null;
 
 export const DIGIT_WAIT_MS = 700;
@@ -283,6 +290,8 @@ export interface DashCtx {
   inbox?: InboxEntry[];
   /** The update check as the runner reads it (update.json, the version stamp): the header chip and the U overlay. */
   update?: UpdateView;
+  /** The keep-awake run (caffeinate.json): the header chip and the K overlay. */
+  caffeinate?: CaffView;
   /** Insights, lead time: what enter / o and r open for each pickable row, as drawn. */
   insightsLinks?: Array<{ mr: { url: string; label: string } | null; release: { url: string; label: string } | null }>;
 }
@@ -295,14 +304,14 @@ export type Cmd =
   | 'write:draft' | 'write:reviewer' | 'write:label-add' | 'write:label-remove' | 'write:resolve'
   | 'log' | 'log:auto'
   | 'jump' | 'pin-project' | 'link-mr' | 'unlink-mr' | 'retry-job' | 'job-grid' | 'train'
-  | 'resume' | 'resume-all' | 'dismiss' | 'show-dismissed' | 'copy-recap' | 'inbox' | 'update'
+  | 'resume' | 'resume-all' | 'dismiss' | 'show-dismissed' | 'copy-recap' | 'inbox' | 'update' | 'caffeinate'
   | 'insights:go' | 'insights:view' | 'insights:period' | 'insights:mode';
 
 /** Direct item keys. The rest of the actions live in the ? menu only. */
 const DIRECT: Record<string, Cmd> = {
   s: 'ci:brief', C: 'ci:comments', c: 'ci:classifier', M: 'ci:merge', m: 'jump', P: 'pin-project',
   z: 'snooze:time', Z: 'snooze:change', o: 'open', y: 'copy-url',
-  p: 'pin', g: 'group', R: 'write:reviewer', t: 'write:resolve', w: 'train', e: 'phase', n: 'rename', v: 'log', V: 'log:auto', N: 'inbox', U: 'update',
+  p: 'pin', g: 'group', R: 'write:reviewer', t: 'write:resolve', w: 'train', e: 'phase', n: 'rename', v: 'log', V: 'log:auto', N: 'inbox', U: 'update', K: 'caffeinate',
 };
 /** Keys of the old footer whose action moved to the menu (a, d, r are kept free for allow / deny / reply). */
 const MOVED: Record<string, string> = { a: 'archive', A: 'show archived', d: 'draft', r: 'retry command', L: 'remove label' };
@@ -499,6 +508,7 @@ export function menuEntries(ui: UiState, ctx: DashCtx): MenuEntry[] {
     const n = u?.state?.behind ?? 0;
     e(u?.reload ? 'reload the dashboard on the updated code (the installed copy changed)' : n > 0 && u?.mode !== 'off' ? 'update switchboard… (' + n + ' commit' + (n === 1 ? '' : 's') + ' behind origin/main' + (u?.state?.blocked ? ", can't update: " + u.state.blocked : '; U / y in the overlay applies it') + ')' : 'check for a switchboard update… (origin/main, then pull + tests + copy on y)', 'update', 'U');
   }
+  e(ctx.caffeinate?.state ? 'keep awake… (caffeinate ' + ctx.caffeinate.state.flags + ' is running; stop it or change it)' : 'keep awake… (caffeinate -ims / -dims in the background, for a while or until stopped)', 'caffeinate', 'K');
   if (ui.tab !== 'insights') e('the Insights tab: week heatmap, MR lead time, CI health, cost, session swimlanes, release calendar', 'insights:go', 'I');
   e('quiet mode on / off (only needs-you alerts)', 'quiet');
   e('settings… (config values, written to config.json)', 'settings', ',');
@@ -524,6 +534,7 @@ export function reduceDash(ui0: UiState, key: Key, ctxIn: DashCtx | DashRow[], n
   const overlaid = !!(ui0.prompt || ui0.confirm || ui0.menu || ui0.picker || ui0.mrPick || ui0.settings || ui0.filter?.editing);
   if (ui0.inbox && !ui0.prompt && !ui0.confirm) return inboxKey({ ...ui0, lastKeyAt: now }, ui0.inbox, key, ctx);
   if (ui0.update && !ui0.prompt && !ui0.confirm) return updateKey({ ...ui0, lastKeyAt: now }, ui0.update, key, ctx);
+  if (ui0.caffeinate && !ui0.prompt && !ui0.confirm) return caffeinateKey({ ...ui0, lastKeyAt: now }, ui0.caffeinate, key, ctx);
   // the toast takes enter (go there) and esc (dismiss) while it shows; every other key carries on as usual
   if (ui0.toast && !overlaid && (key.t === 'enter' || key.t === 'esc')) {
     const t = ui0.toast;
@@ -904,6 +915,7 @@ export function runCmd(cmd: Cmd, ui: UiState, ctx: DashCtx, ch: string | null): 
   if (cmd === 'insights:view' || cmd === 'insights:period' || cmd === 'insights:mode') return insightsKey(ui, { t: 'char', ch: cmd === 'insights:view' ? ']' : cmd === 'insights:period' ? '+' : 'm' }, ctx, 0, reduceDash) ?? { ui, action: null };
   if (cmd === 'copy-recap') return ui.tab === 'day' ? { ui, action: { t: 'copy-recap' } } : { ui: { ...ui, flash: 'the recap is on the Day tab (T)' }, action: null };
   if (cmd === 'update') return openUpdate(ui, ctx);
+  if (cmd === 'caffeinate') return openCaffeinate(ui, ctx);
   if (cmd === 'inbox') return { ui: { ...ui, inbox: { at: ctx.inbox?.[0]?.id ?? null }, toast: null }, action: null };
   if (cmd === 'log') return openLog(ui, ctx);
   if (cmd === 'log:auto') return toggleAutoLog(ui);
