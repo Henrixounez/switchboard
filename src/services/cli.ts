@@ -24,7 +24,8 @@ const ago = (t: number | null, now: number): string => {
 /** Pure: the list as printed. */
 export function listLines(rows: SvcRow[], now: number): string[] {
   const g: Record<SvcRow['state'], string> = { up: '●', starting: '◐', off: '○', exited: '✗', busy: '⚠' };
-  return rows.map((r) => g[r.state] + ' ' + r.name.padEnd(12) + ' ' + r.state.padEnd(9) + (r.port !== null ? (':' + r.port).padEnd(7) : ''.padEnd(7)) + (r.pid !== null ? 'pid ' + String(r.pid).padEnd(7) : ''.padEnd(11)) + ago(r.state === 'up' || r.state === 'starting' ? r.startedAt : null, now).padEnd(6) + (r.state === 'busy' ? 'held by pid ' + r.busyPid + ' ' : '') + r.command);
+  const nameW = Math.max(8, ...rows.map((r) => r.name.length));
+  return rows.map((r) => g[r.state] + ' ' + r.name.padEnd(nameW) + ' ' + r.state.padEnd(9) + (r.port !== null ? (':' + r.port).padEnd(7) : ''.padEnd(7)) + (r.pid !== null ? 'pid ' + String(r.pid).padEnd(7) : ''.padEnd(11)) + ago(r.state === 'up' || r.state === 'starting' ? r.startedAt : null, now).padEnd(6) + (r.state === 'busy' ? 'held by pid ' + r.busyPid + ' ' : '') + r.command);
 }
 
 export async function runServices(args: string[], log: (s: string) => void = console.log, err: (s: string) => void = console.error): Promise<number> {

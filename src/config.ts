@@ -252,6 +252,8 @@ export interface ServiceDef {
   port?: string;
   /** Added to switchboard's own environment. */
   env?: Record<string, string>;
+  /** Put the Node version the checkout's .nvmrc names (from ~/.nvm, or $NVM_DIR) first on PATH. Default true; false = the PATH switchboard itself runs with. */
+  nvm?: boolean;
 }
 
 /** Where a dev-stack port is written: env files (globs relative to the worktree root, later files win) and the key to read. */

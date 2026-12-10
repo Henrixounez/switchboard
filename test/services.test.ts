@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ProjectConfig, ServiceDef } from '../src/config.ts';
-import { commandText, liveRun, logFile, recordedRun, startService, stateFile, stopService, tailLog, validName, type SvcDeps } from '../src/services/state.ts';
+import { commandText, liveRun, logFile, nodeBinFor, recordedRun, startService, stateFile, stopService, tailLog, validName, type SvcDeps } from '../src/services/state.ts';
 import { rowOf, serviceRows } from '../src/services/status.ts';
 import { namesOf, restartNamed, startNamed, stopNamed, summarize } from '../src/services/control.ts';
 import { listLines, runServices } from '../src/services/cli.ts';
@@ -30,6 +30,7 @@ function machine(opts: { ignoreTerm?: boolean; noPid?: boolean } = {}) {
   const deps: SvcDeps = {
     dir: join(dir, 'services'),
     env: { KEEP: 'yes', PATH: '/bin' },
+    nvmVersions: join(dir, 'no-nvm'),
     now: () => clock.t,
     sleep: async (ms) => { clock.t += ms; },
     alive: (pid) => procs.has(pid),
@@ -300,4 +301,48 @@ test('page: a click selects a service, a second click starts it; the wheel moves
   assert.equal(reduceMouse(ui, { t: 'mouse', kind: 'press', x: 2, y: row(1) }, ctx, f.geo, T0).action, null, 'a click in the list column does nothing');
   const stale = layoutFrame(inp(ctxOf({ ...rowsView(), root: '/other' })), ui, { cols: 130, rows: 24 }, false).lines.join('\n');
   assert.match(stale, /reading/);
+});
+
+function nvmWith(versions: string[]): string {
+  const nvm = join(dir, 'nvm');
+  for (const v of versions) mkdirSync(join(nvm, v, 'bin'), { recursive: true });
+  return nvm;
+}
+
+test('nvm: the Node version of .nvmrc comes first on the PATH: exact, else the newest of its major, else nothing', () => {
+  const nvm = nvmWith(['v20.18.3', 'v24.18.0', 'v24.20.0', 'v26.13.0']);
+  const rc = (s: string) => writeFileSync(join(root, '.nvmrc'), s);
+  rc('26.13.0\n');
+  assert.equal(nodeBinFor(root, nvm), join(nvm, 'v26.13.0', 'bin'));
+  rc('v24.18.0');
+  assert.equal(nodeBinFor(root, nvm), join(nvm, 'v24.18.0', 'bin'), 'exact wins over newer');
+  rc('24.22.1');
+  assert.equal(nodeBinFor(root, nvm), join(nvm, 'v24.20.0', 'bin'), 'not installed: the newest of the same major');
+  rc('24');
+  assert.equal(nodeBinFor(root, nvm), join(nvm, 'v24.20.0', 'bin'));
+  rc('24.18');
+  assert.equal(nodeBinFor(root, nvm), join(nvm, 'v24.18.0', 'bin'));
+  rc('22.1.0');
+  assert.equal(nodeBinFor(root, nvm), null, 'no Node 22 here: the PATH is left alone');
+  rc('lts/*');
+  assert.equal(nodeBinFor(root, nvm), null, 'an alias is not a version');
+  assert.equal(nodeBinFor(join(dir, 'nowhere'), nvm), null);
+  assert.equal(nodeBinFor(root, join(dir, 'no-nvm')), null);
+});
+
+test('start: the .nvmrc Node leads the PATH (and is said in the log); nvm: false and a missing .nvmrc leave it alone', () => {
+  const nvm = nvmWith(['v26.13.0']);
+  writeFileSync(join(root, '.nvmrc'), '26.13.0\n');
+  const m = machine();
+  m.deps.nvmVersions = nvm;
+  startService(root, 'api', { command: 'x' }, m.deps);
+  assert.equal(m.spawned[0].o.env.PATH, join(nvm, 'v26.13.0', 'bin') + ':/bin');
+  assert.match(readFileSync(logFile(root, 'api', m.deps.dir), 'utf8'), /node: .*v26\.13\.0\/bin \(\.nvmrc\)/);
+  startService(root, 'plain', { command: 'x', nvm: false }, m.deps);
+  assert.equal(m.spawned[1].o.env.PATH, '/bin');
+  startService(root, 'own', { command: 'x', env: { PATH: '/custom' } }, m.deps);
+  assert.equal(m.spawned[2].o.env.PATH, '/custom', 'its own env wins');
+  writeFileSync(join(root, '.nvmrc'), '99.0.0');
+  startService(root, 'none', { command: 'x' }, m.deps);
+  assert.equal(m.spawned[3].o.env.PATH, '/bin');
 });

@@ -74,6 +74,26 @@
           "tokenExpires": "2027-11-10",
           "warnDays": 30
         }
+      },
+      "services": {
+        "api": {
+          "command": "pnpm --silent run dev",
+          "cwd": "apps/caisse-api",
+          "port": "api"
+        },
+        "till": {
+          "command": "pnpm --silent run dev",
+          "cwd": "apps/caisse-desktop",
+          "port": "till",
+          "env": {
+            "VITE_CONFIG_NATIVE_IGNORE_WARNING": "true"
+          }
+        },
+        "console": {
+          "command": "pnpm --silent run dev",
+          "cwd": "apps/admin-web",
+          "port": "console"
+        }
       }
     }
   },

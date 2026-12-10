@@ -5,11 +5,12 @@
  * process it started, never a pid something else reused.
  */
 import { execFileSync, spawn } from 'node:child_process';
-import { closeSync, existsSync, mkdirSync, openSync, readSync, renameSync, statSync, unlinkSync, writeSync, fstatSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync, unlinkSync, writeSync, fstatSync } from 'node:fs';
 import { createHash } from 'node:crypto';
+import { readdirSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
 import type { ServiceDef } from '../config.ts';
-import { servicesDir } from '../paths.ts';
+import { home, servicesDir } from '../paths.ts';
 import { pidAlive } from '../proc.ts';
 import { readJson, writeJsonAtomic } from '../state/store.ts';
 
@@ -26,6 +27,8 @@ export interface SvcDeps {
   sleep: (ms: number) => Promise<void>;
   dir: string;
   env: NodeJS.ProcessEnv;
+  /** The directory holding nvm's installed versions (v24.20.0/bin ...). */
+  nvmVersions: string;
 }
 
 export const defaultSvcDeps = (): SvcDeps => ({
@@ -37,7 +40,28 @@ export const defaultSvcDeps = (): SvcDeps => ({
   sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
   dir: servicesDir(),
   env: process.env,
+  nvmVersions: join(process.env.NVM_DIR || join(home(), '.nvm'), 'versions', 'node'),
 });
+
+const vparts = (v: string): number[] => v.replace(/^v/, '').split('.').map((n) => Number(n) || 0);
+const vcmp = (a: string, b: string): number => { const x = vparts(a); const y = vparts(b); for (let i = 0; i < 3; i++) { const d = (x[i] ?? 0) - (y[i] ?? 0); if (d) return d; } return 0; };
+
+/**
+ * Pure-ish: the bin directory of the Node the checkout's .nvmrc asks for: that exact version when installed, else the newest installed one
+ * with the same major ("24.22.1" runs on a machine that has 24.20.0), else null (the PATH is left as it is).
+ */
+export function nodeBinFor(root: string, nvmVersions: string): string | null {
+  let want: string;
+  try { want = readFileSync(join(root, '.nvmrc'), 'utf8').trim().replace(/^v/, ''); } catch { return null; }
+  if (!/^\d+(\.\d+){0,2}$/.test(want)) return null;
+  let have: string[];
+  try { have = readdirSync(nvmVersions).filter((n) => /^v\d+\.\d+\.\d+$/.test(n)); } catch { return null; }
+  const major = want.split('.')[0];
+  const same = have.filter((n) => n.slice(1).split('.')[0] === major).sort(vcmp);
+  const exact = have.find((n) => n === 'v' + want);
+  const pick = exact ?? (want.split('.').length < 3 ? same.filter((n) => n.slice(1).startsWith(want + '.')).pop() : undefined) ?? same.pop();
+  return pick ? join(nvmVersions, pick, 'bin') : null;
+}
 
 /** Names are used in file names: letters, digits, dot, dash, underscore. */
 export const validName = (n: string): boolean => /^[A-Za-z0-9._-]{1,40}$/.test(n);
@@ -99,7 +123,10 @@ export function startService(root: string, name: string, def: ServiceDef, deps: 
   try {
     fd = openSync(log, 'a');
     writeSync(fd, '\n--- ' + new Date(d.now()).toISOString() + ' start: ' + text + ' (in ' + cwd + ')\n');
-    const child = argv ? d.spawnFn(argv[0], argv.slice(1), { cwd, detached: true, stdio: ['ignore', fd, fd], env: { ...d.env, ...(def.env ?? {}) } }) : d.spawnFn('sh', ['-c', text], { cwd, detached: true, stdio: ['ignore', fd, fd], env: { ...d.env, ...(def.env ?? {}) } });
+    const nodeBin = def.nvm === false ? null : nodeBinFor(resolve(root), d.nvmVersions);
+    const env = { ...d.env, ...(nodeBin ? { PATH: nodeBin + ':' + (d.env.PATH ?? '') } : {}), ...(def.env ?? {}) };
+    if (nodeBin) writeSync(fd, 'node: ' + nodeBin + ' (.nvmrc)\n');
+    const child = argv ? d.spawnFn(argv[0], argv.slice(1), { cwd, detached: true, stdio: ['ignore', fd, fd], env }) : d.spawnFn('sh', ['-c', text], { cwd, detached: true, stdio: ['ignore', fd, fd], env });
     child.on?.('error', () => { /* a missing binary shows as the missing pid below */ });
     child.unref();
     if (!child.pid) return { ok: false, message: name + ': could not start "' + text + '" (not found?)' };
