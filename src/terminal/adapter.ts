@@ -11,6 +11,8 @@ export interface TerminalAdapter {
   setTitle(tty: string, title: string): Promise<boolean>;
   /** Optional: setTitle that blocks, for a process 'exit' handler (the dashboard restoring its own tab title). */
   setTitleSync?(tty: string, title: string): boolean;
+  /** Optional (sb tidy): close the tab on this tty; false when it is not found or would not close. Callers check it is idle first. */
+  closeTab?(tty: string): Promise<boolean>;
   /** The tty of the tab the user is looking at right now, or null when the terminal is not frontmost. */
   frontmostTty(): Promise<string | null>;
   /** Optional (tab tint): the tab's background colour, 16-bit channels, or null when it cannot be read. */

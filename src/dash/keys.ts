@@ -259,6 +259,9 @@ export type Action =
   /** The keep-awake overlay: start caffeinate (-ims, or -dims with the display) for `seconds` (null = until stopped), or stop it. */
   | { t: 'caffeinate'; op: 'start'; display: boolean; seconds: number | null }
   | { t: 'caffeinate'; op: 'stop' }
+  /** The menu's "close idle tabs": look for the tabs that run nothing but a shell (the runner then asks y/N), and close the ones the confirm line names. */
+  | { t: 'tidy-scan' }
+  | { t: 'tidy-close'; ttys: string[] }
   | null;
 
 export const DIGIT_WAIT_MS = 700;
@@ -304,7 +307,7 @@ export type Cmd =
   | 'write:draft' | 'write:reviewer' | 'write:label-add' | 'write:label-remove' | 'write:resolve'
   | 'log' | 'log:auto'
   | 'jump' | 'pin-project' | 'link-mr' | 'unlink-mr' | 'retry-job' | 'job-grid' | 'train'
-  | 'resume' | 'resume-all' | 'dismiss' | 'show-dismissed' | 'copy-recap' | 'inbox' | 'update' | 'caffeinate'
+  | 'resume' | 'resume-all' | 'dismiss' | 'show-dismissed' | 'copy-recap' | 'inbox' | 'update' | 'caffeinate' | 'tidy'
   | 'insights:go' | 'insights:view' | 'insights:period' | 'insights:mode';
 
 /** Direct item keys. The rest of the actions live in the ? menu only. */
@@ -509,6 +512,7 @@ export function menuEntries(ui: UiState, ctx: DashCtx): MenuEntry[] {
     e(u?.reload ? 'reload the dashboard on the updated code (the installed copy changed)' : n > 0 && u?.mode !== 'off' ? 'update switchboard… (' + n + ' commit' + (n === 1 ? '' : 's') + ' behind origin/main' + (u?.state?.blocked ? ", can't update: " + u.state.blocked : '; U / y in the overlay applies it') + ')' : 'check for a switchboard update… (origin/main, then pull + tests + copy on y)', 'update', 'U');
   }
   e(ctx.caffeinate?.state ? 'keep awake… (caffeinate ' + ctx.caffeinate.state.flags + ' is running; stop it or change it)' : 'keep awake… (caffeinate -ims / -dims in the background, for a while or until stopped)', 'caffeinate', 'K');
+  e('close idle Terminal tabs… (tabs that run nothing but a shell: ended sessions, stopped servers; lists them, then y/N)', 'tidy');
   if (ui.tab !== 'insights') e('the Insights tab: week heatmap, MR lead time, CI health, cost, session swimlanes, release calendar', 'insights:go', 'I');
   e('quiet mode on / off (only needs-you alerts)', 'quiet');
   e('settings… (config values, written to config.json)', 'settings', ',');
@@ -916,6 +920,7 @@ export function runCmd(cmd: Cmd, ui: UiState, ctx: DashCtx, ch: string | null): 
   if (cmd === 'copy-recap') return ui.tab === 'day' ? { ui, action: { t: 'copy-recap' } } : { ui: { ...ui, flash: 'the recap is on the Day tab (T)' }, action: null };
   if (cmd === 'update') return openUpdate(ui, ctx);
   if (cmd === 'caffeinate') return openCaffeinate(ui, ctx);
+  if (cmd === 'tidy') return { ui: { ...ui, flash: 'looking at the Terminal tabs …' }, action: { t: 'tidy-scan' } };
   if (cmd === 'inbox') return { ui: { ...ui, inbox: { at: ctx.inbox?.[0]?.id ?? null }, toast: null }, action: null };
   if (cmd === 'log') return openLog(ui, ctx);
   if (cmd === 'log:auto') return toggleAutoLog(ui);

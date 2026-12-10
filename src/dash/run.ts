@@ -82,6 +82,7 @@ import { runUpdateChild, updateTick } from '../update/cycle.ts';
 import type { UpdateView } from './update-pane.ts';
 import { readCaffeinate, startCaffeinate, stopCaffeinate, type CaffeinateState } from '../caffeinate/state.ts';
 import type { CaffView } from './caffeinate-pane.ts';
+import { closeIdleTabs, findIdleTabs } from '../tidy/tidy.ts';
 import { spawnSync } from 'node:child_process';
 import { gitlabEnabled } from '../gitlab/poller.ts';
 import { runAction } from '../project/actions.ts';
@@ -1044,6 +1045,18 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
       const r = a.op === 'stop' ? stopCaffeinate() : startCaffeinate({ display: a.display, seconds: a.seconds });
       col.caffeinate = readCaffeinate();
       ui = { ...ui, flash: r.message };
+    } else if (a.t === 'tidy-scan') {
+      // osascript and ps run beside the screen: the list comes back as a y/N line naming the tabs
+      void findIdleTabs(adapter).then((tabs) => {
+        if (!tabs.length) ui = { ...ui, flash: 'no idle tab: every tab runs something' };
+        else ui = { ...ui, flash: null, confirm: { text: 'close ' + tabs.length + ' idle tab' + (tabs.length === 1 ? '' : 's') + '? ' + tabs.slice(0, 4).map((t) => t.tty + ' ' + (t.title.replace(/\s+/g, ' ').trim().slice(0, 28) || t.reason)).join(' · ') + (tabs.length > 4 ? ' · +' + (tabs.length - 4) + ' more' : ''), action: { t: 'tidy-close', ttys: tabs.map((x) => x.tty) } } };
+        if (!finished) draw();
+      });
+    } else if (a.t === 'tidy-close') {
+      void closeIdleTabs(adapter, a.ttys).then((r) => {
+        ui = { ...ui, flash: 'closed ' + r.closed.length + ' tab' + (r.closed.length === 1 ? '' : 's') + (r.skipped.length ? ', left ' + r.skipped.length + ' (something started on it)' : '') };
+        if (!finished) draw();
+      });
     } else if (a.t === 'update-reload') {
       reloadRequested = true;
       finish(0);

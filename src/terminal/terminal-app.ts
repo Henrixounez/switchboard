@@ -80,6 +80,50 @@ ${NOT_RUNNING('"missing"')}  set target to "/dev/" & (item 1 of argv)
   return "missing"
 end run`;
 
+/**
+ * Closes the tab on a tty. Terminal.app's tabs do not understand `close`: a window with that one tab is closed as a window; a tab that
+ * shares its window is selected, checked to be the selected tab of the front window, and only then closed with Cmd-W (System Events: the
+ * same Accessibility grant sb new needs). Anything else answers "unsafe" or "missing" and nothing is closed. Terminal asks first only
+ * when something besides the shell runs, which sb tidy already ruled out.
+ */
+export const CLOSE_SCRIPT = `on run argv
+${NOT_RUNNING('"missing"')}  set target to "/dev/" & (item 1 of argv)
+  set found to ""
+  tell application "Terminal"
+    set wc to count of windows
+    repeat with i from 1 to wc
+      try
+        set w to window i
+        set tc to count of tabs of w
+        repeat with j from 1 to tc
+          if (tty of tab j of w) is target then
+            if tc is 1 then
+              close w
+              return "ok"
+            end if
+            set found to (id of w) & "," & j
+            exit repeat
+          end if
+        end repeat
+      end try
+      if found is not "" then exit repeat
+    end repeat
+    if found is "" then return "missing"
+    set wid to (id of (window i)) as integer
+    set selected of tab j of window i to true
+    set index of window i to 1
+    activate
+  end tell
+  delay 0.3
+  tell application "Terminal"
+    if not (frontmost of window 1) then return "unsafe"
+    if (id of window 1) is not wid then return "unsafe"
+    if (tty of selected tab of window 1) is not target then return "unsafe"
+  end tell
+  tell application "System Events" to keystroke "w" using command down
+  return "ok"
+end run`;
+
 export const GET_BG_SCRIPT = `on run argv
 ${NOT_RUNNING('"missing"')}  set target to "/dev/" & (item 1 of argv)
   tell application "Terminal"
@@ -200,6 +244,12 @@ export class TerminalApp implements TerminalAdapter {
     if (!validTty(tty)) return false;
     const r = spawnSync('osascript', ['-', tty, title], { input: SET_TITLE_SCRIPT, encoding: 'utf8', timeout: 4000 });
     return r.status === 0 && String(r.stdout).trim() === 'ok';
+  }
+
+  async closeTab(tty: string): Promise<boolean> {
+    if (!validTty(tty)) return false;
+    const r = await osascript(CLOSE_SCRIPT, [tty]);
+    return r.code === 0 && r.stdout.trim() === 'ok';
   }
 
   async getBackground(tty: string): Promise<[number, number, number] | null> {
