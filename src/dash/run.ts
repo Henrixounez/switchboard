@@ -89,6 +89,7 @@ import { namesOf, restartNamed, startNamed, stopNamed, summarize } from '../serv
 import { tailLog } from '../services/state.ts';
 import { serviceRows } from '../services/status.ts';
 import type { ServicesView } from './services-pane.ts';
+import { planIsEmpty, planTeardown, runTeardown, summarizeSteps, type TeardownPlan } from '../teardown/teardown.ts';
 import { spawnSync } from 'node:child_process';
 import { gitlabEnabled } from '../gitlab/poller.ts';
 import { runAction } from '../project/actions.ts';
@@ -677,6 +678,8 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
   let finished = false;
   /** U after an update: the loop ends, the terminal is restored, then the dashboard starts again on the new code. */
   let reloadRequested = false;
+  /** The teardown plans the confirm line named, by session id: y runs exactly the plan that was shown. */
+  const planCache = new Map<string, TeardownPlan>();
   let updateAt = Date.now();
   let digitTimer: ReturnType<typeof setTimeout> | null = null;
   let focusAsked: number | null = null;
@@ -1077,6 +1080,27 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
         await col.readServices(a.root, ui.services?.at ?? 0);
         if (!finished) draw();
       })();
+    } else if (a.t === 'teardown-plan') {
+      const s = col.sessions.find((x) => x.id === a.id);
+      if (!s) { ui = { ...ui, flash: 'that session is gone' }; return; }
+      const merged = !!col.rows.find((r) => r.s.id === a.id)?.info?.merged;
+      void planTeardown(s, col.cfg, adapter, { merged }).then((plan) => {
+        planCache.set(a.id, plan);
+        if (planIsEmpty(plan)) ui = { ...ui, flash: 'nothing to tear down for ' + s.title + (plan.notes.length ? ' (' + plan.notes[0] + ')' : '') + (plan.tree?.removable ? ' · its worktree is clean: sb teardown --worktree removes it' : '') };
+        else {
+          const bits = [plan.services.length ? plan.services.length + ' service' + (plan.services.length === 1 ? '' : 's') + ' (' + plan.services.join(', ') + ')' : '', plan.listeners.length ? plan.listeners.length + ' dev server' + (plan.listeners.length === 1 ? '' : 's') + ' (' + plan.listeners.map((l) => ':' + l.port).join(' ') + ')' : '', plan.tab ? 'close its tab ' + plan.tab : ''].filter(Boolean);
+          ui = { ...ui, flash: null, confirm: { text: 'tear down ' + s.title + ': stop ' + bits.join(', ') + '?', action: { t: 'teardown-run', id: a.id } } };
+        }
+        if (!finished) draw();
+      });
+    } else if (a.t === 'teardown-run') {
+      const plan = planCache.get(a.id);
+      if (!plan) { ui = { ...ui, flash: 'plan expired: run it again' }; return; }
+      planCache.delete(a.id);
+      void runTeardown(plan, {}, {}, adapter).then((rs) => {
+        ui = { ...ui, flash: summarizeSteps(rs) + (plan.tree?.removable ? ' · worktree is clean: sb teardown ' + a.id.slice(0, 8) + ' --worktree removes it' : '') };
+        if (!finished) draw();
+      });
     } else if (a.t === 'tidy-scan') {
       // osascript and ps run beside the screen: the list comes back as a y/N line naming the tabs
       void findIdleTabs(adapter).then((tabs) => {

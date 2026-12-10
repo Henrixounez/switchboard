@@ -266,6 +266,9 @@ export type Action =
   /** The menu's "close idle tabs": look for the tabs that run nothing but a shell (the runner then asks y/N), and close the ones the confirm line names. */
   /** The services page: start / stop / restart one service of the checkout at `root`, or all of them. */
   | { t: 'service'; op: 'start' | 'stop' | 'restart' | 'start-all' | 'stop-all'; root: string; name?: string }
+  /** The menu's "tear down": plan what the session leaves behind (the runner then asks y/N), run the plan the confirm line named. */
+  | { t: 'teardown-plan'; id: string }
+  | { t: 'teardown-run'; id: string }
   | { t: 'tidy-scan' }
   | { t: 'tidy-close'; ttys: string[] }
   | null;
@@ -315,7 +318,7 @@ export type Cmd =
   | 'write:draft' | 'write:reviewer' | 'write:label-add' | 'write:label-remove' | 'write:resolve'
   | 'log' | 'log:auto'
   | 'jump' | 'pin-project' | 'link-mr' | 'unlink-mr' | 'retry-job' | 'job-grid' | 'train'
-  | 'resume' | 'resume-all' | 'dismiss' | 'show-dismissed' | 'copy-recap' | 'inbox' | 'update' | 'caffeinate' | 'tidy' | 'services'
+  | 'resume' | 'resume-all' | 'dismiss' | 'show-dismissed' | 'copy-recap' | 'inbox' | 'update' | 'caffeinate' | 'tidy' | 'services' | 'teardown'
   | 'insights:go' | 'insights:view' | 'insights:period' | 'insights:mode';
 
 /** Direct item keys. The rest of the actions live in the ? menu only. */
@@ -521,6 +524,10 @@ export function menuEntries(ui: UiState, ctx: DashCtx): MenuEntry[] {
   }
   e(ctx.caffeinate?.state ? 'keep awake… (caffeinate ' + ctx.caffeinate.state.flags + ' is running; stop it or change it)' : 'keep awake… (caffeinate -ims / -dims in the background, for a while or until stopped)', 'caffeinate', 'K');
   e('services… (the selected session\'s dev servers and watchers: start, stop, restart, logs; config projects.<checkout>.services)', 'services', 'S');
+  {
+    const row = ctx.order.find((r) => r.s.id === ui.selectedId);
+    if (row) e('tear down ' + row.s.title + (row.ship?.some((s) => s.onProduction) ? ' (its MR is on production)' : '') + '… stop its services and dev servers, close its tab once it ended; lists them first, then y/N', 'teardown');
+  }
   e('close idle Terminal tabs… (tabs that run nothing but a shell: ended sessions, stopped servers; lists them, then y/N)', 'tidy');
   if (ui.tab !== 'insights') e('the Insights tab: week heatmap, MR lead time, CI health, cost, session swimlanes, release calendar', 'insights:go', 'I');
   e('quiet mode on / off (only needs-you alerts)', 'quiet');
@@ -931,6 +938,10 @@ export function runCmd(cmd: Cmd, ui: UiState, ctx: DashCtx, ch: string | null): 
   if (cmd === 'update') return openUpdate(ui, ctx);
   if (cmd === 'caffeinate') return openCaffeinate(ui, ctx);
   if (cmd === 'services') return openServices(ui, ctx);
+  if (cmd === 'teardown') {
+    const row = ctx.order.find((r) => r.s.id === ui.selectedId);
+    return row ? { ui: { ...ui, flash: 'looking at what ' + row.s.title + ' left behind …' }, action: { t: 'teardown-plan', id: row.s.id } } : { ui: { ...ui, flash: 'select a session first' }, action: null };
+  }
   if (cmd === 'tidy') return { ui: { ...ui, flash: 'looking at the Terminal tabs …' }, action: { t: 'tidy-scan' } };
   if (cmd === 'inbox') return { ui: { ...ui, inbox: { at: ctx.inbox?.[0]?.id ?? null }, toast: null }, action: null };
   if (cmd === 'log') return openLog(ui, ctx);

@@ -21,6 +21,7 @@ import { CAFFEINATE_HELP, runCaffeinate } from './caffeinate/cli.ts';
 import { makeAutoTick } from './caffeinate/auto.ts';
 import { TIDY_HELP, runTidy } from './tidy/cli.ts';
 import { SERVICES_HELP, runServices } from './services/cli.ts';
+import { TEARDOWN_HELP, runTeardownCli } from './teardown/cli.ts';
 import { readCodeStamp } from './update/state.ts';
 import { formatList, formatRow } from './render.ts';
 import type { Session } from './state/model.ts';
@@ -46,6 +47,7 @@ const HELP = `switchboard: juggle several Claude Code sessions (Terminal.app)
 ${CAFFEINATE_HELP}
 ${TIDY_HELP}
 ${SERVICES_HELP}
+${TEARDOWN_HELP}
   sb uninstall [--settings P] [--statusline P] [--purge [--yes]] [--dry-run]
   sb notifier install [--dry-run]   build "Switchboard Notifier.app" (terminal-notifier with the Switchboard icon and name); --dry-run prints the steps
   sb doctor [--settings P] [--notify-test]
@@ -203,6 +205,9 @@ export async function main(cmd: string | undefined, args: string[]): Promise<num
 
     case 'services':
       return runServices(args);
+
+    case 'teardown':
+      return runTeardownCli(args, adapter, loadConfig());
 
     case 'update': {
       const { runUpdate } = await import('./update/cli.ts');
