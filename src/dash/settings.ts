@@ -24,6 +24,8 @@ export interface DashSettings {
   resumeSection: boolean;
   /** The derived SHIPPING state: a done or idle session whose MR is still in CI, in review, on the merge train or on master's pipeline (list group, ⇡ glyph, header count, Day timeline, recap). */
   shippingState: boolean;
+  /** Confetti when a merge request merges (or a release reaches production), a train crossing the screen when a car joins the merge train. */
+  celebrate: boolean;
 }
 
 export const DASH_DEFAULTS: DashSettings = {
@@ -39,6 +41,7 @@ export const DASH_DEFAULTS: DashSettings = {
   actionsPanel: true,
   resumeSection: true,
   shippingState: true,
+  celebrate: true,
 };
 
 export function dashSettings(cfg: Config | (Config & { dashboard?: Partial<DashSettings> }) | undefined): DashSettings {

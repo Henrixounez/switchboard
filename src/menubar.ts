@@ -11,6 +11,10 @@ import { fmtTokens, fmtUsd, quotaText } from './dash/layout.ts';
 import { Collector } from './dash/run.ts';
 import type { SectionLine } from './gitlab/lot3.ts';
 import { layoutItems, type DashRow } from './dash/view.ts';
+import { slackConfig } from './config.ts';
+import { dayKey, glyphFor, suggest } from './slack/packs.ts';
+import { currentStatus, readSlackState, rollFor } from './slack/state.ts';
+import { celebrationFor } from './dash/celebrate.ts';
 import { readStatusline } from './cost/statusline.ts';
 import type { TerminalAdapter } from './terminal/adapter.ts';
 
@@ -45,6 +49,22 @@ export interface MenubarOptions {
   quota?: string | null;
   /** GitLab module lines (gitlabSection); empty or absent = no GitLab item. */
   gitlab?: SectionLine[];
+  /** The Slack status submenu (sb status): what is set now and today's first suggestions, numbered as `sb status <n>` numbers them. Absent = Slack is off. */
+  slack?: { current: string | null; items: Array<{ n: number; glyph: string; text: string }> } | null;
+  /** A merge request merged a moment ago: a party popper in front of the title. */
+  celebrate?: boolean;
+}
+
+/** The "Slack status" item and its submenu: a click runs `sb status <n>` (the line's own duration), the last ones clear it or show others. */
+function slackItem(o: MenubarOptions): string[] {
+  const s = o.slack;
+  if (!s) return [];
+  const out = ['Slack status' + (s.current ? ' · ' + clean(s.current).slice(0, 40) : '') + ' | color=' + (s.current ? COLORS.done : COLORS.idle)];
+  for (const it of s.items) out.push('--' + it.glyph + ' ' + clean(it.text).slice(0, 80) + ' | ' + params(o, ['status', String(it.n)]) + ' refresh=true');
+  out.push('-----');
+  out.push('--Show others | ' + params(o, ['status', 'more']) + ' refresh=true');
+  if (s.current) out.push('--Clear status | ' + params(o, ['status', 'clear']) + ' refresh=true');
+  return out;
 }
 
 const SECTION_COLORS: Record<string, string> = { ok: COLORS.done, bad: COLORS.failed, wait: COLORS.stuck };
@@ -85,7 +105,7 @@ export function menubarTitle(sessions: Session[]): { text: string; color: string
 export function renderMenubar(rows: DashRow[], o: MenubarOptions): string {
   const sessions = rows.map((r) => r.s);
   const t = menubarTitle(sessions);
-  const out: string[] = [t.text + ' | color=' + t.color];
+  const out: string[] = [(o.celebrate ? '🎉 ' : '') + t.text + ' | color=' + t.color];
   out.push('---');
   if (o.warning) out.push(clean(o.warning) + ' | color=#c93400,#ff9f0a');
   if (o.quota) out.push(clean(o.quota) + ' | color=#6e6e73,#98989d');
@@ -105,6 +125,7 @@ export function renderMenubar(rows: DashRow[], o: MenubarOptions): string {
     out.push(clean(line).slice(0, 120) + ' | ' + params(o, ['focus', s.id]) + ' refresh=true color=' + (COLORS[s.state] ?? COLORS.idle));
   }
   if (o.gitlab?.length) out.push('---', ...gitlabItem(o.gitlab));
+  if (o.slack) out.push('---', ...slackItem(o));
   out.push('---');
   out.push('Open dashboard | ' + params(o, ['dash'], true));
   out.push('Next waiting session | ' + params(o, ['next']) + ' refresh=true');
@@ -338,6 +359,22 @@ registerArtifact({
   remove: () => removeSwiftbarSetup(),
 });
 
+/** A merge or a production release in the last two minutes: the title gets a party popper. */
+export function justMerged(inbox: ReadonlyArray<{ kind: string; at: number }>, now: number): boolean {
+  return inbox.some((e) => celebrationFor(e.kind) === 'confetti' && now - e.at >= 0 && now - e.at < 120_000);
+}
+
+/** The Slack submenu's data, or null while slack.enabled is off. Reads one small file; no network. */
+export function slackMenu(cfg: Parameters<typeof slackConfig>[0], now: number): MenubarOptions['slack'] {
+  if (!slackConfig(cfg).enabled) return null;
+  const st = readSlackState();
+  const cur = currentStatus(st, now);
+  return {
+    current: cur ? glyphFor(cur.code) + ' ' + cur.text : null,
+    items: suggest('mix', now, rollFor(st, dayKey(now))).slice(0, 6).map((it, i) => ({ n: i + 1, glyph: it.glyph, text: it.text })),
+  };
+}
+
 /* ---------- command ---------- */
 
 /** `sb menubar`: print the plugin output. Reads the same sources as the dashboard, without transcripts (it runs every 5 seconds). */
@@ -349,6 +386,7 @@ export async function runMenubar(adapter: TerminalAdapter): Promise<number> {
     .map((r) => (r.costUsd === null ? { ...r, costUsd: readStatusline(r.s.id)?.data.cost?.total_cost_usd ?? null } : r));
   const plain = (_code: string, s: string) => s;
   const q = quotaText(col.quota, plain);
-  process.stdout.write(renderMenubar(rows, { node: process.execPath, sb: sbScriptPath(), warning: col.warning, quota: q ? 'Quota ' + q : null, gitlab: col.gitlab }));
+  const now = Date.now();
+  process.stdout.write(renderMenubar(rows, { node: process.execPath, sb: sbScriptPath(), warning: col.warning, quota: q ? 'Quota ' + q : null, gitlab: col.gitlab, slack: slackMenu(col.cfg, now), celebrate: justMerged(col.inbox, now) }));
   return 0;
 }

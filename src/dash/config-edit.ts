@@ -1,6 +1,6 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { DEFAULT_CAFFEINATE, DEFAULT_CONFIG, DEFAULT_GITLAB, DEFAULT_PHASES, DEFAULT_TRAIN_HEALTH, DEFAULT_UPDATE } from '../config.ts';
+import { DEFAULT_CAFFEINATE, DEFAULT_CONFIG, DEFAULT_GITLAB, DEFAULT_PHASES, DEFAULT_SLACK, DEFAULT_TRAIN_HEALTH, DEFAULT_UPDATE } from '../config.ts';
 import { configFile, home } from '../paths.ts';
 import { DASH_DEFAULTS } from './settings.ts';
 
@@ -47,6 +47,7 @@ export const SETTINGS: SettingDef[] = [
   def('dashboard.landingTab', 'enum', DASH_DEFAULTS.landingTab, 'the tab the dashboard opens on', { options: ['agents', 'board', 'gitlab', 'day', 'insights'] }),
   def('dashboard.shippingState', 'bool', DASH_DEFAULTS.shippingState, 'a ⇡ SHIPPING group for done sessions whose MR is still in CI, review, on the train or on master', { note: 'also recorded to ships.jsonl for the Day timeline (▞) and the recap; off = such sessions stay under DONE' }),
   def('dashboard.actionsPanel', 'bool', DASH_DEFAULTS.actionsPanel, 'the ACTIONS panel under the list: every action for the selection, clickable'),
+  def('dashboard.celebrate', 'bool', DASH_DEFAULTS.celebrate, 'confetti when a merge request merges (or a release reaches production), a train crossing the screen when a car joins the merge train'),
   def('phases.enabled', 'bool', DEFAULT_PHASES.enabled, 'lifecycle phase emoji in session names and tab titles'),
   def('phases.parkedHours', 'number', DEFAULT_PHASES.parkedHours, 'hours without activity before an idle session shows as parked', { min: 0.5, max: 8760 }),
   def('gitlab.todos', 'enum', DEFAULT_GITLAB.todos, 'which GitLab todos the tab and the alerts show', { options: ['own', 'all', 'off'], note: 'own = only those on your own merge requests; review requests always show' }),
@@ -67,6 +68,13 @@ export const SETTINGS: SettingDef[] = [
   def('update.runTests', 'bool', DEFAULT_UPDATE.runTests, 'run the whole test suite before an update is copied to the installed copy', { note: 'off: an update is a pull and a copy (about 3 s); on: 10 to 25 s more, and a red suite leaves the installed copy as it was' }),
   def('caffeinate.whileWorking', 'bool', DEFAULT_CAFFEINATE.whileWorking, 'keep the Mac awake by itself while a session works', { section: 'Keep awake', note: 'the watcher runs caffeinate -ims while any session works and lets go 2 minutes after the last one stops (a run you started with K is never touched; stopping the automatic one pauses it for an hour). K in the dashboard, sb caffeinate' }),
   def('caffeinate.display', 'bool', DEFAULT_CAFFEINATE.display, 'the automatic keep-awake keeps the screen on too (-dims)'),
+  def('slack.enabled', 'bool', DEFAULT_SLACK.enabled, 'let sb status, the dashboard\'s Y page and quiet mode write to your Slack (status, do-not-disturb)', {
+    section: 'Slack',
+    confirmOn: true,
+    confirm: 'turn ON slack.enabled? switchboard may then change your Slack status and snooze your Slack notifications (needs the token from sb slack setup)',
+  }),
+  def('slack.dnd', 'bool', DEFAULT_SLACK.dnd, 'quiet mode also snoozes your Slack notifications (and ends that snooze when it goes off)'),
+  def('slack.dndMinutes', 'int', DEFAULT_SLACK.dndMinutes, 'how long the Slack snooze that goes with quiet mode lasts, in minutes', { min: 1, max: 1440 }),
   def('channel.enabled', 'bool', true, 'start claude with the switchboard channel (allow / deny and briefs from the dashboard)', { section: 'Channel', note: 'off while an admin has not enabled channels: claude starts as plain claude (sessions already running keep theirs). Same as sb channel off / on' }),
   def('notifications.backend', 'enum', DEFAULT_CONFIG.notifications.backend, 'what posts the banners', { options: ['auto', 'alerter', 'terminal-notifier', 'osascript'], section: 'Notifications', note: 'auto = alerter (action buttons: brew install vjeantet/tap/alerter) when installed, else terminal-notifier, else osascript' }),
   def('notifications.volume', 'number', DEFAULT_CONFIG.notifications.volume, 'sound volume, 0 (silent) to 1', { min: 0, max: 1, note: 'sound names: notifications.sounds in config.json (system sounds or ~/Library/Sounds)' }),

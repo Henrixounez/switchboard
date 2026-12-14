@@ -188,6 +188,12 @@ Your own Slack status and notifications, from the terminal and the dashboard. Of
 - Slack state (the suggestion counter, the last status set, the snooze started) is `<state>/slack.json`.
 
 
+### Menu bar and celebrations
+
+- With `slack.enabled`, the SwiftBar menu has a **Slack status** item: its submenu lists the first six suggestions (the same numbers as `sb status <n>`), then "Show others" and "Clear status". A click runs the command with the suggestion's own duration; the item shows what is set now.
+- When a merge request merges (or a release reaches production) the menu bar title gets a 🎉 for two minutes, and `sb dash` throws confetti for three seconds; when a car joins the merge train, a 🚂 crosses the screen. Both are painted over the frame and gone on the next draw, nothing is lost. `dashboard.celebrate: false` turns them off.
+
+
 ## Notifications
 
 `sb notify` is spawned detached by a hook whenever the visible state changes, waits `settleSeconds` (1.5), re-reads the record and acts only if it is still the current transition.

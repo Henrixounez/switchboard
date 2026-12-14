@@ -22,6 +22,7 @@ import type { Session } from '../state/model.ts';
 import { readRuntime, writeLastList, writeRuntime } from '../state/runtime.ts';
 import { markInboxRead, readInbox, type InboxEntry } from '../notify/inbox.ts';
 import { newToast } from './toast.ts';
+import { CELEBRATION_MS, celebrationActive, celebrationFor, paintCelebration, type Celebration } from './celebrate.ts';
 import type { TerminalAdapter } from '../terminal/adapter.ts';
 import { applyTints } from '../terminal/tint.ts';
 import { enrichSessions, InfoCache, quotaView, type QuotaView } from './data.ts';
@@ -777,6 +778,24 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
   /** Notifications posted before the dashboard opened never toast; each one after it toasts once. */
   const toastSince = Date.now();
   const toasted = new Set<string>();
+  /** The celebration on screen (confetti, a train), redrawn a few times a second until it ends; each notification starts at most one. */
+  let celebration: Celebration | null = null;
+  let celebTimer: ReturnType<typeof setInterval> | null = null;
+  const celebrated = new Set<string>();
+  function startCelebration(c: Celebration): void {
+    celebration = c;
+    if (celebTimer) clearInterval(celebTimer);
+    celebTimer = setInterval(() => {
+      if (finished || !celebrationActive(celebration, Date.now())) {
+        if (celebTimer) clearInterval(celebTimer);
+        celebTimer = null;
+        celebration = null;
+        if (!finished) draw();
+        return;
+      }
+      draw();
+    }, 120);
+  }
   /** The ctx of the last draw(): keys reduce against what the user sees, not against a frame rebuilt with a later clock. */
   let drawnCtx: DashCtx | null = null;
   const ctxNow = (): DashCtx => keyContext(drawnCtx, () => frameNow().ctx);
@@ -854,7 +873,8 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
     if (!!frame.geo.graph !== !!ui.glGraph) ui = { ...ui, glGraph: !!frame.geo.graph };
     const shownLog = ui.glLog ? logReader.data(ui.glLog.jobId) : null;
     drawnCtx = { ...ctx, log: ui.glLog && shownLog ? { lines: shownLog.lines, view: Math.max(1, (frame.geo.log?.h ?? 2) - 1) } : null, insightsLinks: frame.geo.insights?.links };
-    const lines = frame.lines;
+    // a celebration is painted over the frame after it is laid out: nothing it covers is lost, the next frame is drawn clean
+    const lines = celebrationActive(celebration, now) ? paintCelebration(frame.lines, celebration, now, out.columns || 100) : frame.lines;
     out.write(diffFrame(prev, lines));
     prev = lines;
   }
@@ -1232,6 +1252,7 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
     loopGen++;
     if (timer) clearTimeout(timer);
     if (agentTimer) clearInterval(agentTimer);
+    if (celebTimer) clearInterval(celebTimer);
     if (digitTimer) clearTimeout(digitTimer);
     if (logWake) clearTimeout(logWake);
     if (escTimer) clearTimeout(escTimer);
@@ -1309,6 +1330,13 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
       const nt = newToast(col.inbox, toasted, toastSince, Date.now(), col.cfg.notifications);
       if (nt.toast) ui = { ...ui, toast: nt.toast };
       if (nt.bell) out.write('\x07');
+      if (dashSettings(col.cfg).celebrate) {
+        const fresh = col.inbox.filter((e) => e.at >= toastSince && !celebrated.has(e.id));
+        for (const e of fresh) celebrated.add(e.id);
+        const kinds = fresh.map((e) => celebrationFor(e.kind));
+        const kind = kinds.includes('confetti') ? 'confetti' : kinds.includes('train') ? 'train' : null;
+        if (kind) startCelebration({ kind, start: Date.now(), seed: fresh[0].id });
+      }
       draw();
       if (!col.withCost) {
         // the first paint did not wait for the transcripts: read them now and paint again
