@@ -5,7 +5,7 @@
 import { slackConfig, type Config } from '../config.ts';
 import { SlackClient, errorText } from './api.ts';
 import { glyphFor } from './packs.ts';
-import { readToken } from './token.ts';
+import { readToken, storeToken, type StoreResult } from './token.ts';
 import { readSlackState, updateSlackState } from './state.ts';
 
 export interface Outcome { ok: boolean; message: string }
@@ -49,6 +49,31 @@ export function endsAt(choice: number | 'auto' | 'eod' | null, itemMinutes: numb
   if (choice === 'eod') return eod();
   if (choice === 'auto') return itemMinutes ? now + itemMinutes * 60_000 : eod();
   return now + choice * 60_000;
+}
+
+/** "Slack connected as henri in Lokki": the token works, and whether it can read your status. */
+export async function verifyConnection(deps: SlackDeps = {}): Promise<Outcome> {
+  const c = clientOrError(deps);
+  if ('error' in c) return { ok: false, message: c.error };
+  const who = await c.client.whoAmI();
+  if (!who.ok) return { ok: false, message: errorText(who) };
+  const prof = await c.client.getProfile();
+  return prof.ok
+    ? { ok: true, message: 'Slack connected as ' + who.data.user + ' in ' + who.data.team }
+    : { ok: false, message: 'connected as ' + who.data.user + ' in ' + who.data.team + ', but ' + errorText(prof) };
+}
+
+export interface TokenDeps { makeClient?: (token: string) => SlackClient; store?: (token: string) => StoreResult }
+
+/** A token typed into the dashboard: it must look like a user token and work before it is kept, so a wrong paste never replaces a good token. The message never holds it. */
+export async function saveToken(token: string, deps: TokenDeps = {}): Promise<Outcome> {
+  const t = token.trim();
+  if (!t.startsWith('xoxp-')) return { ok: false, message: 'that is not a user token: it starts with xoxp-' };
+  const who = await (deps.makeClient ?? ((x: string) => new SlackClient(x)))(t).whoAmI();
+  if (!who.ok) return { ok: false, message: errorText(who) };
+  const stored = (deps.store ?? storeToken)(t);
+  if (!stored.ok) return { ok: false, message: stored.error };
+  return { ok: true, message: 'token stored in the Keychain: connected as ' + who.data.user + ' in ' + who.data.team };
 }
 
 export async function setStatus(cfg: Config, item: { text: string; code: string }, until: number | null, deps: SlackDeps = {}): Promise<Outcome> {

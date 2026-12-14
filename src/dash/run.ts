@@ -89,7 +89,8 @@ import { projectConfigFor } from '../config.ts';
 import { namesOf, restartNamed, startNamed, stopNamed, summarize } from '../services/control.ts';
 import { tailLog } from '../services/state.ts';
 import { serviceRows } from '../services/status.ts';
-import { STATUS_DURATIONS, clearStatus, endsAt, setStatus, syncQuiet } from '../slack/actions.ts';
+import { STATUS_DURATIONS, clearStatus, endsAt, saveToken, setStatus, syncQuiet, verifyConnection } from '../slack/actions.ts';
+import { readToken } from '../slack/token.ts';
 import { dayKey } from '../slack/packs.ts';
 import { currentStatus, readSlackState, rollFor, updateSlackState } from '../slack/state.ts';
 import { slackConfig } from '../config.ts';
@@ -235,8 +236,11 @@ export class Collector {
   /** The Slack status page's data: slack.json and the config, read each time (a small file). */
   slackView(now: number = Date.now()): SlackView {
     const st = readSlackState();
-    return { enabled: slackConfig(this.cfg).enabled, roll: rollFor(st, dayKey(now)), current: currentStatus(st, now), dnd: st.dnd && st.dnd.until > now ? st.dnd.until : null };
+    return { enabled: slackConfig(this.cfg).enabled, roll: rollFor(st, dayKey(now)), current: currentStatus(st, now), dnd: st.dnd && st.dnd.until > now ? st.dnd.until : null, token: this.slackToken };
   }
+
+  /** Is a Slack token stored? Asked of the Keychain when the Y page opens or a token was stored, not at every refresh. */
+  slackToken: 'yes' | 'no' | 'unknown' = 'unknown';
 
   updateView(): UpdateView {
     return { mode: updateConfig(this.cfg).mode, state: this.update, busy: this.updateBusy, reload: this.codeChanged };
@@ -1150,6 +1154,19 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
       if (a.op === 'roll') {
         const day = dayKey(Date.now());
         updateSlackState((s) => ({ ...s, rollDay: day, roll: a.roll }));
+        return;
+      }
+      if (a.op === 'check') {
+        col.slackToken = 'token' in readToken() ? 'yes' : 'no';
+        return;
+      }
+      if (a.op === 'verify' || a.op === 'token') {
+        const job = a.op === 'verify' ? verifyConnection() : saveToken(a.token);
+        void job.then((r) => {
+          if (a.op === 'token' && r.ok) col.slackToken = 'yes';
+          ui = { ...ui, flash: r.message };
+          if (!finished) draw();
+        });
         return;
       }
       // the call goes beside the screen; the page reads the result (slack.json) on the next refresh

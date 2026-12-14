@@ -1,10 +1,10 @@
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { SlackClient, errorText, type Fetch } from '../src/slack/api.ts';
-import { clearStatus, endsAt, setStatus, syncQuiet, SLACK_OFF, STATUS_DURATIONS } from '../src/slack/actions.ts';
-import { GLYPHS, STATUS_MAX, dayKey, generateStartup, glyphFor, packIds, parseEmoji, rng, suggest } from '../src/slack/packs.ts';
+import { clearStatus, endsAt, saveToken, setStatus, syncQuiet, verifyConnection, SLACK_OFF, STATUS_DURATIONS } from '../src/slack/actions.ts';
+import { GLYPHS, STATUS_MAX, dayKey, generateStartup, glyphFor, packIds, packSize, parseEmoji, rng, suggest } from '../src/slack/packs.ts';
 import { readSlackState, rollFor, currentStatus } from '../src/slack/state.ts';
-import { readToken } from '../src/slack/token.ts';
+import { readToken, storeToken } from '../src/slack/token.ts';
 import { runSlack, runStatus, untilToday, MANIFEST, type StatusIo } from '../src/slack/cli.ts';
 import { resolveConfig, slackConfig } from '../src/config.ts';
 import { initialUi, reduceDash, toCtx, type DashCtx } from '../src/dash/keys.ts';
@@ -43,8 +43,32 @@ test('every suggestion fits Slack: text within 100 characters, a plain shortcode
   }
 });
 
-test('packs: friday only on a Friday, xmas only around Christmas, mix first', () => {
+test('the packs hold plenty: over 250 hand-written lines, one glyph per shortcode and one shortcode per glyph, no line twice in a pack', () => {
+  const MON_DEC = new Date(2026, 11, 14, 10, 0).getTime();
+  const norm = (g: string) => g.split(String.fromCharCode(0xfe0f)).join('');
+  const byCode = new Map<string, Set<string>>();
+  const byGlyph = new Map<string, Set<string>>();
+  let total = 0;
+  for (const id of packIds(MON_DEC)) {
+    if (id === 'mix') continue;
+    total += packSize(id);
+    const seen = new Set<string>();
+    for (let roll = 0; roll < 60; roll++) for (const it of suggest(id, MON_DEC, roll)) {
+      if (it.pack !== 'startup') seen.add(it.text);
+      byCode.set(it.code, (byCode.get(it.code) ?? new Set()).add(norm(it.glyph)));
+      byGlyph.set(norm(it.glyph), (byGlyph.get(norm(it.glyph)) ?? new Set()).add(it.code));
+    }
+    if (id !== 'startup') assert.equal(seen.size, packSize(id), id + ': every line is reachable and none is listed twice');
+  }
+  assert.ok(total > 250, 'hand-written lines: ' + total);
+  for (const [c, g] of byCode) assert.equal(g.size, 1, c + ' has two glyphs: ' + [...g]);
+  for (const [g, c] of byGlyph) assert.equal(c.size, 1, g + ' has two shortcodes: ' + [...c]);
+});
+
+test('packs: monday only on a Monday, friday only on a Friday, xmas only around Christmas, mix first', () => {
   assert.equal(packIds(WED)[0], 'mix');
+  assert.ok(!packIds(new Date(2026, 5, 9, 10).getTime()).includes('monday') === true);
+  assert.ok(packIds(new Date(2026, 5, 8, 10).getTime()).includes('monday'), 'June 8 2026 is a Monday');
   assert.ok(!packIds(WED).includes('friday') && !packIds(WED).includes('xmas'));
   assert.ok(packIds(FRI_DEC).includes('friday') && packIds(FRI_DEC).includes('xmas'));
   // the contextual ones lead the mix on their day
@@ -67,7 +91,8 @@ test('parseEmoji: :code:, code or the glyph; anything else is refused', () => {
   assert.equal(parseEmoji(':rocket:'), 'rocket');
   assert.equal(parseEmoji('Rocket'), 'rocket');
   assert.equal(parseEmoji('🚀'), 'rocket');
-  assert.equal(parseEmoji('🛠'), 'hammer_and_wrench', 'with or without the variation selector');
+  assert.equal(parseEmoji('⛰'), 'mountain', 'with or without the variation selector');
+  assert.equal(parseEmoji('⛰' + String.fromCharCode(0xfe0f)), 'mountain');
   assert.equal(parseEmoji('two words'), null);
   assert.equal(parseEmoji('😀'), null);
   assert.equal(glyphFor('rocket'), '🚀');
@@ -384,7 +409,7 @@ test('page keys: r shows others and remembers the roll, c clears, Slack off flas
   const off = ctxOf(view({ enabled: false }));
   const o = reduceDash(press(initialUi(), 'Y', off).ui, { t: 'enter' }, off, WED);
   assert.equal(o.action, null);
-  assert.match(o.ui.flash!, /Slack is off/);
+  assert.match(o.ui.flash!, /Slack is off: press E/);
 });
 
 test('page keys: e opens a prompt; ":code: words" picks the emoji, plain words get the balloon, too long or empty is refused, the duration travels', () => {
@@ -420,7 +445,7 @@ test('page: what is set now, the snooze, the packs, the suggestions, the duratio
   assert.match(body, /\[1h\]/);
   assert.match(body, /enter set/);
   const off = layoutFrame(inp(ctxOf(view({ enabled: false }))), ui, { cols: 120, rows: 28 }, false).lines.join('\n');
-  assert.match(off, /Slack is off/);
+  assert.match(off, /setup ✗ Slack on \(E\)/);
   assert.match(off, /nothing set from here/);
   const pane = statusPane({ at: 0, pack: 0, dur: 0, roll: 0 }, view(), 80, 20, (_c, s) => s, WED);
   assert.equal(pane.lines.length, 20);
@@ -437,4 +462,116 @@ test('mouse: in the page a click selects a line, a second one sets it, the wheel
   const go = reduceMouse(sel.ui, { t: 'mouse', kind: 'press', x: open.geo.detailX! + 3, y: row(2) }, ctxOf(), open.geo, WED);
   assert.equal((go.action as { op: string }).op, 'set');
   assert.equal(reduceMouse(ui, { t: 'mouse', kind: 'wheel-down', x: open.geo.detailX! + 3, y: row(0) }, ctxOf(), open.geo, WED).ui.status!.at, 1);
+});
+
+/* ---------- setup from the dashboard ---------- */
+
+const TOKEN = 'xoxp-1234-secret-abcdef';
+
+test('storeToken: the injected writer gets it, a failure is a sentence without the token, and the real Keychain is never written under test', () => {
+  const got: string[] = [];
+  assert.deepEqual(storeToken(TOKEN, (x) => { got.push(x); }), { ok: true });
+  assert.deepEqual(got, [TOKEN]);
+  const bad = storeToken(TOKEN, () => { throw new Error('security add-generic-password -w ' + TOKEN + ' failed'); });
+  assert.deepEqual(bad, { ok: false, error: 'could not write to the Keychain' });
+  assert.ok(!JSON.stringify(bad).includes('secret'));
+  assert.equal(storeToken(TOKEN).ok, false, 'no writer given under node --test: nothing is written');
+});
+
+test('saveToken: only a working user token is kept; the answer never holds it', async () => {
+  const stored: string[] = [];
+  const store = (x: string) => { stored.push(x); return { ok: true as const }; };
+  const good = fakeFetch([{ body: { ok: true, user: 'henri', team: 'Lokki' } }]);
+  const r = await saveToken('  ' + TOKEN + ' \n', { makeClient: (x) => new SlackClient(x, good.f), store });
+  assert.equal(r.ok, true);
+  assert.match(r.message, /connected as henri in Lokki/);
+  assert.deepEqual(stored, [TOKEN], 'trimmed');
+  assert.equal(good.calls[0].headers.Authorization, 'Bearer ' + TOKEN);
+  assert.ok(!r.message.includes('secret'));
+  // not a user token: no call at all
+  const net = fakeFetch([]);
+  const bot = await saveToken('xoxb-bot-token', { makeClient: (x) => new SlackClient(x, net.f), store });
+  assert.equal(bot.ok, false);
+  assert.match(bot.message, /xoxp-/);
+  assert.equal(net.calls.length, 0);
+  // Slack refuses it: nothing replaces the stored token
+  const refused = fakeFetch([{ body: { ok: false, error: 'invalid_auth' } }]);
+  const nope = await saveToken(TOKEN, { makeClient: (x) => new SlackClient(x, refused.f), store });
+  assert.equal(nope.ok, false);
+  assert.deepEqual(stored, [TOKEN], 'still only the first one');
+  assert.ok(!nope.message.includes('secret'));
+  // the Keychain refuses it
+  const ok2 = fakeFetch([{ body: { ok: true, user: 'u', team: 't' } }]);
+  const kc = await saveToken(TOKEN, { makeClient: (x) => new SlackClient(x, ok2.f), store: () => ({ ok: false, error: 'could not write to the Keychain' }) });
+  assert.deepEqual(kc, { ok: false, message: 'could not write to the Keychain' });
+});
+
+test('verifyConnection: who you are, and a missing scope is said', async () => {
+  const ok = fakeFetch([{ body: { ok: true, user: 'henri', team: 'Lokki' } }, { body: { ok: true, profile: { status_text: '' } } }]);
+  assert.deepEqual(await verifyConnection({ client: new SlackClient('xoxp-t', ok.f) }), { ok: true, message: 'Slack connected as henri in Lokki' });
+  const noScope = fakeFetch([{ body: { ok: true, user: 'henri', team: 'Lokki' } }, { body: { ok: false, error: 'missing_scope', needed: 'users.profile:read' } }]);
+  const r = await verifyConnection({ client: new SlackClient('xoxp-t', noScope.f) });
+  assert.equal(r.ok, false);
+  assert.match(r.message, /connected as henri in Lokki, but .*users\.profile:read/);
+  assert.equal((await verifyConnection({})).ok, false, 'no token under test');
+});
+
+test('page: opening it asks the runner to look for the token', () => {
+  assert.deepEqual(press(initialUi(), 'Y', ctxOf()).action, { t: 'slack', op: 'check' });
+});
+
+test('page: E turns Slack on after a y/N question, and off at once; the question names what it allows', () => {
+  const off = ctxOf(view({ enabled: false }));
+  const open = press(initialUi(), 'Y', off).ui;
+  const ask = press(open, 'E', off);
+  assert.equal(ask.action, null);
+  assert.match(ask.ui.confirm!.text, /turn ON slack\.enabled\?.*Slack status/);
+  assert.deepEqual(ask.ui.confirm!.action, { t: 'setting', id: 'slack.enabled', value: true });
+  assert.deepEqual(press(ask.ui, 'y', off).action, { t: 'setting', id: 'slack.enabled', value: true }, 'y confirms');
+  assert.equal(press(ask.ui, 'n', off).action, null, 'anything but y drops it');
+  const on = ctxOf();
+  assert.deepEqual(press(press(initialUi(), 'Y', on).ui, 'E', on).action, { t: 'setting', id: 'slack.enabled', value: false });
+});
+
+test('page: p opens a token prompt; a wrong paste is refused without echoing it, a good one goes out once and the prompt closes; v checks', () => {
+  const ctx = ctxOf(view({ token: 'no' }));
+  const open = press(initialUi(), 'Y', ctx).ui;
+  const prompt = press(open, 'p', ctx).ui;
+  assert.equal(prompt.prompt?.kind, 'slacktoken');
+  const type = (ui: typeof prompt, s: string) => [...s].reduce((u, ch) => reduceDash(u, { t: 'char', ch }, ctx, WED).ui, ui);
+  const bad = reduceDash(type(prompt, 'xoxb-not-mine-secret'), { t: 'enter' }, ctx, WED);
+  assert.equal(bad.action, null);
+  assert.match(bad.ui.flash!, /user token starts with xoxp-/);
+  assert.ok(!JSON.stringify(bad.ui.flash).includes('secret'), 'the refusal does not repeat what was typed');
+  assert.equal(bad.ui.prompt?.kind, 'slacktoken', 'still open to try again');
+  const good = reduceDash(type(prompt, TOKEN), { t: 'enter' }, ctx, WED);
+  assert.deepEqual(good.action, { t: 'slack', op: 'token', token: TOKEN });
+  assert.equal(good.ui.prompt, null);
+  assert.ok(!JSON.stringify(good.ui).includes('secret'), 'the token is not kept in the screen state');
+  assert.match(reduceDash(prompt, { t: 'enter' }, ctx, WED).ui.flash!, /nothing stored/);
+  assert.equal(reduceDash(type(prompt, TOKEN), { t: 'esc' }, ctx, WED).ui.prompt, null);
+  assert.deepEqual(press(open, 'v', ctx).action, { t: 'slack', op: 'verify' });
+});
+
+test('page: setting a status says what is missing first: Slack off, then no token', () => {
+  const noToken = ctxOf(view({ token: 'no' }));
+  const a = reduceDash(press(initialUi(), 'Y', noToken).ui, { t: 'enter' }, noToken, WED);
+  assert.equal(a.action, null);
+  assert.match(a.ui.flash!, /press p to paste/);
+  const unknown = ctxOf(view({ token: 'unknown' }));
+  assert.equal((reduceDash(press(initialUi(), 'Y', unknown).ui, { t: 'enter' }, unknown, WED).action as { op: string }).op, 'set', 'token unknown yet: let the call decide');
+});
+
+test('page: the token prompt draws dots and a count, never the token; the setup line follows what is missing', () => {
+  const ctx = ctxOf(view({ token: 'no' }));
+  const ui = { ...initialUi(), status: { at: 0, pack: 0, dur: 0, roll: 0 }, prompt: { kind: 'slacktoken' as const, id: 'slacktoken', label: 'token', buf: TOKEN } };
+  const f = layoutFrame(inp(ctx), ui, { cols: 120, rows: 28 }, false);
+  const last = f.lines[f.lines.length - 1];
+  assert.match(last, /token •{15,} \(23 characters\)/);
+  assert.ok(!f.lines.join('\n').includes('secret') && !f.lines.join('\n').includes('xoxp-1234'));
+  const pane = (v: SlackView) => layoutFrame(inp(ctxOf(v)), { ...initialUi(), status: { at: 0, pack: 0, dur: 0, roll: 0 } }, { cols: 130, rows: 28 }, false).lines.join('\n');
+  assert.match(pane(view({ enabled: false, token: 'no' })), /setup ✗ Slack on \(E\) {3}✗ token \(p paste\)/);
+  assert.match(pane(view({ enabled: true, token: 'no' })), /setup ✓ Slack on \(E\) {3}✗ token/);
+  assert.doesNotMatch(pane(view({ enabled: true, token: 'yes' })), /setup/);
+  assert.doesNotMatch(pane(view({ enabled: true })), /setup/, 'token not looked at yet: no nagging');
 });

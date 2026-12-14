@@ -198,7 +198,7 @@ export interface Toast { id: string; kind: string; title: string; body: string; 
 
 /** `id` of a 'setting' prompt is the setting's id. */
 export interface Prompt {
-  kind: Exclude<WriteKind, 'draft'> | 'rename' | 'setting' | 'reply' | 'link' | 'unlink' | 'status'; id: string; label: string; buf: string;
+  kind: Exclude<WriteKind, 'draft'> | 'rename' | 'setting' | 'reply' | 'link' | 'unlink' | 'status' | 'slacktoken'; id: string; label: string; buf: string;
   /** The rename prompt is waiting for Haiku's suggestion (buf is empty meanwhile; typing, esc or the answer ends the wait). */
   busy?: boolean;
 }
@@ -281,6 +281,10 @@ export type Action =
   | { t: 'slack'; op: 'say'; code: string; text: string; dur: number }
   | { t: 'slack'; op: 'clear' }
   | { t: 'slack'; op: 'roll'; roll: number }
+  /** Setup from the page: look for a stored token, check the connection, store the token typed at the masked prompt (checked first; never shown, never logged). */
+  | { t: 'slack'; op: 'check' }
+  | { t: 'slack'; op: 'verify' }
+  | { t: 'slack'; op: 'token'; token: string }
   | { t: 'tidy-close'; ttys: string[] }
   | null;
 
@@ -1140,6 +1144,13 @@ function promptKey(ui: UiState, p: Prompt, key: Key): Reduced {
         // a refused value keeps the prompt open and says why on its line
         if (!d || !v || !v.ok) return { ui: { ...ui, flash: v && !v.ok ? v.error : 'unknown setting' }, action: null };
         return { ui: { ...ui, prompt: null, flash: null }, action: { t: 'setting', id: d.id, value: v.value } };
+      }
+      if (p.kind === 'slacktoken') {
+        const tok = p.buf.trim();
+        if (!tok) return { ui: { ...ui, prompt: null, flash: 'nothing stored' }, action: null };
+        // the buffer is never echoed back, not even in the refusal
+        if (!tok.startsWith('xoxp-')) return { ui: { ...ui, flash: 'a user token starts with xoxp- (OAuth & Permissions, User OAuth Token)' }, action: null };
+        return { ui: { ...ui, prompt: null, flash: 'checking the token …' }, action: { t: 'slack', op: 'token', token: tok } };
       }
       if (p.kind === 'status') {
         // ":rocket: text" picks the emoji, plain words get the speech balloon

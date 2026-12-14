@@ -24,6 +24,24 @@ function realKeychain(): string | null {
   }
 }
 
+export type StoreResult = { ok: true } | { ok: false; error: string };
+
+function realStore(token: string): void {
+  // the token travels as an argument of `security`: visible to `ps` on this machine for a moment. The error text of a failed call carries the command line, so it is never passed on.
+  execFileSync('security', ['add-generic-password', '-U', '-a', KEYCHAIN_ACCOUNT, '-s', KEYCHAIN_SERVICE, '-w', token], { timeout: 5000, stdio: 'ignore' });
+}
+
+/** Writes the token to the Keychain (an existing entry is replaced). Never throws; no message ever holds the token. Under node --test the real Keychain is never written. */
+export function storeToken(token: string, store: ((t: string) => void) | undefined = process.env.NODE_TEST_CONTEXT ? undefined : realStore): StoreResult {
+  if (!store) return { ok: false, error: 'the Keychain is not written under test' };
+  try {
+    store(token);
+    return { ok: true };
+  } catch {
+    return { ok: false, error: 'could not write to the Keychain' };
+  }
+}
+
 /** Pure given its deps: the token, or why there is none. */
 export function readToken(deps: TokenDeps = {}): TokenResult {
   const env = deps.env ?? process.env;

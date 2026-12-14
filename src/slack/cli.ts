@@ -180,6 +180,8 @@ export async function runSlack(args: string[], io: { log: (s: string) => void; e
   io.log('     ' + KEYCHAIN_COMMAND);
   io.log('');
   io.log('4. Set "slack": { "enabled": true } in config.json, then run sb slack setup again to check it.');
+  io.log('');
+  io.log('Or do steps 3 and 4 inside sb dash: Y opens the status page, p pastes the token (checked, then kept in the Keychain), E turns Slack on, v checks the connection.');
   return 0;
 }
 

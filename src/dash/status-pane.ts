@@ -14,6 +14,8 @@ export interface SlackView {
   current: { text: string; code: string; until: number | null } | null;
   /** The Slack snooze started with quiet mode, while it lasts. */
   dnd: number | null;
+  /** Is a token stored? Read when the page opens (the Keychain is not asked at every refresh): unknown until then. */
+  token?: 'yes' | 'no' | 'unknown';
 }
 
 /** The page's own state: the suggestion under the cursor, the pack (an index of packIds), the duration (an index of STATUS_DURATIONS), the roll. */
@@ -34,8 +36,11 @@ export function statusPane(st: StatusUi, v: SlackView | undefined, w: number, h:
   const lines: string[] = [' ' + c('1', 'slack status') + c('90', clipW('  suggestions for today; enter sets one, 1-9 sets that one at once', Math.max(4, tw - 14)))];
   const cur = v?.current ?? null;
   lines.push(' ' + (cur ? c('1;32', clipW(glyphFor(cur.code) + ' ' + cur.text + (cur.until ? '  (until ' + hhmm(cur.until) + ')' : ''), tw - 1)) : c('90', 'nothing set from here')) + (v?.dnd && v.dnd > now ? c('35', '  · notifications snoozed until ' + hhmm(v.dnd)) : ''));
-  if (v && !v.enabled) lines.push(' ' + c('33', clipW('Slack is off: set "slack": { "enabled": true } in config.json (sb slack setup shows how to get a token)', tw - 1)));
-  else lines.push('');
+  // setup: what is missing, and the key that fixes it
+  if (v && (!v.enabled || v.token === 'no')) {
+    const mark = (ok: boolean) => (ok ? c('32', '✓') : c('31', '✗'));
+    lines.push(' ' + c('33', 'setup ') + mark(v.enabled) + ' Slack on (E)   ' + mark(v.token === 'yes') + ' token (p paste)   ' + c('90', 'v check'));
+  } else lines.push('');
   const ids = packIds(now);
   const pi = Math.max(0, Math.min(st.pack, ids.length - 1));
   // the pack names, clipped to the pane (the cursor's pack always shows: the row scrolls to it)
@@ -55,6 +60,6 @@ export function statusPane(st: StatusUi, v: SlackView | undefined, w: number, h:
   lines.push('');
   lines.push(' ' + c('90', 'for ') + STATUS_DURATIONS.map((x, i) => (i === st.dur ? c('1;36', '[' + x.label + ']') : c('90', ' ' + x.label + ' '))).join(''));
   while (lines.length < h - 1) lines.push('');
-  lines.push(' ' + c('90', clipW('↑↓ choose · ←→ pack · enter set · t / − duration · r others · c clear · e write one · esc', tw)));
+  lines.push(' ' + c('90', clipW('↑↓ choose · ←→ pack · enter set · t duration · r others · c clear · e write · E on/off · p token · v check · esc', tw)));
   return { lines: lines.slice(0, h), entries: entries.filter((e) => e.y < h) };
 }

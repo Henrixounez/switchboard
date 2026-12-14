@@ -6,8 +6,11 @@ import type { DashCtx, Key, Reduced, UiState } from './keys.ts';
 
 /** Y anywhere: the page, on the first pack, with the roll Slack's numbering (sb status <n>) uses. */
 export function openStatus(ui: UiState, ctx: DashCtx): Reduced {
-  return { ui: { ...ui, status: { at: 0, pack: 0, dur: 0, roll: ctx.slack?.roll ?? 0 }, toast: null, flash: null }, action: null };
+  // opening the page also looks for a stored token (the runner asks the Keychain once, here)
+  return { ui: { ...ui, status: { at: 0, pack: 0, dur: 0, roll: ctx.slack?.roll ?? 0 }, toast: null, flash: null }, action: { t: 'slack', op: 'check' } };
 }
+
+const ENABLE_ASK = 'turn ON slack.enabled? switchboard may then change your Slack status and snooze your Slack notifications (needs the token from sb slack setup)';
 
 export function statusKey(ui: UiState, st: StatusUi, key: Key, ctx: DashCtx, now: number): Reduced {
   const items = statusItems(st, now);
@@ -19,12 +22,19 @@ export function statusKey(ui: UiState, st: StatusUi, key: Key, ctx: DashCtx, now
   const set = (i: number): Reduced => {
     const it = items[i];
     if (!it) return { ui, action: null };
-    if (ctx.slack && !ctx.slack.enabled) return { ui: { ...ui, flash: 'Slack is off: set "slack": { "enabled": true } in config.json' }, action: null };
+    if (ctx.slack && !ctx.slack.enabled) return { ui: { ...ui, flash: 'Slack is off: press E to turn it on' }, action: null };
+    if (ctx.slack?.token === 'no') return { ui: { ...ui, flash: 'no Slack token yet: press p to paste it' }, action: null };
     const until = endsAt(STATUS_DURATIONS[st.dur].minutes, it.minutes, now);
     return { ui: { ...ui, flash: 'setting ' + it.glyph + ' …', status: { ...st, at: i } }, action: { t: 'slack', op: 'set', code: it.code, text: it.text, until } };
   };
   const clear: Reduced = { ui: { ...ui, flash: 'clearing the status …' }, action: { t: 'slack', op: 'clear' } };
   const reroll = (): Reduced => ({ ui: { ...ui, flash: null, status: { ...st, roll: st.roll + 1, at: 0 } }, action: { t: 'slack', op: 'roll', roll: st.roll + 1 } });
+  // E: Slack on (asks y/N, like the settings screen) or off; p: the token, typed at a masked prompt; v: check the connection
+  const toggle: Reduced = ctx.slack?.enabled
+    ? { ui: { ...ui, flash: null }, action: { t: 'setting', id: 'slack.enabled', value: false } }
+    : { ui: { ...ui, flash: null, confirm: { text: ENABLE_ASK, action: { t: 'setting', id: 'slack.enabled', value: true } } }, action: null };
+  const token: Reduced = { ui: { ...ui, flash: null, prompt: { kind: 'slacktoken', id: 'slacktoken', label: 'token', buf: '' } }, action: null };
+  const verify: Reduced = { ui: { ...ui, flash: 'checking the connection …' }, action: { t: 'slack', op: 'verify' } };
   const write: Reduced = { ui: { ...ui, flash: null, prompt: { kind: 'status', id: 'status', label: 'status', buf: '' } }, action: null };
   switch (key.t) {
     case 'cancel': return { ui, action: { t: 'quit' } };
@@ -48,6 +58,9 @@ export function statusKey(ui: UiState, st: StatusUi, key: Key, ctx: DashCtx, now
       if (ch === 'r') return reroll();
       if (ch === 'c') return clear;
       if (ch === 'e') return write;
+      if (ch === 'E') return toggle;
+      if (ch === 'p') return token;
+      if (ch === 'v') return verify;
       if (ch === ' ') return set(st.at);
       if (ch === 'q') return { ui, action: { t: 'quit' } };
       return { ui, action: null };
