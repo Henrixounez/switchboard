@@ -371,7 +371,7 @@ export function slackMenu(cfg: Parameters<typeof slackConfig>[0], now: number): 
   const cur = currentStatus(st, now);
   return {
     current: cur ? glyphFor(cur.code) + ' ' + cur.text : null,
-    items: suggest('mix', now, rollFor(st, dayKey(now)), freshItems(st)).slice(0, 6).map((it, i) => ({ n: i + 1, glyph: it.glyph, text: it.text })),
+    items: suggest('mix', now, rollFor(st, dayKey(now)), freshItems(st, slackConfig(cfg).language), slackConfig(cfg).language).slice(0, 6).map((it, i) => ({ n: i + 1, glyph: it.glyph, text: it.text })),
   };
 }
 

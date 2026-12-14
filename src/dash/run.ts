@@ -238,7 +238,7 @@ export class Collector {
   /** The Slack status page's data: slack.json and the config, read each time (a small file). */
   slackView(now: number = Date.now()): SlackView {
     const st = readSlackState();
-    return { enabled: slackConfig(this.cfg).enabled, roll: rollFor(st, dayKey(now)), current: currentStatus(st, now), dnd: st.dnd && st.dnd.until > now ? st.dnd.until : null, token: this.slackToken, fresh: freshItems(st) };
+    return { enabled: slackConfig(this.cfg).enabled, roll: rollFor(st, dayKey(now)), current: currentStatus(st, now), dnd: st.dnd && st.dnd.until > now ? st.dnd.until : null, token: this.slackToken, fresh: freshItems(st, slackConfig(this.cfg).language), language: slackConfig(this.cfg).language };
   }
 
   /** Is a Slack token stored? Asked of the Keychain when the Y page opens or a token was stored, not at every refresh. */
@@ -1160,7 +1160,7 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
       }
       if (a.op === 'fresh') {
         // one model call beside the screen; the new lines show on the "fresh" pack, which the page switches to
-        void generateFresh(a.pack === FRESH_PACK ? 'mix' : a.pack).then((r) => {
+        void generateFresh(a.pack === FRESH_PACK ? 'mix' : a.pack, { lang: slackConfig(col.cfg).language }).then((r) => {
           ui = { ...ui, flash: r.message };
           if (r.ok && ui.status) ui = { ...ui, status: { ...ui.status, pack: Math.max(0, packIds(Date.now()).indexOf(FRESH_PACK)), at: 0 } };
           if (!finished) draw();

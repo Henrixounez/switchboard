@@ -74,6 +74,7 @@ export const SETTINGS: SettingDef[] = [
     confirm: 'turn ON slack.enabled? switchboard may then change your Slack status and snooze your Slack notifications (needs the token from sb slack setup)',
   }),
   def('slack.dnd', 'bool', DEFAULT_SLACK.dnd, 'quiet mode also snoozes your Slack notifications (and ends that snooze when it goes off)'),
+  def('slack.language', 'enum', DEFAULT_SLACK.language, 'language of the Slack status suggestions: en or fr', { options: ['en', 'fr'], note: 'sb status --lang overrides it for one call; L on the dashboard\'s Y page switches it; fresh batches from Haiku follow it too' }),
   def('slack.dndMinutes', 'int', DEFAULT_SLACK.dndMinutes, 'how long the Slack snooze that goes with quiet mode lasts, in minutes', { min: 1, max: 1440 }),
   def('channel.enabled', 'bool', true, 'start claude with the switchboard channel (allow / deny and briefs from the dashboard)', { section: 'Channel', note: 'off while an admin has not enabled channels: claude starts as plain claude (sessions already running keep theirs). Same as sb channel off / on' }),
   def('notifications.backend', 'enum', DEFAULT_CONFIG.notifications.backend, 'what posts the banners', { options: ['auto', 'alerter', 'terminal-notifier', 'osascript'], section: 'Notifications', note: 'auto = alerter (action buttons: brew install vjeantet/tap/alerter) when installed, else terminal-notifier, else osascript' }),

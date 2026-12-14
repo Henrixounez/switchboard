@@ -90,15 +90,17 @@ export interface SlackConfig {
   dnd: boolean;
   /** How long the Slack snooze that goes with quiet mode lasts, in minutes. */
   dndMinutes: number;
+  /** The language of the status suggestions: English (default) or French. sb status --lang overrides it, L on the dashboard's Y page switches it. */
+  language: 'en' | 'fr';
 }
 
-export const DEFAULT_SLACK: SlackConfig = { enabled: false, dnd: true, dndMinutes: 120 };
+export const DEFAULT_SLACK: SlackConfig = { enabled: false, dnd: true, dndMinutes: 120, language: 'en' };
 
 /** The Slack settings in effect: a wrong type falls back to the default. */
 export function slackConfig(cfg: { slack?: Partial<SlackConfig> } | undefined): SlackConfig {
   const s = cfg?.slack;
   const minutes = typeof s?.dndMinutes === 'number' && Number.isFinite(s.dndMinutes) && s.dndMinutes >= 1 ? Math.min(Math.round(s.dndMinutes), 1440) : DEFAULT_SLACK.dndMinutes;
-  return { enabled: s?.enabled === true, dnd: typeof s?.dnd === 'boolean' ? s.dnd : DEFAULT_SLACK.dnd, dndMinutes: minutes };
+  return { enabled: s?.enabled === true, dnd: typeof s?.dnd === 'boolean' ? s.dnd : DEFAULT_SLACK.dnd, dndMinutes: minutes, language: s?.language === 'fr' ? 'fr' : 'en' };
 }
 
 export interface CaffeinateConfig {

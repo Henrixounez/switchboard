@@ -3,13 +3,13 @@ import { loadConfig, slackConfig, type Config } from '../config.ts';
 import { parseDuration } from '../caffeinate/state.ts';
 import { SlackClient, errorText } from './api.ts';
 import { clearStatus, clientOrError, endsAt, hhmm, setStatus, SLACK_OFF, type SlackDeps } from './actions.ts';
-import { STATUS_MAX, dayKey, glyphFor, packIds, packLabel, parseEmoji, suggest, type StatusItem } from './packs.ts';
+import { STATUS_MAX, dayKey, glyphFor, isLanguage, packIds, packLabel, parseEmoji, suggest, type Language, type StatusItem } from './packs.ts';
 import { currentStatus, freshItems, readSlackState, rollFor, updateSlackState } from './state.ts';
 import { FRESH_COUNT, generateFresh } from './fresh.ts';
 import type { RunClaude } from '../summary.ts';
 import { KEYCHAIN_COMMAND, readToken } from './token.ts';
 
-export const STATUS_HELP = `  sb status [--pack mix|startup|focus|meeting|food|away|ship|monday|friday|xmas]   today's Slack status suggestions, numbered (offline)
+export const STATUS_HELP = `  sb status [--pack mix|startup|focus|meeting|food|away|ship|monday|friday|xmas] [--lang en|fr]   today's Slack status suggestions, numbered (offline); --lang picks English or French for this call (slack.language is the default)
   sb status <n> [--for 90m | --until 17:30 | --forever] [--pack P]   set suggestion n (default end: its own, else 19:00)
   sb status set "text" [--emoji :rocket:] [--for 2h]   your own words (100 characters at most)
   sb status random [--pack P] | more | clear   a surprise, other suggestions, or no status; --dry-run shows without writing
@@ -51,7 +51,7 @@ function flagValue(args: string[], name: string): string | null | undefined {
 function positional(args: string[]): string[] {
   const out: string[] = [];
   for (let i = 0; i < args.length; i++) {
-    if (['--pack', '--for', '--until', '--emoji'].includes(args[i])) { i++; continue; }
+    if (['--pack', '--for', '--until', '--emoji', '--lang'].includes(args[i])) { i++; continue; }
     if (args[i].startsWith('--')) continue;
     out.push(args[i]);
   }
@@ -89,15 +89,15 @@ function line(i: number, it: StatusItem): string {
   return String(i + 1).padStart(2) + '  ' + it.glyph + ' ' + it.text + (it.minutes ? '  (' + (it.minutes >= 60 ? it.minutes / 60 + 'h' : it.minutes + 'm') + ')' : '');
 }
 
-function show(io: StatusIo, pack: string): void {
+function show(io: StatusIo, pack: string, lang: Language): void {
   const now = io.now();
   const st = readSlackState();
   const cur = currentStatus(st, now);
   io.log('status: ' + (cur ? glyphFor(cur.code) + ' ' + cur.text + (cur.until ? ' (until ' + hhmm(cur.until) + ')' : '') : 'none set from here'));
-  const list = suggest(pack, now, rollFor(st, dayKey(now)), freshItems(st));
+  const list = suggest(pack, now, rollFor(st, dayKey(now)), freshItems(st, lang), lang);
   list.forEach((it, i) => io.log(line(i, it)));
   if (!list.length) io.log(pack === 'fresh' ? 'no fresh lines yet: sb status fresh asks Haiku for a batch (one model call)' : 'nothing in that pack');
-  io.log('packs: ' + packIds(now).map((p) => (p === pack ? '[' + packLabel(p) + ']' : packLabel(p))).join(' ') + '   sb status <n> to set, more for others');
+  io.log('packs: ' + packIds(now).map((p) => (p === pack ? '[' + packLabel(p) + ']' : packLabel(p))).join(' ') + '   sb status <n> to set, more for others   language: ' + lang + ' (--lang en|fr)');
   if (!slackConfig(io.cfg).enabled) io.log('(Slack is off: set "slack": { "enabled": true } in config.json to set these)');
 }
 
@@ -106,6 +106,9 @@ export async function runStatus(args: string[], io: StatusIo): Promise<number> {
   const packArg = flagValue(args, '--pack');
   const pack = packArg ?? 'mix';
   if (packArg === null || (packArg && !packIds(now).includes(packArg))) { io.err('unknown pack "' + (packArg ?? '') + '": ' + packIds(now).join(', ')); return 2; }
+  const langArg = flagValue(args, '--lang');
+  if (langArg === null || (langArg !== undefined && !isLanguage(langArg))) { io.err('--lang takes en or fr'); return 2; }
+  const lang: Language = langArg ?? slackConfig(io.cfg).language;
   const dry = args.includes('--dry-run');
   const [sub, ...rest] = positional(args);
   const apply = async (item: { text: string; code: string }, until: number | null): Promise<number> => {
@@ -115,11 +118,11 @@ export async function runStatus(args: string[], io: StatusIo): Promise<number> {
     return r.ok ? 0 : 1;
   };
 
-  if (sub === undefined) { show(io, pack); return 0; }
+  if (sub === undefined) { show(io, pack, lang); return 0; }
 
   if (/^\d+$/.test(sub)) {
     const st0 = readSlackState();
-    const list = suggest(pack, now, rollFor(st0, dayKey(now)), freshItems(st0));
+    const list = suggest(pack, now, rollFor(st0, dayKey(now)), freshItems(st0, lang), lang);
     const item = list[Number(sub) - 1];
     if (!item) { io.err('no suggestion ' + sub + ' (1 to ' + list.length + ')'); return 2; }
     const until = endFromFlags(args, item, now, io.err);
@@ -130,14 +133,14 @@ export async function runStatus(args: string[], io: StatusIo): Promise<number> {
     case 'more': {
       const day = dayKey(now);
       updateSlackState((s) => ({ ...s, rollDay: day, roll: rollFor(s, day) + 1 }));
-      show(io, pack);
+      show(io, pack, lang);
       return 0;
     }
     case 'fresh': {
       const nArg = flagValue(args, '--n');
       const n = nArg === undefined ? FRESH_COUNT : Number(nArg);
       if (!Number.isFinite(n) || n < 1) { io.err('--n takes a count, like 12'); return 2; }
-      const r = await generateFresh(pack, { n, run: io.run, now: io.now });
+      const r = await generateFresh(pack, { n, run: io.run, now: io.now, lang });
       if (!r.ok) { io.err(r.message); return 1; }
       io.log(r.message);
       for (const it of r.items) io.log('  ' + it.glyph + ' ' + it.text);
@@ -146,7 +149,7 @@ export async function runStatus(args: string[], io: StatusIo): Promise<number> {
     }
     case 'random': {
       const st1 = readSlackState();
-      const list = suggest(pack, now, Math.floor(Math.random() * 1e6), freshItems(st1));
+      const list = suggest(pack, now, Math.floor(Math.random() * 1e6), freshItems(st1, lang), lang);
       if (!list.length) { io.err('nothing to pick from in that pack: sb status fresh asks Haiku for lines'); return 1; }
       const item = list[Math.floor(Math.random() * list.length)];
       const until = endFromFlags(args, item, now, io.err);

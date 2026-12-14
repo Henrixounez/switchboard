@@ -4,6 +4,8 @@
  * The register: deadpan corporate buzzwords, short, often applied to a mundane human activity ("Executing a midday nutrition pivot").
  */
 
+import { FR_ROWS, frenchCore } from './packs.fr.ts';
+
 export interface StatusItem {
   /** Slack emoji shortcode, without the colons ("rocket"). */
   code: string;
@@ -17,6 +19,11 @@ export interface StatusItem {
 }
 
 export const STATUS_MAX = 100;
+
+/** The language of the lines on offer: slack.language in config.json, --lang on sb status, L on the Y page. */
+export type Language = 'en' | 'fr';
+export const LANGUAGES: readonly Language[] = ['en', 'fr'];
+export const isLanguage = (x: unknown): x is Language => x === 'en' || x === 'fr';
 
 /** Every emoji the packs use, shortcode to glyph: the one place a pair is written, so a line can never carry a mismatched emoji. */
 const E: Record<string, string> = {
@@ -612,9 +619,20 @@ const PACKS: Pack[] = [
   { id: 'xmas', label: 'xmas', items: XMAS, when: (d) => between(d, 11, 1, 0, 6) },
 ];
 
+/** The same packs in French: same ids, labels and days, the lines from packs.fr.ts. */
+const PACKS_FR: Pack[] = PACKS.map((p) => {
+  const rows = FR_ROWS[p.id];
+  if (!rows) throw new Error('slack packs: no French lines for the pack "' + p.id + '"');
+  return { ...p, items: items(p.id, rows) };
+});
+
+function packsFor(lang: Language): Pack[] {
+  return lang === 'fr' ? PACKS_FR : PACKS;
+}
+
 /** How many lines every pack holds, the generator not counted. */
-export function packSize(id: string): number {
-  return PACKS.find((p) => p.id === id)?.items.length ?? 0;
+export function packSize(id: string, lang: Language = 'en'): number {
+  return packsFor(lang).find((p) => p.id === id)?.items.length ?? 0;
 }
 
 /** The pack of lines Haiku wrote on request (src/slack/fresh.ts): kept in slack.json, shown last. */
@@ -623,8 +641,8 @@ export const FRESH_PACK = 'fresh';
 /** Every shortcode the packs know: what the model may choose from, so a fresh line never carries an emoji Slack might not have. */
 export function knownCodes(): string[] { return Object.keys(E); }
 export function glyphOf(code: string): string | null { return E[code] ?? null; }
-/** Every hand-written line, lower-cased: what a fresh line must not repeat. */
-export function allLineTexts(): string[] { return PACKS.flatMap((p) => p.items.map((i) => i.text.toLowerCase())); }
+/** Every hand-written line of a language, lower-cased: what a fresh line must not repeat. */
+export function allLineTexts(lang: Language = 'en'): string[] { return packsFor(lang).flatMap((p) => p.items.map((i) => i.text.toLowerCase())); }
 
 /** Pure: the pack ids on offer on this day: "mix" first, the always-on packs, the ones that fit the day of the week or the time of year, "fresh" last. */
 export function packIds(now: number): string[] {
@@ -703,13 +721,14 @@ const pick = <T>(rnd: () => number, list: readonly T[]): T => list[Math.floor(rn
 /** Longest line the generator writes: short and punchy, like the hand-written ones. */
 export const GENERATED_MAX = 48;
 
-export function generateStartup(rnd: () => number): StatusItem {
+export function generateStartup(rnd: () => number, lang: Language = 'en'): StatusItem {
   for (let tries = 0; ; tries++) {
     // "Optimizing cross-functional synergies", "Driving stakeholder buy-in", "Disrupting my own bandwidth", "Hosting a strategic power nap"
     const shape = Math.floor(rnd() * 7);
     const code = shape <= 4 ? pick(rnd, EMOJI) : pick(rnd, HUMAN_EMOJI);
     const glyph = E[code];
-    const core = shape <= 1 ? pick(rnd, VERBS) + ' ' + pick(rnd, ADJECTIVES) + ' ' + pick(rnd, NOUNS)
+    const core = lang === 'fr' ? frenchCore(rnd, shape)
+      : shape <= 1 ? pick(rnd, VERBS) + ' ' + pick(rnd, ADJECTIVES) + ' ' + pick(rnd, NOUNS)
       : shape === 2 ? pick(rnd, VERBS) + ' ' + pick(rnd, NOUNS)
       : shape <= 4 ? pick(rnd, VERBS) + (shape === 3 ? ' my own ' : ' my ') + pick(rnd, PERSONAL)
       : pick(rnd, MUNDANE_VERBS) + ' ' + pick(rnd, MUNDANE);
@@ -738,22 +757,23 @@ export function dayKey(now: number): string {
  * Pure: the suggestions of a pack for a day. "mix" is a blend: two made-up startup lines, one from the pasted startup list, then
  * one from each of the other packs in turn (the contextual ones, friday and christmas, first). `roll` is the "show me others" counter.
  */
-export function suggest(pack: string, now: number, roll = 0, fresh: readonly StatusItem[] = []): StatusItem[] {
+export function suggest(pack: string, now: number, roll = 0, fresh: readonly StatusItem[] = [], lang: Language = 'en'): StatusItem[] {
   const rnd = rng(dayKey(now) + ':' + pack + ':' + roll);
   if (pack === FRESH_PACK) return shuffled(fresh, rnd).slice(0, 9);
   const ids = packIds(now);
   if (pack === 'mix') {
-    const out: StatusItem[] = [generateStartup(rnd), generateStartup(rnd), shuffled(STARTUP, rnd)[0]];
-    const others = PACKS.filter((p) => p.id !== 'startup' && ids.includes(p.id));
+    const all = packsFor(lang);
+    const out: StatusItem[] = [generateStartup(rnd, lang), generateStartup(rnd, lang), shuffled(all.find((p) => p.id === 'startup')!.items, rnd)[0]];
+    const others = all.filter((p) => p.id !== 'startup' && ids.includes(p.id));
     // a day with fresh lines in the drawer: one of them joins the mix
     if (fresh.length) out.push(shuffled(fresh, rnd)[0]);
     const first = others.filter((p) => p.when);
     for (const p of [...first, ...shuffled(others.filter((q) => !first.includes(q)), rnd)]) out.push(shuffled(p.items, rnd)[0]);
     return out.slice(0, 9);
   }
-  const p = PACKS.find((x) => x.id === pack);
+  const p = packsFor(lang).find((x) => x.id === pack);
   if (!p) return [];
-  if (pack === 'startup') return [generateStartup(rnd), generateStartup(rnd), generateStartup(rnd), ...shuffled(p.items, rnd).slice(0, 6)];
+  if (pack === 'startup') return [generateStartup(rnd, lang), generateStartup(rnd, lang), generateStartup(rnd, lang), ...shuffled(p.items, rnd).slice(0, 6)];
   return shuffled(p.items, rnd).slice(0, 9);
 }
 

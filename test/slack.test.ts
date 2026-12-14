@@ -246,8 +246,9 @@ test('token: the environment wins, then the Keychain; it must be a user token; t
 const on = (extra: Record<string, unknown> = {}) => resolveConfig({ slack: { enabled: true, ...extra } });
 
 test('config: slack is off by default, dnd on for 120 minutes, wrong types fall back', () => {
-  assert.deepEqual(slackConfig(resolveConfig({})), { enabled: false, dnd: true, dndMinutes: 120 });
-  assert.deepEqual(slackConfig({ slack: { enabled: 'yes', dnd: 'no', dndMinutes: -3 } as never }), { enabled: false, dnd: true, dndMinutes: 120 });
+  assert.deepEqual(slackConfig(resolveConfig({})), { enabled: false, dnd: true, dndMinutes: 120, language: 'en' });
+  assert.deepEqual(slackConfig({ slack: { enabled: 'yes', dnd: 'no', dndMinutes: -3, language: 'de' } as never }), { enabled: false, dnd: true, dndMinutes: 120, language: 'en' });
+  assert.equal(slackConfig({ slack: { enabled: true, language: 'fr' } }).language, 'fr');
   assert.equal(slackConfig({ slack: { enabled: true, dndMinutes: 45 } }).dndMinutes, 45);
   assert.equal(slackConfig({ slack: { enabled: true, dndMinutes: 99999 } }).dndMinutes, 1440);
 });

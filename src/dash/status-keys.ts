@@ -13,7 +13,8 @@ export function openStatus(ui: UiState, ctx: DashCtx): Reduced {
 const ENABLE_ASK = 'turn ON slack.enabled? switchboard may then change your Slack status and snooze your Slack notifications (needs the token from sb slack setup)';
 
 export function statusKey(ui: UiState, st: StatusUi, key: Key, ctx: DashCtx, now: number): Reduced {
-  const items = statusItems(st, now, ctx.slack?.fresh);
+  const lang = ctx.slack?.language ?? 'en';
+  const items = statusItems(st, now, ctx.slack?.fresh, lang);
   const put = (p: Partial<StatusUi>): Reduced => ({ ui: { ...ui, flash: null, status: { ...st, ...p } }, action: null });
   const move = (n: number) => put({ at: Math.max(0, Math.min(items.length - 1, n)) });
   const packs = packIds(now).length;
@@ -59,6 +60,8 @@ export function statusKey(ui: UiState, st: StatusUi, key: Key, ctx: DashCtx, now
       if (ch === 'c') return clear;
       if (ch === 'e') return write;
       if (ch === 'f') return { ui: { ...ui, flash: 'asking Haiku for a fresh batch …' }, action: { t: 'slack', op: 'fresh', pack: packIds(now)[Math.min(st.pack, packIds(now).length - 1)] } };
+      // L: the suggestions in the other language (slack.language, written to config.json like any setting)
+      if (ch === 'L') return { ui: { ...ui, flash: null, status: { ...st, at: 0 } }, action: { t: 'setting', id: 'slack.language', value: lang === 'fr' ? 'en' : 'fr' } };
       if (ch === 'E') return toggle;
       if (ch === 'p') return token;
       if (ch === 'v') return verify;
