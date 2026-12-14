@@ -2,7 +2,7 @@ import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { SlackClient, errorText, type Fetch } from '../src/slack/api.ts';
 import { clearStatus, endsAt, saveToken, setStatus, syncQuiet, verifyConnection, SLACK_OFF, STATUS_DURATIONS } from '../src/slack/actions.ts';
-import { GLYPHS, STATUS_MAX, dayKey, generateStartup, glyphFor, packIds, packSize, parseEmoji, rng, suggest } from '../src/slack/packs.ts';
+import { GENERATED_MAX, GLYPHS, STATUS_MAX, dayKey, generateStartup, glyphFor, packIds, packSize, parseEmoji, rng, suggest } from '../src/slack/packs.ts';
 import { readSlackState, rollFor, currentStatus } from '../src/slack/state.ts';
 import { readToken, storeToken } from '../src/slack/token.ts';
 import { runSlack, runStatus, untilToday, MANIFEST, type StatusIo } from '../src/slack/cli.ts';
@@ -77,22 +77,40 @@ test('packs: monday only on a Monday, friday only on a Friday, xmas only around 
   assert.ok(!suggest('mix', WED, 0).some((i) => i.pack === 'friday'));
 });
 
-test('generateStartup: startup-speak, deterministic per seed, with the bracket on some', () => {
-  const a = generateStartup(rng('x'));
-  assert.deepEqual(a, generateStartup(rng('x')));
+test('generateStartup: short corporate-speak, deterministic per seed, with a short honest bracket on some', () => {
+  assert.deepEqual(generateStartup(rng('x')), generateStartup(rng('x')));
   const texts = new Set<string>();
   let withBracket = 0;
-  for (let i = 0; i < 200; i++) { const t = generateStartup(rng('seed' + i)).text; texts.add(t); if (t.includes('(')) withBracket++; }
-  assert.ok(texts.size > 150, 'plenty of variety');
-  assert.ok(withBracket > 80 && withBracket < 190, 'about two thirds carry a bracket');
+  let longest = 0;
+  for (let i = 0; i < 400; i++) {
+    const t = generateStartup(rng('seed' + i)).text;
+    texts.add(t);
+    longest = Math.max(longest, t.length);
+    if (t.includes('(')) withBracket++;
+    assert.ok(!/\(.*\(/.test(t), 'never two brackets: ' + t);
+    assert.match(t, /^[A-Z]/, 'starts like a sentence: ' + t);
+  }
+  assert.ok(texts.size > 330, 'plenty of variety: ' + texts.size);
+  assert.ok(longest <= GENERATED_MAX, 'concise: ' + longest);
+  assert.ok(withBracket > 40 && withBracket < 220, 'about a third carry a bracket: ' + withBracket);
+});
+
+test('the startup pack: your original fourteen are all there, every line is short, and none tells a life lesson', () => {
+  const ORIGINAL = ['Disrupting my own bandwidth', 'Ideating next-gen paradigms', 'Optimizing cross-functional synergies', 'Double-clicking on deep work', 'Scaling mission-critical deliverables', 'Aligning on north-star metrics', 'Hacking growth vectors (eating lunch)', 'Pivoting to high-leverage outcomes', 'Building the plane while flying it', 'Recharging human capital (AFK)', 'Circling back to low-hanging fruit', '10x-ing my personal velocity', 'Boiling the ocean, BRB', 'Unlocking actionable insights'];
+  const seen = new Set<string>();
+  for (let roll = 0; roll < 80; roll++) for (const it of suggest('startup', WED, roll)) seen.add(it.text);
+  for (const line of ORIGINAL) assert.ok(seen.has(line), 'missing: ' + line);
+  assert.ok(packSize('startup') >= 70, 'hand-written: ' + packSize('startup'));
+  for (const text of seen) assert.ok(text.length <= 48, 'too long (' + text.length + '): ' + text);
+  assert.ok(![...seen].some((x) => /taught me|Thrilled|Humbled|Unpopular|cat\b/i.test(x)));
 });
 
 test('parseEmoji: :code:, code or the glyph; anything else is refused', () => {
   assert.equal(parseEmoji(':rocket:'), 'rocket');
   assert.equal(parseEmoji('Rocket'), 'rocket');
   assert.equal(parseEmoji('🚀'), 'rocket');
-  assert.equal(parseEmoji('⛰'), 'mountain', 'with or without the variation selector');
-  assert.equal(parseEmoji('⛰' + String.fromCharCode(0xfe0f)), 'mountain');
+  assert.equal(parseEmoji('🗺'), 'world_map', 'with or without the variation selector');
+  assert.equal(parseEmoji('🗺' + String.fromCharCode(0xfe0f)), 'world_map');
   assert.equal(parseEmoji('two words'), null);
   assert.equal(parseEmoji('😀'), null);
   assert.equal(glyphFor('rocket'), '🚀');

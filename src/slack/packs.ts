@@ -30,65 +30,84 @@ const VS16 = String.fromCharCode(0xfe0f);
 /** Both spellings of a glyph (with and without the variation selector) find its shortcode. */
 function addGlyph(glyph: string, code: string): void { GLYPHS[glyph] = code; GLYPHS[glyph.split(VS16).join('')] = code; }
 const STARTUP = items('startup', [
-  ['rocket', '🚀', 'Thrilled to announce that I am at my desk'],
-  ['pray', '🙏', 'Humbled and honored to be eating a sandwich'],
-  ['bulb', '💡', 'Day 1 of building in public: I opened my laptop'],
-  ['chart_with_upwards_trend', '📈', 'Crushing it. Quietly. In a meeting'],
-  ['fire', '🔥', 'Grindset activated (it is a snack grindset)'],
-  ['unicorn_face', '🦄', 'Pre-revenue, post-lunch'],
-  ['brain', '🧠', 'Thought leadership in progress (staring at the ceiling)'],
-  ['handshake', '🤝', 'Open to opportunities (and to biscuits)'],
-  ['dart', '🎯', 'Let that sink in: I am on mute'],
-  ['money_with_wings', '💸', 'Pivoting to profitability (a bagel)'],
-  ['seedling', '🌱', 'Growth mindset loading… 12 percent'],
-  ['trophy', '🏆', '10x founder energy, 0.5x battery'],
-  ['mega', '📣', 'Excited to share: nothing, yet'],
-  ['crown', '👑', 'CEO of my own calendar'],
-  ['eagle', '🦅', 'Soaring above the noise (and the notifications)'],
-  ['briefcase', '💼', 'Circling back on circling back'],
-  ['first_place_medal', '🥇', 'Declined 11 meetings to protect my deep work (accepted 12)'],
-  ['sunrise', '🌅', '5am club. It is 10am. I am tired'],
-  ['wolf', '🐺', 'Lone wolf, but make it collaborative'],
-  ['sparkles', '✨', 'Synergy is a lifestyle'],
-  ['gem', '💎', 'Diamond hands on my backlog'],
-  ['jigsaw', '🧩', 'Aligning stakeholders (I am the stakeholder)'],
-  ['earth_africa', '🌍', 'Changing the world, one standup at a time'],
-  ['magic_wand', '🪄', 'Manifesting product-market fit with my eyes closed'],
-  ['clap', '👏', 'Celebrating my own small wins. Loudly'],
-  ['hugging_face', '🤗', 'Leading with empathy (and a calendar invite)'],
-  ['lion_face', '🦁', 'Leading from the front, from my sofa'],
-  ['muscle', '💪', 'Hustling. The hustle is a nap'],
-  ['telescope', '🔭', 'Looking for the next big thing (in the fridge)'],
-  ['mountain', '⛰️', 'Climbing the mountain of Mondays'],
-  ['cat', '🐱', 'Mentoring my cat in agile leadership'],
-  ['nerd_face', '🤓', 'Well, actually, it is a 360-degree learning'],
-  ['crystal_ball', '🔮', 'Predicting the future. Predicted: lunch'],
-  ['ocean', '🌊', 'Riding the wave of my own enthusiasm'],
-  ['zap', '⚡', 'Disrupting the sandwich industry', 45],
+  ['rocket', '🚀', 'Disrupting my own bandwidth'],
+  ['brain', '🧠', 'Ideating next-gen paradigms'],
+  ['chart_with_upwards_trend', '📈', 'Optimizing cross-functional synergies'],
+  ['bulb', '💡', 'Double-clicking on deep work'],
+  ['fire', '🔥', 'Scaling mission-critical deliverables'],
+  ['globe_with_meridians', '🌐', 'Aligning on north-star metrics'],
+  ['zap', '⚡', 'Hacking growth vectors (eating lunch)', 60],
+  ['dart', '🎯', 'Pivoting to high-leverage outcomes'],
+  ['hammer_and_wrench', '🛠️', 'Building the plane while flying it'],
   ['battery', '🔋', 'Recharging human capital (AFK)', 30],
-  ['hourglass', '⌛', 'Time-boxing my timeboxes'],
-  ['video_game', '🎮', 'Gamifying my to-do list (level 1)'],
-  ['moneybag', '💰', 'Raising a seed round of coffee'],
-  ['key', '🔑', 'Unlocking value. Nobody asked what value'],
-  ['popcorn', '🍿', 'Watching the quarterly numbers like a thriller'],
-  ['rainbow', '🌈', 'Sprinkling positivity on every deliverable'],
-  ['tornado', '🌪️', 'Walking the walk, talking the talk, sending the deck'],
-  ['thought_balloon', '💭', 'Having a thought. Please do not scale it'],
-  ['black_nib', '✒️', 'Writing a LinkedIn post about writing a LinkedIn post'],
-  ['relieved', '😌', 'Grateful. Blessed. Behind on emails'],
-  ['smirk', '😏', 'Quietly disrupting a Tuesday'],
-  ['sweat_smile', '😅', 'Failing forward, politely'],
-  ['upside_down_face', '🙃', 'Pivoting so hard I am upside down'],
-  ['joy', '😂', 'Authentic and vulnerable (mostly tears)'],
-  ['pleading_face', '🥺', 'Humbly asking for 5 minutes of your time'],
-  ['thumbsup', '👍', 'Aligned. Looped in. Offline until 14:00'],
-  ['speech_balloon', '💬', 'Let us take this offline (I am already offline)'],
-  ['mag', '🔍', 'Doing a deep dive into the shallow end'],
-  ['pushpin', '📌', 'Parking it in the parking lot, forever'],
-  ['fishing_pole_and_fish', '🎣', 'Fishing for quick wins with a very long rod'],
-  ['milky_way', '🌌', 'Thinking so big I forgot the question'],
-  ['ship', '🚢', 'Steering the ship (it is a pedalo)'],
-  ['infinity', '♾️', 'Learning, unlearning, relearning, posting'],
+  ['handshake', '🤝', 'Circling back to low-hanging fruit'],
+  ['unicorn_face', '🦄', '10x-ing my personal velocity'],
+  ['ocean', '🌊', 'Boiling the ocean, BRB', 20],
+  ['bar_chart', '📊', 'Unlocking actionable insights'],
+  ['muscle', '💪', 'Leveraging my core competencies'],
+  ['handshake', '🤝', 'Driving stakeholder alignment'],
+  ['dart', '🎯', 'Moving the needle'],
+  ['inbox_tray', '📥', 'Operationalizing my inbox'],
+  ['telescope', '🔭', 'Reframing the problem space'],
+  ['repeat', '🔁', 'Closing the loop on closing the loop'],
+  ['package', '📦', 'Unpacking the learnings'],
+  ['world_map', '🗺️', 'Pressure-testing the roadmap'],
+  ['mobile_phone_off', '📴', 'Taking this offline (literally)'],
+  ['white_check_mark', '✅', 'Prioritizing my priorities'],
+  ['scales', '⚖️', 'Right-sizing expectations'],
+  ['building_construction', '🏗️', 'Building consensus'],
+  ['triangular_flag_on_post', '🚩', 'Running it up the flagpole'],
+  ['ocean', '🌊', 'Cascading the vision'],
+  ['sparkles', '✨', 'Holding space for synergy'],
+  ['electric_plug', '🔌', 'Pre-wiring the stakeholders'],
+  ['test_tube', '🧪', 'Stress-testing assumptions'],
+  ['mortar_board', '🎓', 'Upskilling (YouTube)'],
+  ['fork_and_knife', '🍴', 'Maximizing shareholder lunch', 60],
+  ['crystal_ball', '🔮', 'Crystallizing the vision'],
+  ['zap', '⚡', 'Fast-tracking quick wins'],
+  ['sleeping', '😴', 'Strategizing (nap)', 20],
+  ['mega', '📣', 'Evangelizing best practices'],
+  ['chart_with_upwards_trend', '📈', 'Optimizing for impact'],
+  ['trophy', '🏆', 'Benchmarking against best-in-class'],
+  ['gem', '💎', 'Value-engineering my afternoon'],
+  ['airplane_arriving', '🛬', 'Landing the plane'],
+  ['helicopter', '🚁', 'Taking the helicopter view'],
+  ['mag', '🔍', 'Zooming out to zoom in'],
+  ['fog', '🌫️', 'Leaning into the ambiguity'],
+  ['parking', '🅿️', 'Parking it in the parking lot'],
+  ['onion', '🧅', 'Peeling the onion'],
+  ['busts_in_silhouette', '👥', 'Herding stakeholders (gently)'],
+  ['game_die', '🎲', 'Doubling down on focus'],
+  ['outbox_tray', '📤', 'Offboarding my inbox'],
+  ['runner', '🏃', 'Maintaining momentum'],
+  ['arrows_counterclockwise', '🔄', 'Reimagining the workflow'],
+  ['card_index_dividers', '🗂️', 'Rebalancing my portfolio of tabs'],
+  ['snail', '🐌', 'Disrupting the status quo (slowly)'],
+  ['heart', '❤️', 'Winning hearts and minds'],
+  ['straight_ruler', '📏', 'Level-setting expectations'],
+  ['airplane', '✈️', 'Taking the 30,000-foot view'],
+  ['popcorn', '🍿', 'Seeking alignment (and a snack)', 15],
+  ['thought_balloon', '💭', 'Thought-leading (quietly)'],
+  ['rocket', '🚀', 'Elevating the conversation'],
+  ['moneybag', '💰', 'Compounding learnings'],
+  ['brain', '🧠', 'Running a quick sanity check'],
+  ['coffee', '☕', 'Onboarding my coffee', 10],
+  ['sandwich', '🥪', 'Delivering value (sandwich)', 45],
+  ['pencil2', '✏️', 'Whiteboarding the future'],
+  ['sunrise', '🌅', 'Rolling out the Q1 narrative'],
+  ['crown', '👑', 'Owning the outcome'],
+  ['bulb', '💡', 'Ideating on the go'],
+  ['key', '🔑', 'Unlocking synergies'],
+  ['eyes', '👀', 'Keeping eyes on the pipeline'],
+  ['hourglass', '⌛', 'Time-boxing the timeboxes'],
+  ['seedling', '🌱', 'Growing the pipeline'],
+  ['jigsaw', '🧩', 'Connecting the dots'],
+  ['lock', '🔒', 'Protecting my deep work', 90],
+  ['pushpin', '📌', 'Parking this for Q2'],
+  ['envelope', '✉️', 'Circling back on circling back'],
+  ['book', '📖', 'Reading the room'],
+  ['fire', '🔥', 'Doubling down on deliverables'],
+  ['unicorn_face', '🦄', 'Pre-revenue, post-lunch'],
 ]);
 
 const FOOD = items('food', [
@@ -378,51 +397,40 @@ export function packLabel(id: string): string {
 /* ---------- the generator ---------- */
 
 const VERBS = [
-  'Disrupting', 'Ideating', 'Leveraging', 'Synergizing', 'Monetizing', 'Democratizing', 'Pivoting on', 'Scaling', 'Unlocking', 'Double-clicking on',
-  'Aligning on', 'Hacking', 'Circling back to', 'Moving the needle on', 'Incubating', 'Gamifying', 'Evangelizing', 'Future-proofing', 'De-risking',
-  'Bootstrapping', 'Reimagining', 'Streamlining', 'Cross-pollinating', 'Platformizing', 'Hyper-scaling', 'Elevating', 'Fast-tracking', 'Turbocharging',
-  'Manifesting', 'Leaning into', 'Doubling down on', 'Showing up for', 'Championing', 'Leveling up', 'Optimizing for', 'Reframing', 'Celebrating',
-  'Zooming out on', 'Unpacking', 'Doing the work on', 'Obsessing over', 'Humbly crushing', 'Deep-diving into', 'Blue-skying', 'Land-and-expanding',
-  'Sharing my learnings on', 'Co-creating', 'Empowering', 'Re-platforming', 'Getting buy-in on', 'Nudging', 'Sunsetting', 'Shifting left on',
-  'Peeling the onion of', 'Boiling the ocean of', 'Ruthlessly prioritizing', 'Operationalizing', 'Productizing', 'Orchestrating', 'Sharpening the saw on',
+  'Optimizing', 'Leveraging', 'Aligning on', 'Driving', 'Scaling', 'Unlocking', 'Operationalizing', 'Streamlining', 'Prioritizing', 'Socializing',
+  'Reframing', 'Elevating', 'Accelerating', 'Activating', 'Architecting', 'Benchmarking', 'Championing', 'Cascading', 'Consolidating', 'Delivering',
+  'Enabling', 'Evangelizing', 'Fast-tracking', 'Future-proofing', 'Harmonizing', 'Incubating', 'Iterating on', 'Maximizing', 'Monetizing',
+  'Orchestrating', 'Pressure-testing', 'Productizing', 'Right-sizing', 'Synergizing', 'Triaging', 'Pivoting to', 'Double-clicking on',
+  'Circling back to', 'Moving the needle on', 'Disrupting', 'Ideating', 'Hacking', 'Stress-testing', 'Level-setting', 'Pre-wiring', 'Right-skilling',
 ];
 const ADJECTIVES = [
-  'next-gen', 'cross-functional', 'mission-critical', 'AI-native', 'north-star', 'full-stack', 'hyper-personalized', 'scalable', 'frictionless',
-  'end-to-end', 'best-in-class', 'customer-obsessed', 'data-driven', 'low-hanging', 'bleeding-edge', 'holistic', 'agile', 'world-class', 'game-changing',
-  'synergistic', 'self-serve', 'outcome-based', 'value-added', 'seamless', 'user-centric', 'disruptive', 'lean', 'quarterly', 'bottom-up', 'top-down',
-  'omnichannel', 'plug-and-play', 'enterprise-grade', 'thought-provoking', 'high-leverage', 'mobile-first', 'AI-powered', 'actionable', 'authentic',
-  'vulnerable', 'founder-led', 'human-centered', 'purpose-driven', 'radically transparent', 'hyper-growth', 'next-level', '10x', 'mission-driven',
-  'people-first', 'growth-minded', 'humbling', 'unapologetically bold', 'relentlessly curious', 'dangerously ambitious', 'borderline visionary',
+  'next-gen', 'cross-functional', 'mission-critical', 'north-star', 'best-in-class', 'high-leverage', 'end-to-end', 'data-driven', 'customer-centric',
+  'scalable', 'strategic', 'actionable', 'holistic', 'agile', 'value-added', 'world-class', 'outcome-driven', 'forward-looking', 'high-impact',
+  'game-changing', 'frictionless', 'seamless', 'bleeding-edge', 'enterprise-grade', 'results-oriented', 'top-line', 'bottom-line', 'low-hanging',
+  'future-ready', 'stakeholder-led',
 ];
 const NOUNS = [
-  'paradigms', 'synergies', 'deliverables', 'growth vectors', 'value chains', 'learnings', 'bandwidth', 'stakeholder alignment', 'thought leadership',
-  'pain points', 'unit economics', 'flywheels', 'moats', 'runway', 'onboarding funnels', 'touchpoints', 'roadmaps', 'quick wins', 'workflows',
-  'ecosystems', 'personas', 'north stars', 'KPIs', 'OKRs', 'takeaways', 'swim lanes', 'verticals', 'pipelines', 'mindshare', 'deep dives', 'blockers',
-  'value props', 'go-to-market motions', 'user journeys', 'innovation sprints', 'headwinds', 'tailwinds', 'low-hanging fruit', 'strategic priorities',
-  'operating models', 'transformation initiatives', 'feedback loops', 'growth loops', 'conversion funnels', 'moonshots', 'guardrails', 'playbooks',
-  'pivot points', 'monetization levers', 'retention curves', 'hot takes', 'success stories', 'personal brand', 'hustle culture', 'founder journey',
-  'gratitude', 'impact', 'authenticity', 'vibes', 'community', 'network effects', 'growth hacking', 'mindset', 'purpose', 'cultural DNA',
+  'synergies', 'deliverables', 'paradigms', 'growth vectors', 'value chains', 'learnings', 'bandwidth', 'touchpoints', 'workflows', 'roadmaps',
+  'quick wins', 'pain points', 'KPIs', 'OKRs', 'north stars', 'key takeaways', 'success metrics', 'action items', 'best practices',
+  'core competencies', 'stakeholder buy-in', 'value propositions', 'strategic priorities', 'operating models', 'growth levers', 'customer journeys',
+  'thought leadership', 'innovation pipelines', 'deep dives', 'guardrails', 'ecosystems', 'headwinds', 'alignment', 'momentum', 'runway', 'impact',
+  'outcomes', 'insights', 'capabilities', 'use cases',
 ];
-/** Mundane things that, on LinkedIn, teach you everything about leadership. */
-const MUNDANE = [
-  'my morning coffee', 'a broken printer', 'my cat', 'a missed train', 'a cold sandwich', 'a flat tyre', 'my toddler', 'a slow wifi', 'the office kettle',
-  'a 9am standup', 'a queue at the bakery', 'a stuck lift', 'my dentist', 'a parking ticket', 'a lukewarm latte', 'a rainy Tuesday', 'a delayed flight',
-  'a lost umbrella', 'my gym membership', 'a squeaky chair', 'the office plant', 'a Monday', 'a tangled phone charger', 'my grandmother',
+/** After "my" / "my own": the disrupting-my-own-bandwidth shape. */
+const PERSONAL = [
+  'bandwidth', 'velocity', 'calendar', 'inbox', 'runway', 'to-do list', 'core competencies', 'learning curve', 'deliverables', 'human capital',
+  'work-life synergy', 'focus', 'OKRs', 'energy levels', 'output', 'cadence',
 ];
-/** The honest part, in brackets. */
+/** The honest part, in brackets: short. */
 const TRUTHS = [
-  'eating lunch', 'in a call', 'fixing a typo', 'coffee', 'BRB', 'reading docs', 'actually working', 'waiting for the wifi', 'it is a 5-minute thing',
-  'thinking about lunch', 'reading Slack', 'procrastinating, productively', 'staring at the ceiling', 'nodding in a meeting', 'pretending to listen',
-  'one more coffee', 'looking for the charger', 'napping, spiritually', 'in my head', 'on mute', 'being very busy', 'out for a walk', 'googling it',
-  'asking the AI', 'ignoring email', 'back in 5, 15 tops', 'my cat is on the keyboard', 'I forgot what I was doing', 'on my third croissant',
-  'just resting my eyes', 'reading the same email again', 'answering with thumbs-up emojis', 'tabs open: 47', 'the kettle is on', 'ask me after coffee',
+  'eating lunch', 'AFK', 'BRB', 'coffee', 'in a call', 'thinking', 'reading Slack', 'on mute', 'offline', 'napping', '5 min', 'on a walk', 'on hold',
+  'ask me later', 'in my head', 'lunch', 'off-site',
 ];
-const TEAMS = ['product', 'growth', 'platform', 'revenue', 'customer success', 'brand', 'data', 'ops', 'design', 'engineering', 'finance', 'people'];
 const EMOJI = [
   ['rocket', '🚀'], ['brain', '🧠'], ['bulb', '💡'], ['fire', '🔥'], ['dart', '🎯'], ['zap', '⚡'], ['unicorn_face', '🦄'], ['chart_with_upwards_trend', '📈'],
-  ['crystal_ball', '🔮'], ['ocean', '🌊'], ['globe_with_meridians', '🌐'], ['handshake', '🤝'], ['money_with_wings', '💸'], ['sparkles', '✨'], ['gem', '💎'],
-  ['trophy', '🏆'], ['telescope', '🔭'], ['jigsaw', '🧩'], ['mega', '📣'], ['key', '🔑'], ['seedling', '🌱'], ['pray', '🙏'], ['crown', '👑'], ['eagle', '🦅'],
-  ['clap', '👏'], ['muscle', '💪'], ['briefcase', '💼'], ['sunrise', '🌅'], ['lion_face', '🦁'], ['wolf', '🐺'], ['first_place_medal', '🥇'], ['mountain', '⛰️'],
+  ['crystal_ball', '🔮'], ['ocean', '🌊'], ['globe_with_meridians', '🌐'], ['handshake', '🤝'], ['sparkles', '✨'], ['gem', '💎'], ['trophy', '🏆'],
+  ['telescope', '🔭'], ['jigsaw', '🧩'], ['mega', '📣'], ['key', '🔑'], ['seedling', '🌱'], ['muscle', '💪'], ['bar_chart', '📊'], ['world_map', '🗺️'],
+  ['scales', '⚖️'], ['white_check_mark', '✅'], ['package', '📦'], ['mag', '🔍'], ['runner', '🏃'],
 ] as const;
 for (const [code, glyph] of EMOJI) addGlyph(glyph, code);
 
@@ -443,26 +451,20 @@ export function rng(seed: string): () => number {
 const pick = <T>(rnd: () => number, list: readonly T[]): T => list[Math.floor(rnd() * list.length)];
 
 /** One made-up startup status: "<verb> <adjective> <noun> (<the truth>)", the bracket on about two thirds of them. Always within STATUS_MAX. */
+/** Longest line the generator writes: short and punchy, like the hand-written ones. */
+export const GENERATED_MAX = 48;
+
 export function generateStartup(rnd: () => number): StatusItem {
   const [code, glyph] = pick(rnd, EMOJI);
-  const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
-  const low = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
   for (let tries = 0; ; tries++) {
-    // LinkedIn has several voices: the announcement, the humble brag, the life lesson, the hot take, the day-N diary
-    const shape = Math.floor(rnd() * 11);
-    const core = shape === 0 || shape === 1 ? 'Thrilled to announce: I am ' + low(pick(rnd, VERBS)) + ' ' + pick(rnd, ADJECTIVES) + ' ' + pick(rnd, NOUNS)
-      : shape === 2 ? 'Humbled and honored to be ' + low(pick(rnd, VERBS)) + ' ' + pick(rnd, ADJECTIVES) + ' ' + pick(rnd, NOUNS)
-      : shape === 3 ? cap(pick(rnd, MUNDANE)) + ' taught me everything about ' + pick(rnd, NOUNS)
-      : shape === 4 ? '5 lessons ' + pick(rnd, MUNDANE) + ' taught me about ' + pick(rnd, NOUNS)
-      : shape === 5 ? 'Unpopular opinion: ' + pick(rnd, NOUNS) + ' will never replace ' + pick(rnd, NOUNS)
-      : shape === 6 ? 'Day ' + (2 + Math.floor(rnd() * 362)) + ' of ' + low(pick(rnd, VERBS)) + ' ' + pick(rnd, NOUNS) + ' in public'
-      : shape === 7 ? cap(pick(rnd, ADJECTIVES)) + ' ' + pick(rnd, NOUNS) + ', but make it ' + pick(rnd, ADJECTIVES)
-      : shape === 8 ? 'Pivoting from ' + pick(rnd, NOUNS) + ' to ' + pick(rnd, NOUNS) + ' (again)'
-      : shape === 9 ? 'Q' + (1 + Math.floor(rnd() * 4)) + ' planning: ' + pick(rnd, NOUNS) + ' x ' + pick(rnd, NOUNS)
-      : cap(pick(rnd, TEAMS)) + ' sync: ' + low(pick(rnd, VERBS)) + ' ' + pick(rnd, NOUNS);
-    // the lessons carry no confession: they are sincere
-    const text = shape !== 3 && shape !== 4 && rnd() < 0.5 ? core + ' (' + pick(rnd, TRUTHS) + ')' : core;
-    if (text.length <= STATUS_MAX || tries > 8) return { code, glyph, text: text.slice(0, STATUS_MAX), pack: 'startup' };
+    // "Optimizing cross-functional synergies", "Driving stakeholder buy-in", "Disrupting my own bandwidth"
+    const shape = Math.floor(rnd() * 5);
+    const core = shape <= 1 ? pick(rnd, VERBS) + ' ' + pick(rnd, ADJECTIVES) + ' ' + pick(rnd, NOUNS)
+      : shape === 2 ? pick(rnd, VERBS) + ' ' + pick(rnd, NOUNS)
+      : pick(rnd, VERBS) + (shape === 3 ? ' my own ' : ' my ') + pick(rnd, PERSONAL);
+    const withTruth = rnd() < 0.3 ? core + ' (' + pick(rnd, TRUTHS) + ')' : core;
+    const text = withTruth.length <= GENERATED_MAX ? withTruth : core;
+    if (text.length <= GENERATED_MAX || tries > 12) return { code, glyph, text: text.slice(0, STATUS_MAX), pack: 'startup' };
   }
 }
 
@@ -498,7 +500,7 @@ export function suggest(pack: string, now: number, roll = 0): StatusItem[] {
   }
   const p = PACKS.find((x) => x.id === pack);
   if (!p) return [];
-  if (pack === 'startup') return [generateStartup(rnd), generateStartup(rnd), generateStartup(rnd), generateStartup(rnd), ...shuffled(p.items, rnd).slice(0, 5)];
+  if (pack === 'startup') return [generateStartup(rnd), generateStartup(rnd), generateStartup(rnd), ...shuffled(p.items, rnd).slice(0, 6)];
   return shuffled(p.items, rnd).slice(0, 9);
 }
 
