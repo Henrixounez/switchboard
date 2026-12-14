@@ -7,7 +7,7 @@ import { STATUS_MAX, dayKey, glyphFor, packIds, packLabel, parseEmoji, suggest, 
 import { currentStatus, readSlackState, rollFor, updateSlackState } from './state.ts';
 import { KEYCHAIN_COMMAND, readToken } from './token.ts';
 
-export const STATUS_HELP = `  sb status [--pack mix|startup|food|focus|meeting|ship|away|friday|xmas]   today's Slack status suggestions, numbered (offline)
+export const STATUS_HELP = `  sb status [--pack mix|startup|focus|meeting|food|away|ship|monday|friday|xmas]   today's Slack status suggestions, numbered (offline)
   sb status <n> [--for 90m | --until 17:30 | --forever] [--pack P]   set suggestion n (default end: its own, else 19:00)
   sb status set "text" [--emoji :rocket:] [--for 2h]   your own words (100 characters at most)
   sb status random [--pack P] | more | clear   a surprise, other suggestions, or no status; --dry-run shows without writing

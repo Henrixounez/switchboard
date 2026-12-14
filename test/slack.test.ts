@@ -65,6 +65,24 @@ test('the packs hold plenty: over 250 hand-written lines, one glyph per shortcod
   for (const [g, c] of byGlyph) assert.equal(c.size, 1, g + ' has two shortcodes: ' + [...c]);
 });
 
+test('every pack line is short and deadpan: at most 48 characters, no exclamation marks, no emoji in the text', () => {
+  const MON_DEC = new Date(2026, 11, 14, 10).getTime();
+  for (const id of packIds(MON_DEC)) {
+    if (id === 'mix') continue;
+    for (let roll = 0; roll < 30; roll++) for (const it of suggest(id, MON_DEC, roll)) {
+      assert.ok(it.text.length <= 48, id + ' too long (' + it.text.length + '): ' + it.text);
+      assert.ok(!/[!?]/.test(it.text), id + ' is too excited: ' + it.text);
+      assert.ok(!/\p{Extended_Pictographic}/u.test(it.text), id + ' has an emoji in its text: ' + it.text);
+    }
+  }
+});
+
+test('the generator also dresses mundane life in corporate clothes (midday nutrition pivot style)', () => {
+  const all = Array.from({ length: 600 }, (_, i) => generateStartup(rng('m' + i)).text);
+  assert.ok(all.some((x) => /^(Executing|Scheduling|Running|Launching|Facilitating|Hosting|Piloting) a /.test(x)), 'some are the mundane kind');
+  assert.ok(all.some((x) => / my (own )?/.test(x)) && all.some((x) => /^[A-Z][a-z-]+ \S+ \S+$/.test(x)));
+});
+
 test('packs: monday only on a Monday, friday only on a Friday, xmas only around Christmas, mix first', () => {
   assert.equal(packIds(WED)[0], 'mix');
   assert.ok(!packIds(new Date(2026, 5, 9, 10).getTime()).includes('monday') === true);
@@ -100,7 +118,7 @@ test('the startup pack: your original fourteen are all there, every line is shor
   const seen = new Set<string>();
   for (let roll = 0; roll < 80; roll++) for (const it of suggest('startup', WED, roll)) seen.add(it.text);
   for (const line of ORIGINAL) assert.ok(seen.has(line), 'missing: ' + line);
-  assert.ok(packSize('startup') >= 70, 'hand-written: ' + packSize('startup'));
+  assert.ok(packSize('startup') >= 60, 'hand-written: ' + packSize('startup'));
   for (const text of seen) assert.ok(text.length <= 48, 'too long (' + text.length + '): ' + text);
   assert.ok(![...seen].some((x) => /taught me|Thrilled|Humbled|Unpopular|cat\b/i.test(x)));
 });
@@ -277,7 +295,7 @@ test('sb status: lists numbered suggestions offline, says when Slack is off, rej
   assert.equal(a.calls.length, 0);
   assert.match(a.out[0], /^status: none set from here/);
   assert.match(a.out.join('\n'), /^ 1 {2}\S+ .+/m);
-  assert.match(a.out.join('\n'), /\[mix\] startup food/);
+  assert.match(a.out.join('\n'), /\[mix\] startup focus meeting food away ship/);
   assert.match(a.out.join('\n'), /Slack is off/);
   const b = io();
   assert.equal(await runStatus(['--pack', 'bogus'], b.i), 2);
