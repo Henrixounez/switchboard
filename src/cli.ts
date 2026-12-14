@@ -22,6 +22,8 @@ import { makeAutoTick } from './caffeinate/auto.ts';
 import { TIDY_HELP, runTidy } from './tidy/cli.ts';
 import { SERVICES_HELP, runServices } from './services/cli.ts';
 import { TEARDOWN_HELP, runTeardownCli } from './teardown/cli.ts';
+import { STATUS_HELP, slackMain, statusMain } from './slack/cli.ts';
+import { syncQuiet } from './slack/actions.ts';
 import { readCodeStamp } from './update/state.ts';
 import { formatList, formatRow } from './render.ts';
 import type { Session } from './state/model.ts';
@@ -38,7 +40,7 @@ const HELP = `switchboard: juggle several Claude Code sessions (Terminal.app)
   sb <n>                      jump to row n of the list you last saw
   sb recent [n]               sessions you focused recently, newest first (n jumps)
   sb focus <id|n>             focus a session's tab (what a notification click runs)
-  sb quiet on|off|toggle      only needs-you alerts while on
+  sb quiet on|off|toggle      only needs-you alerts while on (with slack.enabled it also snoozes your Slack notifications, slack.dnd)
   sb watch [--idle-exit]      clear alerts when their tab comes to the front
   sb install [--settings P] [--statusline P] [--keep-claude-title] [--sync-all] [--no-launcher] [--dry-run] [--yes]   ends with the setup checklist
   sb setup [--settings P] [--statusline P] [--yes]   the first-run checklist any time: what is done, the exact action for what is not
@@ -48,6 +50,7 @@ ${CAFFEINATE_HELP}
 ${TIDY_HELP}
 ${SERVICES_HELP}
 ${TEARDOWN_HELP}
+${STATUS_HELP}
   sb uninstall [--settings P] [--statusline P] [--purge [--yes]] [--dry-run]
   sb notifier install [--dry-run]   build "Switchboard Notifier.app" (terminal-notifier with the Switchboard icon and name); --dry-run prints the steps
   sb doctor [--settings P] [--notify-test]
@@ -168,8 +171,15 @@ export async function main(cmd: string | undefined, args: string[]): Promise<num
       else if (mode !== 'status') { console.error('usage: sb quiet on|off|toggle'); return 2; }
       writeRuntime(rt);
       console.log('quiet mode ' + (rt.quiet ? 'on (only needs-you alerts)' : 'off'));
+      if (mode !== 'status') {
+        const slack = await syncQuiet(loadConfig(), rt.quiet);
+        if (slack) console.log(slack);
+      }
       return 0;
     }
+
+    case 'status': return statusMain(args);
+    case 'slack': return slackMain(args);
 
     case 'notify': {
       const cfg = loadConfig();

@@ -28,7 +28,7 @@ export interface Geometry {
   listKeys: Array<string | null>;
   /** The menu, picker or settings entries drawn in the detail area, by body row; value is a Cmd (menu), a phase argument (picker) or a setting id (settings). */
   entries: Array<{ y: number; value: string }>;
-  overlay: 'menu' | 'picker' | 'settings' | 'mrpick' | 'inbox' | 'update' | 'caffeinate' | 'services' | null;
+  overlay: 'menu' | 'picker' | 'settings' | 'mrpick' | 'inbox' | 'update' | 'caffeinate' | 'services' | 'status' | null;
   /** The header's update chip, on screen row 0: a click is U. */
   updateChip?: { x0: number; x1: number };
   /** The header's keep-awake chip ("☕ 1h12"), on screen row 0: a click is K. */
@@ -86,6 +86,15 @@ export function reduceMouse(ui0: UiState, k: MouseKey, ctx: DashCtx, geo: Geomet
     const hit = geo.entries.find((e) => e.y === by);
     if (!hit) return none;
     return ui0.services.at === Number(hit.value) ? key('enter') : { ui: { ...ui, services: { ...ui0.services, at: Number(hit.value) } }, action: null };
+  }
+  if (geo.overlay === 'status') {
+    // the status page: a click selects a suggestion, a click on the selected one sets it (as enter would)
+    if (!ui0.status || !inDetail) return none;
+    if (k.kind === 'wheel-up') return key('up');
+    if (k.kind === 'wheel-down') return key('down');
+    const hit = geo.entries.find((e) => e.y === by);
+    if (!hit) return none;
+    return ui0.status.at === Number(hit.value) ? key('enter') : { ui: { ...ui, status: { ...ui0.status, at: Number(hit.value) } }, action: null };
   }
   if (geo.overlay === 'caffeinate') {
     // the keep-awake overlay is full width: a click selects a row, a click on the selected one runs it (as enter would)

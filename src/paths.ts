@@ -36,6 +36,8 @@ export function updateLogFile(): string { return join(stateDir(), 'updates.jsonl
 export function caffeinateFile(): string { return join(stateDir(), 'caffeinate.json'); }
 /** The services switchboard started (src/services/state.ts): one <hash>-<name>.json and .log per service of a checkout. */
 export function servicesDir(): string { return join(stateDir(), 'services'); }
+/** What switchboard remembers about Slack (src/slack/state.ts): the suggestion roll, the last status it set, the DND it started. */
+export function slackFile(): string { return join(stateDir(), 'slack.json'); }
 /** Until when the automatic keep-awake stays off after you stopped one of its runs: { until }. */
 export function caffeinateMuteFile(): string { return join(stateDir(), 'caffeinate-mute.json'); }
 /** Held (pid + time) by the process running an update cycle, so the watcher, the dashboard and a manual `sb update` never overlap. */

@@ -79,6 +79,26 @@ export interface Config {
   channel?: { enabled: boolean };
   /** Keep the Mac awake by itself while a session works (src/caffeinate/auto.ts). */
   caffeinate?: CaffeinateConfig;
+  /** Your Slack status and do-not-disturb, from sb status and the dashboard (Y). Off by default: it writes to Slack. */
+  slack?: SlackConfig;
+}
+
+export interface SlackConfig {
+  /** sb status, the dashboard's Y page and the DND follow-up of quiet mode may write to your Slack. Needs a user token (sb slack setup). */
+  enabled: boolean;
+  /** sb quiet on also snoozes Slack notifications (dndMinutes), sb quiet off ends that snooze. */
+  dnd: boolean;
+  /** How long the Slack snooze that goes with quiet mode lasts, in minutes. */
+  dndMinutes: number;
+}
+
+export const DEFAULT_SLACK: SlackConfig = { enabled: false, dnd: true, dndMinutes: 120 };
+
+/** The Slack settings in effect: a wrong type falls back to the default. */
+export function slackConfig(cfg: { slack?: Partial<SlackConfig> } | undefined): SlackConfig {
+  const s = cfg?.slack;
+  const minutes = typeof s?.dndMinutes === 'number' && Number.isFinite(s.dndMinutes) && s.dndMinutes >= 1 ? Math.min(Math.round(s.dndMinutes), 1440) : DEFAULT_SLACK.dndMinutes;
+  return { enabled: s?.enabled === true, dnd: typeof s?.dnd === 'boolean' ? s.dnd : DEFAULT_SLACK.dnd, dndMinutes: minutes };
 }
 
 export interface CaffeinateConfig {
@@ -346,6 +366,7 @@ export const DEFAULT_CONFIG: Config = {
   update: DEFAULT_UPDATE,
   channel: { enabled: true },
   caffeinate: DEFAULT_CAFFEINATE,
+  slack: DEFAULT_SLACK,
 };
 
 function merge<T>(base: T, over: unknown): T {

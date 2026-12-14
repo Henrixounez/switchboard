@@ -14,6 +14,7 @@ import { insightsKey, toInsights } from './insights-keys.ts';
 import { openUpdate } from './update-keys.ts';
 import { openCaffeinate } from './caffeinate-keys.ts';
 import { openServices } from './services-keys.ts';
+import { openStatus } from './status-keys.ts';
 import { INSIGHTS_DEFAULT } from '../insights/types.ts';
 
 export const TAB_ORDER: Tab[] = ['board', 'agents', 'gitlab', 'day', 'insights'];
@@ -185,6 +186,8 @@ export function boardKeys(ui0: UiState, key: Key, ctx: DashCtx, now: number, red
   if (!busy && key.t === 'char' && key.ch === 'K') return openCaffeinate(ui, ctx);
   // S: the selected session's services page from any tab too
   if (!busy && key.t === 'char' && key.ch === 'S') return openServices(ui, ctx);
+  // Y: the Slack status page from any tab too
+  if (!busy && key.t === 'char' && key.ch === 'Y') return openStatus(ui, ctx);
   if (ui0.tab === 'day' && !busy) return dayKey(ui, key, ctx, now, reduce);
   if (ui0.tab === 'insights' && !busy) return insightsKey(ui, key, ctx, now, reduce);
   // I: the Insights tab from any tab (I or esc there come back)

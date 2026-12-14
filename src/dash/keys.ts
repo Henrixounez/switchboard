@@ -27,6 +27,10 @@ import type { UpdateView } from './update-pane.ts';
 import { caffeinateKey, openCaffeinate } from './caffeinate-keys.ts';
 import type { CaffView } from './caffeinate-pane.ts';
 import { openServices, servicesKey } from './services-keys.ts';
+import { openStatus, statusKey } from './status-keys.ts';
+import type { SlackView, StatusUi } from './status-pane.ts';
+import { STATUS_DURATIONS } from '../slack/actions.ts';
+import { STATUS_MAX } from '../slack/packs.ts';
 import type { ServicesView } from './services-pane.ts';
 
 /** A mouse report (SGR 1006): 0-based cell, `press` is the left button, `other` is any other button, motion or a modified click. */
@@ -185,6 +189,8 @@ export interface UiState {
   caffeinate?: { at: number; dur: number } | null;
   /** The services page (S): the service under the cursor and the checkout root it was opened for. */
   services?: { at: number; root: string } | null;
+  /** The Slack status page (Y): the suggestion under the cursor, the pack, the duration and the roll (see StatusUi). */
+  status?: StatusUi | null;
 }
 
 /** A notification shown as the dashboard's top line until `until`. */
@@ -192,7 +198,7 @@ export interface Toast { id: string; kind: string; title: string; body: string; 
 
 /** `id` of a 'setting' prompt is the setting's id. */
 export interface Prompt {
-  kind: Exclude<WriteKind, 'draft'> | 'rename' | 'setting' | 'reply' | 'link' | 'unlink'; id: string; label: string; buf: string;
+  kind: Exclude<WriteKind, 'draft'> | 'rename' | 'setting' | 'reply' | 'link' | 'unlink' | 'status'; id: string; label: string; buf: string;
   /** The rename prompt is waiting for Haiku's suggestion (buf is empty meanwhile; typing, esc or the answer ends the wait). */
   busy?: boolean;
 }
@@ -270,6 +276,11 @@ export type Action =
   | { t: 'teardown-plan'; id: string }
   | { t: 'teardown-run'; id: string }
   | { t: 'tidy-scan' }
+  /** The Slack status page: set a suggestion (until = ms epoch, null = no expiry), set the words typed at the prompt (the runner turns `dur`, an index of STATUS_DURATIONS, into the end), clear it, or remember the suggestion roll. */
+  | { t: 'slack'; op: 'set'; code: string; text: string; until: number | null }
+  | { t: 'slack'; op: 'say'; code: string; text: string; dur: number }
+  | { t: 'slack'; op: 'clear' }
+  | { t: 'slack'; op: 'roll'; roll: number }
   | { t: 'tidy-close'; ttys: string[] }
   | null;
 
@@ -306,6 +317,8 @@ export interface DashCtx {
   caffeinate?: CaffView;
   /** The services of the checkout the S page was opened for (read by the runner while it is open). */
   services?: ServicesView;
+  /** The Slack status page's data (slack.json), re-read every refresh. */
+  slack?: SlackView;
   /** Insights, lead time: what enter / o and r open for each pickable row, as drawn. */
   insightsLinks?: Array<{ mr: { url: string; label: string } | null; release: { url: string; label: string } | null }>;
 }
@@ -318,14 +331,14 @@ export type Cmd =
   | 'write:draft' | 'write:reviewer' | 'write:label-add' | 'write:label-remove' | 'write:resolve'
   | 'log' | 'log:auto'
   | 'jump' | 'pin-project' | 'link-mr' | 'unlink-mr' | 'retry-job' | 'job-grid' | 'train'
-  | 'resume' | 'resume-all' | 'dismiss' | 'show-dismissed' | 'copy-recap' | 'inbox' | 'update' | 'caffeinate' | 'tidy' | 'services' | 'teardown'
+  | 'resume' | 'resume-all' | 'dismiss' | 'show-dismissed' | 'copy-recap' | 'inbox' | 'update' | 'caffeinate' | 'tidy' | 'services' | 'teardown' | 'slackstatus'
   | 'insights:go' | 'insights:view' | 'insights:period' | 'insights:mode';
 
 /** Direct item keys. The rest of the actions live in the ? menu only. */
 const DIRECT: Record<string, Cmd> = {
   s: 'ci:brief', C: 'ci:comments', c: 'ci:classifier', M: 'ci:merge', m: 'jump', P: 'pin-project',
   z: 'snooze:time', Z: 'snooze:change', o: 'open', y: 'copy-url',
-  p: 'pin', g: 'group', R: 'write:reviewer', t: 'write:resolve', w: 'train', e: 'phase', n: 'rename', v: 'log', V: 'log:auto', N: 'inbox', U: 'update', K: 'caffeinate', S: 'services',
+  p: 'pin', g: 'group', R: 'write:reviewer', t: 'write:resolve', w: 'train', e: 'phase', n: 'rename', v: 'log', V: 'log:auto', N: 'inbox', U: 'update', K: 'caffeinate', S: 'services', Y: 'slackstatus',
 };
 /** Keys of the old footer whose action moved to the menu (a, d, r are kept free for allow / deny / reply). */
 const MOVED: Record<string, string> = { a: 'archive', A: 'show archived', d: 'draft', r: 'retry command', L: 'remove label' };
@@ -523,6 +536,7 @@ export function menuEntries(ui: UiState, ctx: DashCtx): MenuEntry[] {
     e(u?.reload ? 'reload the dashboard on the updated code (the installed copy changed)' : n > 0 && u?.mode !== 'off' ? 'update switchboard… (' + n + ' commit' + (n === 1 ? '' : 's') + ' behind origin/main' + (u?.state?.blocked ? ", can't update: " + u.state.blocked : '; U / y in the overlay applies it') + ')' : 'check for a switchboard update… (origin/main, then pull + tests + copy on y)', 'update', 'U');
   }
   e(ctx.caffeinate?.state ? 'keep awake… (caffeinate ' + ctx.caffeinate.state.flags + ' is running; stop it or change it)' : 'keep awake… (caffeinate -ims / -dims in the background, for a while or until stopped)', 'caffeinate', 'K');
+  e('slack status… (suggestions for today: startup-speak, lunch, focus, shipping; set, clear, or write your own; slack.enabled)', 'slackstatus', 'Y');
   e('services… (the selected session\'s dev servers and watchers: start, stop, restart, logs; config projects.<checkout>.services)', 'services', 'S');
   {
     const row = ctx.order.find((r) => r.s.id === ui.selectedId);
@@ -556,6 +570,7 @@ export function reduceDash(ui0: UiState, key: Key, ctxIn: DashCtx | DashRow[], n
   if (ui0.update && !ui0.prompt && !ui0.confirm) return updateKey({ ...ui0, lastKeyAt: now }, ui0.update, key, ctx);
   if (ui0.caffeinate && !ui0.prompt && !ui0.confirm) return caffeinateKey({ ...ui0, lastKeyAt: now }, ui0.caffeinate, key, ctx);
   if (ui0.services && !ui0.prompt && !ui0.confirm) return servicesKey({ ...ui0, lastKeyAt: now }, ui0.services, key, ctx);
+  if (ui0.status && !ui0.prompt && !ui0.confirm) return statusKey({ ...ui0, lastKeyAt: now }, ui0.status, key, ctx, now);
   // the toast takes enter (go there) and esc (dismiss) while it shows; every other key carries on as usual
   if (ui0.toast && !overlaid && (key.t === 'enter' || key.t === 'esc')) {
     const t = ui0.toast;
@@ -938,6 +953,7 @@ export function runCmd(cmd: Cmd, ui: UiState, ctx: DashCtx, ch: string | null): 
   if (cmd === 'update') return openUpdate(ui, ctx);
   if (cmd === 'caffeinate') return openCaffeinate(ui, ctx);
   if (cmd === 'services') return openServices(ui, ctx);
+  if (cmd === 'slackstatus') return openStatus(ui, ctx);
   if (cmd === 'teardown') {
     const row = ctx.order.find((r) => r.s.id === ui.selectedId);
     return row ? { ui: { ...ui, flash: 'looking at what ' + row.s.title + ' left behind …' }, action: { t: 'teardown-plan', id: row.s.id } } : { ui: { ...ui, flash: 'select a session first' }, action: null };
@@ -1124,6 +1140,14 @@ function promptKey(ui: UiState, p: Prompt, key: Key): Reduced {
         // a refused value keeps the prompt open and says why on its line
         if (!d || !v || !v.ok) return { ui: { ...ui, flash: v && !v.ok ? v.error : 'unknown setting' }, action: null };
         return { ui: { ...ui, prompt: null, flash: null }, action: { t: 'setting', id: d.id, value: v.value } };
+      }
+      if (p.kind === 'status') {
+        // ":rocket: text" picks the emoji, plain words get the speech balloon
+        const m = /^:([a-z0-9_+'-]+):\s*(.*)$/i.exec(p.buf.trim());
+        const text = (m ? m[2] : p.buf).trim();
+        if (!text) return { ui: { ...ui, prompt: null, flash: 'nothing set' }, action: null };
+        if (text.length > STATUS_MAX) return { ui: { ...ui, flash: 'Slack keeps 100 characters at most: that is ' + text.length }, action: null };
+        return { ui: { ...ui, prompt: null, flash: 'setting …' }, action: { t: 'slack', op: 'say', code: m ? m[1].toLowerCase() : 'speech_balloon', text, dur: Math.min(ui.status?.dur ?? 0, STATUS_DURATIONS.length - 1) } };
       }
       if (p.kind === 'rename') return p.busy ? { ui: { ...ui, flash: 'asking haiku… (esc cancels, or type a name)' }, action: null } : { ui: { ...ui, prompt: null, flash: null }, action: { t: 'rename', id: p.id, name: p.buf } };
       if (p.kind === 'link' || p.kind === 'unlink') return p.buf.trim() ? { ui: { ...ui, prompt: null, flash: null }, action: { t: 'mr-link', id: p.id, text: p.buf, off: p.kind === 'unlink' } } : { ui: { ...ui, prompt: null, flash: 'nothing linked' }, action: null };

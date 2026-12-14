@@ -88,6 +88,11 @@ import { projectConfigFor } from '../config.ts';
 import { namesOf, restartNamed, startNamed, stopNamed, summarize } from '../services/control.ts';
 import { tailLog } from '../services/state.ts';
 import { serviceRows } from '../services/status.ts';
+import { STATUS_DURATIONS, clearStatus, endsAt, setStatus, syncQuiet } from '../slack/actions.ts';
+import { dayKey } from '../slack/packs.ts';
+import { currentStatus, readSlackState, rollFor, updateSlackState } from '../slack/state.ts';
+import { slackConfig } from '../config.ts';
+import type { SlackView } from './status-pane.ts';
 import type { ServicesView } from './services-pane.ts';
 import { planIsEmpty, planTeardown, runTeardown, summarizeSteps, type TeardownPlan } from '../teardown/teardown.ts';
 import { spawnSync } from 'node:child_process';
@@ -224,6 +229,12 @@ export class Collector {
 
   caffView(): CaffView {
     return { state: this.caffeinate };
+  }
+
+  /** The Slack status page's data: slack.json and the config, read each time (a small file). */
+  slackView(now: number = Date.now()): SlackView {
+    const st = readSlackState();
+    return { enabled: slackConfig(this.cfg).enabled, roll: rollFor(st, dayKey(now)), current: currentStatus(st, now), dnd: st.dnd && st.dnd.until > now ? st.dnd.until : null };
   }
 
   updateView(): UpdateView {
@@ -586,6 +597,7 @@ export async function renderOnce(adapter: TerminalAdapter, opts: { cols: number;
   const peek = row ? readPeek(col.paths.get(row.s.id) ?? row.s.transcriptPath) : [];
   ctx.update = col.updateView();
   ctx.caffeinate = col.caffView();
+  ctx.slack = col.slackView(now);
   const input = { items: av.items, quota: col.quota, warning: col.warning, quiet: col.quiet, now, peek, hiddenArchived: hiddenArchived(col.rows, ui), ciLog: logTail(row?.ci ?? null), gitlab: col.gitlab, glPeek: glOnce(ui, ctx, col), queue: ctx.queue, pending: av.pending, health: col.health, ctx, glTab: glItems && col.glTab ? { items: glItems, data: col.glTab } : null, glLog, glLogRunning: ui.glLog ? logJobRunning(col.glTab, ui.glLog) : false, glLogWaiting: ui.glLog ? logJobWaiting(col.glTab, ui.glLog) : false, actionsPanel: dashSettings(col.cfg).actionsPanel, ...(ui.tab === 'insights' ? { insights: readInsights((ui.insights ?? INSIGHTS_DEFAULT).view, { now, days: periodOf((ui.insights ?? INSIGHTS_DEFAULT).view, (ui.insights ?? INSIGHTS_DEFAULT).days), sessions: col.sessions, links: col.links, pinned: col.glTab?.pinned ?? [], cfg: col.cfg }) } : {}), ...(ui.tab === 'day' ? { timeline: readTimeline({ now, seq: col.seq, sessions: col.sessions, links: col.links }), recap: readRecap({ now, cfg: col.cfg, sessions: col.sessions, links: col.links, resume: col.resume, idx: col.idx }) } : {}) };
   // the columns-or-tree decision is the frame's: draw once to learn it, then again with it (the cursor's keys read it)
   const probe = layoutFrame(input, ui, { cols: opts.cols, rows: opts.rows }, false);
@@ -758,6 +770,7 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
     fr.ctx.inbox = col.inbox;
     fr.ctx.update = col.updateView();
     fr.ctx.caffeinate = col.caffView();
+    fr.ctx.slack = col.slackView();
     if (col.services) fr.ctx.services = col.services;
     return fr;
   };
@@ -1113,6 +1126,21 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
         ui = { ...ui, flash: 'closed ' + r.closed.length + ' tab' + (r.closed.length === 1 ? '' : 's') + (r.skipped.length ? ', left ' + r.skipped.length + ' (something started on it)' : '') };
         if (!finished) draw();
       });
+    } else if (a.t === 'slack') {
+      if (a.op === 'roll') {
+        const day = dayKey(Date.now());
+        updateSlackState((s) => ({ ...s, rollDay: day, roll: a.roll }));
+        return;
+      }
+      // the call goes beside the screen; the page reads the result (slack.json) on the next refresh
+      const now = Date.now();
+      const job = a.op === 'clear'
+        ? clearStatus(col.cfg)
+        : setStatus(col.cfg, { text: a.text, code: a.code }, a.op === 'say' ? endsAt(STATUS_DURATIONS[a.dur]?.minutes ?? 'auto', undefined, now) : a.until);
+      void job.then((r) => {
+        ui = { ...ui, flash: r.message };
+        if (!finished) draw();
+      });
     } else if (a.t === 'update-reload') {
       reloadRequested = true;
       finish(0);
@@ -1122,6 +1150,11 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
       writeRuntime(rt);
       col.quiet = rt.quiet;
       ui = { ...ui, flash: 'quiet mode ' + (rt.quiet ? 'on (only needs-you alerts)' : 'off') };
+      void syncQuiet(col.cfg, rt.quiet).then((m) => {
+        if (!m) return;
+        ui = { ...ui, flash: (ui.flash ?? '') + ' · ' + m };
+        if (!finished) draw();
+      });
     }
   }
 

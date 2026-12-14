@@ -22,7 +22,7 @@ const GROUP: Record<Cmd, Exclude<PanelGroup, 'Keys'>> = {
   'ci:brief': 'MR / CI', 'ci:comments': 'MR / CI', 'ci:classifier': 'MR / CI', 'ci:retry': 'MR / CI', 'ci:merge': 'MR / CI', 'retry-job': 'MR / CI',
   'snooze:time': 'MR / CI', 'snooze:change': 'MR / CI', 'write:draft': 'MR / CI', 'write:reviewer': 'MR / CI', 'write:label-add': 'MR / CI',
   'write:label-remove': 'MR / CI', 'write:resolve': 'MR / CI', 'pin-project': 'MR / CI',
-  'job-grid': 'View', train: 'Go', 'insights:go': 'View', 'insights:view': 'View', 'insights:period': 'View', 'insights:mode': 'View', 'copy-recap': 'Go', 'show-archived': 'View', group: 'View', quiet: 'View', settings: 'View', inbox: 'View', update: 'View', caffeinate: 'View', tidy: 'View', services: 'Session', teardown: 'Session',
+  'job-grid': 'View', train: 'Go', 'insights:go': 'View', 'insights:view': 'View', 'insights:period': 'View', 'insights:mode': 'View', 'copy-recap': 'Go', 'show-archived': 'View', group: 'View', quiet: 'View', settings: 'View', inbox: 'View', update: 'View', caffeinate: 'View', tidy: 'View', services: 'Session', teardown: 'Session', slackstatus: 'View',
 };
 const ORDER: Array<Exclude<PanelGroup, 'Keys'>> = ['Go', 'Session', 'MR / CI', 'View'];
 const OFF = /\s*\(gitlab\.writeActions off\)\s*$/;
@@ -82,6 +82,7 @@ export function shortLabel(cmd: Cmd, label: string): string {
     case 'caffeinate': return 'keep awake';
     case 'tidy': return 'close idle tabs';
     case 'services': return 'services';
+    case 'slackstatus': return 'slack status';
     case 'teardown': return 'tear down';
     case 'insights:view': return 'next view';
     case 'insights:period': return 'period 7 · 14 · 30';
