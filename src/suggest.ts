@@ -1,6 +1,6 @@
 import { closeSync, openSync, readSync, statSync } from 'node:fs';
 import { TRUNKS } from './autoname.ts';
-import { cleanAutoName, SUGGEST_NAME_MAX } from './rename.ts';
+import { cleanAutoName, promptText, SUGGEST_NAME_MAX } from './rename.ts';
 import { readGitFs } from './project/gitfs.ts';
 import type { HookRecord } from './state/model.ts';
 import type { RunClaude } from './summary.ts';
@@ -35,16 +35,32 @@ export interface NameContext {
 
 const WRAPPED = /^<(?:local-command|command-|system-reminder|user-prompt-submit-hook|task-notification|bash-)/;
 
-/** The text a transcript line shows as something the user typed; null for anything else (tool results, caveats, slash-command echoes, interruptions). Pure. */
+const textOfContent = (c: unknown): string => (typeof c === 'string' ? c : Array.isArray(c) ? c.filter((p: any) => p?.type === 'text' && typeof p.text === 'string').map((p: any) => p.text).join('\n') : '');
+
+/**
+ * The text a transcript line shows as something the user typed; null for anything else (tool results, caveats, bare slash-command echoes,
+ * interruptions). Three shapes count: a plain user line; a slash command that carries arguments (stored as <command-name>…<command-args>,
+ * the arguments are the brief: "/worktree fix the failing CI"); and a message typed while Claude was working, which is no user line but an
+ * attachment of type queued_command. Pure.
+ */
 export function userTextOf(line: string): string | null {
-  if (!line.startsWith('{') || !line.includes('"type":"user"')) return null;
+  if (!line.startsWith('{')) return null;
+  const queued = line.includes('"queued_command"');
+  if (!queued && !line.includes('"type":"user"')) return null;
   let o: any;
   try { o = JSON.parse(line); } catch { return null; }
-  if (o?.type !== 'user' || o.isMeta || o.isSidechain) return null;
-  const c = o.message?.content;
-  const raw = typeof c === 'string' ? c : Array.isArray(c) ? c.filter((p: any) => p?.type === 'text' && typeof p.text === 'string').map((p: any) => p.text).join('\n') : '';
-  const t = raw.replace(/\s+/g, ' ').trim();
-  if (!t || WRAPPED.test(t) || t.startsWith('[Request interrupted') || t.startsWith('/')) return null;
+  let raw: string;
+  if (o?.type === 'user') {
+    if (o.isMeta || o.isSidechain) return null;
+    raw = textOfContent(o.message?.content);
+  } else if (o?.type === 'attachment' && o.attachment?.type === 'queued_command') {
+    const a = o.attachment;
+    if ((a.commandMode && a.commandMode !== 'prompt') || (a.origin?.kind && a.origin.kind !== 'human')) return null;
+    raw = textOfContent(a.prompt);
+  } else return null;
+  const cmd = raw.trim().startsWith('<command-') ? raw.match(/^\s*<command-(?:message|name)>[\s\S]*<command-args>([\s\S]*?)<\/command-args>/) : null;
+  const t = (cmd ? cmd[1] : WRAPPED.test(raw.trim()) ? '' : promptText(raw) ?? '').replace(/\s+/g, ' ').trim();
+  if (!t || t.startsWith('[Request interrupted')) return null;
   return t;
 }
 
@@ -135,8 +151,8 @@ export interface SuggestDeps {
 /** What a record's session is about. `prompt`: the prompt that is being submitted (the transcript may not hold it yet). */
 export function nameContext(rec: HookRecord, deps: Pick<SuggestDeps, 'git' | 'transcript'> = {}, extra: { branch?: string | null; prompt?: string | null } = {}): NameContext {
   const prompts = firstUserPrompts((deps.transcript ?? headLines)(rec.transcriptPath));
-  const cur = extra.prompt?.trim();
-  if (cur && !cur.startsWith('/') && prompts.length < SUGGEST_PROMPTS && !prompts.some((p) => p === [...cur.replace(/\s+/g, ' ')].slice(0, SUGGEST_PROMPT_CLIP).join(''))) prompts.push([...cur.replace(/\s+/g, ' ')].slice(0, SUGGEST_PROMPT_CLIP).join(''));
+  const cur = promptText(extra.prompt);
+  if (cur && prompts.length < SUGGEST_PROMPTS && !prompts.some((p) => p === [...cur.replace(/\s+/g, ' ')].slice(0, SUGGEST_PROMPT_CLIP).join(''))) prompts.push([...cur.replace(/\s+/g, ' ')].slice(0, SUGGEST_PROMPT_CLIP).join(''));
   let g: { branch: string | null; worktree: string | null } | null = null;
   try { g = (deps.git ?? readGitFs)(rec.cwd); } catch { /* the branch only sharpens the name */ }
   return { prompts, branch: extra.branch !== undefined ? extra.branch : g?.branch ?? null, worktree: g?.worktree ?? null, assistant: assistantLine(rec) };

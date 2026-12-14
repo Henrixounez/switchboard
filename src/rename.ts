@@ -15,6 +15,19 @@ import { safeId, updateRecord, writeJsonAtomic } from './state/store.ts';
  * UserPromptSubmit hands it to Claude Code (phase emoji in front) and clears it.
  */
 
+/**
+ * What a typed prompt says about the work. The text itself; for a slash command ("/worktree fix the CI", "/feature-dev:feature-dev add X")
+ * only its arguments, because the command name says nothing and the arguments are often the whole brief of a session; null for a bare
+ * command ("/clear"). A path ("/Users/x/a.ts is broken") is not a command. Pure.
+ */
+export function promptText(raw: string | null | undefined): string | null {
+  const t = (raw ?? '').trim();
+  if (!t) return null;
+  const m = t.match(/^\/[\w:.-]+(?:\s+([\s\S]*))?$/);
+  if (!m) return t;
+  return m[1]?.trim() || null;
+}
+
 export const AUTO_NAME_MAX = 32;
 /** The longest name the dashboard's / CLI's Haiku suggestion may have (the automatic one keeps AUTO_NAME_MAX). */
 export const SUGGEST_NAME_MAX = 40;
@@ -97,8 +110,8 @@ export interface NameFacts {
 export function wantsHaikuName(cfg: Pick<Config, 'autoName'>, f: NameFacts): boolean {
   if (cfg.autoName !== 'haiku' || !f.rec) return false;
   const p = f.prompt?.trim() ?? '';
-  // a slash command is not a description of the work, and it does not use up the one attempt
-  if (!p || p.startsWith('/')) return false;
+  // a bare slash command is not a description of the work, and it does not use up the one attempt
+  if (!promptText(p)) return false;
   if (f.rec.haikuTriedAt || f.rec.nameBy === 'user' || f.rec.pendingName) return false;
   const title = f.title?.trim() ?? '';
   if (!title) return f.nameSource !== 'user';
@@ -144,8 +157,7 @@ export interface AutoHaikuFacts {
  */
 export function wantsAutoHaiku(cfg: Pick<Config, 'autoName' | 'autoNameHaiku'>, f: AutoHaikuFacts): boolean {
   if (cfg.autoName === false || cfg.autoNameHaiku === false || !f.rec) return false;
-  const p = f.prompt?.trim() ?? '';
-  if (!p || p.startsWith('/')) return false;
+  if (!promptText(f.prompt)) return false;
   const r = f.rec;
   if ((r.promptCount ?? 0) < 2 || r.haikuTriedAt || r.nameBy || r.pendingName || r.branchTitle) return false;
   if (f.nameSource === 'user') return false;

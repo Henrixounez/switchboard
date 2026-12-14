@@ -36,7 +36,7 @@ afterEach(() => {
 const user = (content: unknown, extra: Record<string, unknown> = {}) => JSON.stringify({ type: 'user', message: { role: 'user', content }, ...extra });
 const assistant = (text: string) => JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text }] } });
 
-test('userTextOf: only what the user typed; caveats, command echoes, tool results, sidechains, slash commands and interruptions are not', () => {
+test('userTextOf: only what the user typed; caveats, bare command echoes, tool results, sidechains and interruptions are not', () => {
   assert.equal(userTextOf(user('  fix the  login\nredirect ')), 'fix the login redirect');
   assert.equal(userTextOf(user([{ type: 'text', text: 'add a retry' }, { type: 'image', source: {} }])), 'add a retry');
   assert.equal(userTextOf(user([{ type: 'tool_result', tool_use_id: 'x', content: 'ok' }])), null, 'a tool result');
@@ -44,7 +44,19 @@ test('userTextOf: only what the user typed; caveats, command echoes, tool result
   assert.equal(userTextOf(user('Plain text the harness injected', { isMeta: true })), null, 'meta, whatever it says');
   assert.equal(userTextOf(user('<command-name>/model</command-name>')), null, 'a slash command echo');
   assert.equal(userTextOf(user('<local-command-stdout>Set model</local-command-stdout>')), null);
-  assert.equal(userTextOf(user('/clear')), null);
+  assert.equal(userTextOf(user('/clear')), null, 'a bare slash command');
+  assert.equal(userTextOf(user('/Users/me/app/a.ts crashes on save')), '/Users/me/app/a.ts crashes on save', 'a path is not a command');
+  assert.equal(userTextOf(user('/worktree fix the failing CI')), 'fix the failing CI', 'a raw slash command: its arguments are the brief');
+  // observed 2026-12-14: a session opened with /worktree <brief> got "nothing to name yet: no message of yours in the transcript"
+  const wt = '<command-message>worktree</command-message>\n<command-name>/worktree</command-name>\n<command-args>Can you create a worktree\nand fix the failing CI</command-args>';
+  assert.equal(userTextOf(user(wt)), 'Can you create a worktree and fix the failing CI', 'a slash command stored with its arguments');
+  assert.equal(userTextOf(user('<command-message>x</command-message>\n<command-name>/x</command-name>\n<command-args></command-args>')), null, 'no arguments, nothing said');
+  // a message typed while Claude was working is no user line but an attachment
+  const queued = (a: Record<string, unknown>) => JSON.stringify({ type: 'attachment', attachment: { type: 'queued_command', commandMode: 'prompt', origin: { kind: 'human' }, ...a } });
+  assert.equal(userTextOf(queued({ prompt: 'https://gitlab.com/x/-/merge_requests/282' })), 'https://gitlab.com/x/-/merge_requests/282', 'typed mid-turn');
+  assert.equal(userTextOf(queued({ prompt: '<task-notification>done</task-notification>', origin: { kind: 'task-notification' } })), null, 'not typed by the user');
+  assert.equal(userTextOf(queued({ prompt: 'ls', commandMode: 'bash' })), null, 'a bash command');
+  assert.equal(userTextOf(JSON.stringify({ type: 'attachment', attachment: { type: 'date', date: 'x' } })), null);
   assert.equal(userTextOf(user('[Request interrupted by user]')), null);
   assert.equal(userTextOf(user('from a sub-agent', { isSidechain: true })), null);
   assert.equal(userTextOf(assistant('hello')), null);
@@ -59,6 +71,8 @@ test('firstUserPrompts: the first three real prompts, oldest first, each clipped
   assert.equal(p[2].length, SUGGEST_PROMPT_CLIP);
   assert.deepEqual(firstUserPrompts(lines, 1), ['first']);
   assert.deepEqual(firstUserPrompts([]), []);
+  const opened = [user('<command-name>/worktree</command-name><command-args>fix the CI</command-args>'), user('<command-name>/clear</command-name>'), JSON.stringify({ type: 'attachment', attachment: { type: 'queued_command', prompt: 'and the lint' } })];
+  assert.deepEqual(firstUserPrompts(opened), ['fix the CI', 'and the lint'], 'a session opened with a slash command and a message typed mid-turn');
 });
 
 /* ---------- the prompt and the answer ---------- */
@@ -258,6 +272,7 @@ test('wantsAutoHaiku: from the 2nd prompt, only a session still unnamed, once, n
   assert.equal(wantsAutoHaiku(cfg, f({}, { title: '📦 Feat - Switchboard upgrades', nameSource: 'hook' })), false, 'a hook-reported name is the user\'s');
   assert.equal(wantsAutoHaiku(cfg, f({}, { title: 'lokki-caisse-27', nameSource: 'derived' })), true, 'Claude\'s derived name is no name');
   assert.equal(wantsAutoHaiku(cfg, f({}, { prompt: '/clear' })), false);
+  assert.equal(wantsAutoHaiku(cfg, f({}, { prompt: '/worktree fix the CI' })), true, 'a slash command with arguments is a prompt');
   assert.equal(wantsAutoHaiku(cfg, { ...f(), rec: null }), false);
   assert.equal(DEFAULT_CONFIG.autoNameHaiku, true);
   assert.ok(SETTINGS.some((d) => d.id === 'autoNameHaiku' && d.kind === 'bool' && d.def === true), 'in the settings screen');
@@ -349,7 +364,7 @@ test('hook: a still unnamed session gets one background Haiku job on its 2nd pro
   hook('UserPromptSubmit', { prompt: 'first prompt' });
   assert.equal(spawned.length, 0, 'not on the 1st');
   hook('UserPromptSubmit', { prompt: '/clear' });
-  assert.equal(spawned.length, 0, 'a slash command is not a prompt');
+  assert.equal(spawned.length, 0, 'a bare slash command is not a prompt');
   hook('UserPromptSubmit', { prompt: 'second prompt' });
   assert.deepEqual(spawned, [{ id: 's1', job: { prompt: 'second prompt', branch: 'master', rich: true } }]);
   assert.ok(readRecord('s1')!.haikuTriedAt);

@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { autoTitle, mergeHookOutput, phasedTitle, readNameSource, sessionStartTitleOutput, wantsAutoTitle, type PhasePrefix } from '../autoname.ts';
-import { consumePending, displayName, spawnAutoName, wantsAutoHaiku, wantsHaikuName, wantsLateName, type AutoNameJob } from '../rename.ts';
+import { consumePending, displayName, promptText, spawnAutoName, wantsAutoHaiku, wantsHaikuName, wantsLateName, type AutoNameJob } from '../rename.ts';
 import { loadConfig, phaseConfigFor, type Config } from '../config.ts';
 import { applyPhase, type PhaseDeps } from '../phase-hook.ts';
 import { branchType } from '../phase.ts';
@@ -124,7 +124,7 @@ export function handleHook(eventName: string, stdin: string, opts: { title: bool
         } else {
           const prompt = typeof payload.prompt === 'string' ? payload.prompt : null;
           const title = typeof payload.session_title === 'string' ? payload.session_title : null;
-          if (prompt?.trim() && !prompt.trim().startsWith('/')) rec = { ...rec, promptCount: (rec.promptCount ?? 0) + 1 };
+          if (promptText(prompt)) rec = { ...rec, promptCount: (rec.promptCount ?? 0) + 1 };
           const nameSource = readNameSource(rec.pid);
           // the late auto-name: the cwd moved since the name was read from git (EnterWorktree), and the session still has no name of its own
           let late: { title: string; base: string } | null = null;
