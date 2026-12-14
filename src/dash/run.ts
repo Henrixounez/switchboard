@@ -92,7 +92,9 @@ import { serviceRows } from '../services/status.ts';
 import { STATUS_DURATIONS, clearStatus, endsAt, saveToken, setStatus, syncQuiet, verifyConnection } from '../slack/actions.ts';
 import { readToken } from '../slack/token.ts';
 import { dayKey } from '../slack/packs.ts';
-import { currentStatus, readSlackState, rollFor, updateSlackState } from '../slack/state.ts';
+import { currentStatus, freshItems, readSlackState, rollFor, updateSlackState } from '../slack/state.ts';
+import { generateFresh } from '../slack/fresh.ts';
+import { FRESH_PACK, packIds } from '../slack/packs.ts';
 import { slackConfig } from '../config.ts';
 import type { SlackView } from './status-pane.ts';
 import type { ServicesView } from './services-pane.ts';
@@ -236,7 +238,7 @@ export class Collector {
   /** The Slack status page's data: slack.json and the config, read each time (a small file). */
   slackView(now: number = Date.now()): SlackView {
     const st = readSlackState();
-    return { enabled: slackConfig(this.cfg).enabled, roll: rollFor(st, dayKey(now)), current: currentStatus(st, now), dnd: st.dnd && st.dnd.until > now ? st.dnd.until : null, token: this.slackToken };
+    return { enabled: slackConfig(this.cfg).enabled, roll: rollFor(st, dayKey(now)), current: currentStatus(st, now), dnd: st.dnd && st.dnd.until > now ? st.dnd.until : null, token: this.slackToken, fresh: freshItems(st) };
   }
 
   /** Is a Slack token stored? Asked of the Keychain when the Y page opens or a token was stored, not at every refresh. */
@@ -1154,6 +1156,15 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
       if (a.op === 'roll') {
         const day = dayKey(Date.now());
         updateSlackState((s) => ({ ...s, rollDay: day, roll: a.roll }));
+        return;
+      }
+      if (a.op === 'fresh') {
+        // one model call beside the screen; the new lines show on the "fresh" pack, which the page switches to
+        void generateFresh(a.pack === FRESH_PACK ? 'mix' : a.pack).then((r) => {
+          ui = { ...ui, flash: r.message };
+          if (r.ok && ui.status) ui = { ...ui, status: { ...ui.status, pack: Math.max(0, packIds(Date.now()).indexOf(FRESH_PACK)), at: 0 } };
+          if (!finished) draw();
+        });
         return;
       }
       if (a.op === 'check') {

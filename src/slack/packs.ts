@@ -47,6 +47,9 @@ const E: Record<string, string> = {
   tangerine: '🍊', world_map: '🗺️', mobile_phone_off: '📴', triangular_flag_on_post: '🚩', mortar_board: '🎓', airplane_arriving: '🛬',
   helicopter: '🚁', fog: '🌫️', parking: '🅿️', onion: '🧅', game_die: '🎲', outbox_tray: '📤', card_index_dividers: '🗂️', snail: '🐌',
   heart: '❤️', straight_ruler: '📏', thought_balloon: '💭', sunrise: '🌅', book: '📖', envelope: '✉️', repeat: '🔁',
+  camel: '🐫', jack_o_lantern: '🎃', spider_web: '🕸️', candy: '🍬', new: '🆕', tulip: '🌷', cherry_blossom: '🌸', watermelon: '🍉',
+  fallen_leaf: '🍂', maple_leaf: '🍁', shopping_bags: '🛍️', tophat: '🎩', couch_and_lamp: '🛋️', tv: '📺', camping: '🏕️', mountain: '⛰️',
+  rainbow: '🌈', thermometer: '🌡️', wind_blowing_face: '🌬️', sun_with_face: '🌞', bee: '🐝', bat: '🦇', bank: '🏦', receipt: '🧾', abacus: '🧮', money_with_wings: '💸',
 };
 
 /** Slack's shortcode for every glyph used here, for `--emoji 🚀`. */
@@ -72,10 +75,10 @@ const STARTUP = items('startup', [
   ['bulb', 'Double-clicking on deep work'],
   ['fire', 'Scaling mission-critical deliverables'],
   ['globe_with_meridians', 'Aligning on north-star metrics'],
-  ['zap', 'Hacking growth vectors (eating lunch)', 60],
+  ['zap', 'Hacking growth vectors over lunch', 60],
   ['dart', 'Pivoting to high-leverage outcomes'],
   ['hammer_and_wrench', 'Building the plane while flying it'],
-  ['battery', 'Recharging human capital (AFK)', 30],
+  ['battery', 'Recharging human capital, AFK', 30],
   ['handshake', 'Circling back to low-hanging fruit'],
   ['unicorn_face', '10x-ing my personal velocity'],
   ['ocean', 'Boiling the ocean, BRB', 20],
@@ -101,7 +104,7 @@ const STARTUP = items('startup', [
   ['rocket', 'Hyper-scaling my Tuesday'],
   ['chart_with_upwards_trend', 'Growth-hacking my inbox zero'],
   ['crystal_ball', 'Forecasting Q1 vibes'],
-  ['globe_with_meridians', 'Going global (from my desk)'],
+  ['globe_with_meridians', 'Going global from my desk'],
   ['key', 'Unlocking exponential synergy'],
   ['magnet', 'Magnetizing thought leadership'],
   ['zap', 'Turbocharging the value chain'],
@@ -122,7 +125,7 @@ const STARTUP = items('startup', [
   ['dart', 'Hitting the quarterly north star'],
   ['hammer_and_wrench', 'Retooling the operating model'],
   ['sparkles', 'Infusing AI into everything'],
-  ['robot_face', 'Automating my own job (slowly)'],
+  ['robot_face', 'Automating my own job slowly'],
   ['cloud', 'Moving fast and breaking nothing'],
   ['trophy', 'Winning the war for talent'],
   ['mag', 'Mining the long tail'],
@@ -161,8 +164,8 @@ const FOCUS = items('focus', [
   ['candle', 'Cultivating a focus-first culture', 120],
   ['black_nib', 'Wordsmithing the narrative', 60],
   ['desktop_computer', 'Single-threading on one priority', 90],
-  ['brain', 'Thinking strategically (eyes closed)', 20],
-  ['sparkles', 'Polishing the deliverable (again)', 60],
+  ['brain', 'Thinking strategically with my eyes closed', 20],
+  ['sparkles', 'Polishing the deliverable once more', 60],
   ['bulb', 'Incubating a game-changing idea', 45],
   ['mag', 'Doing a deep dive on the deep dive', 90],
   ['pencil2', 'Whiteboarding the target state', 60],
@@ -197,7 +200,7 @@ const MEETING = items('meeting', [
   ['microphone', 'Unmuting for strategic input', 15],
   ['inbox_tray', 'Triaging high-priority escalations', 45],
   ['busts_in_silhouette', 'Socializing the proposal', 45],
-  ['clipboard', 'Capturing action items (and actions)', 30],
+  ['clipboard', 'Capturing action items and inaction items', 30],
   ['calendar', 'Rescheduling the reschedule', 30],
   ['video_camera', 'Maintaining executive presence on camera', 60],
   ['mute', 'Mastering the art of the mute', 30],
@@ -215,7 +218,7 @@ const MEETING = items('meeting', [
   ['scales', 'Negotiating the scope of the scope', 45],
   ['chart_with_downwards_trend', 'Contextualizing the quarterly variance', 45],
   ['handshake', 'Securing executive buy-in', 45],
-  ['dart', 'Driving to a decision (eventually)', 45],
+  ['dart', 'Driving to a decision eventually', 45],
   ['pushpin', 'Tabling this for the next sync', 15],
   ['hugging_face', 'Providing radically candid feedback', 30],
   ['mega', 'Presenting the all-hands narrative', 60],
@@ -242,9 +245,9 @@ const FOOD = items('food', [
   ['taco', 'Pivoting to a taco strategy', 45],
   ['burrito', 'Wrapping up the lunch deliverable', 45],
   ['sushi', 'Rolling out the sushi initiative', 60],
-  ['cookie', 'Securing quick wins (cookies)', 15],
+  ['cookie', 'Securing quick wins with cookies', 15],
   ['doughnut', 'Fueling the donut-driven standup', 20],
-  ['cake', 'Celebrating a milestone (cake)', 20],
+  ['cake', 'Celebrating a milestone with cake', 20],
   ['ice_cream', 'Cooling down the burn rate', 15],
   ['avocado', 'Onboarding avocado toast', 30],
   ['baguette_bread', 'Sourcing artisanal carbohydrates', 20],
@@ -257,7 +260,7 @@ const FOOD = items('food', [
   ['bubble_tea', 'Leveraging a boba break', 30],
   ['stew', 'Slow-cooking a mid-day sync', 45],
   ['dumpling', 'Dumpling-driven stakeholder engagement', 45],
-  ['apple', 'Maintaining a balanced portfolio (fruit)', 10],
+  ['apple', 'Maintaining a balanced portfolio of fruit', 10],
   ['chocolate_bar', 'Injecting emergency sugar capital', 10],
   ['banana', 'Banking potassium for the afternoon', 5],
   ['beer', 'Networking after hours', 90],
@@ -271,7 +274,7 @@ const FOOD = items('food', [
 
 /** Stepping away, part two: AFK. */
 const AWAY = items('away', [
-  ['battery', 'Optimizing personal sustainability (AFK)', 30],
+  ['battery', 'Optimizing personal sustainability, AFK', 30],
   ['walking', 'Stepping away for async ideation', 20],
   ['sparkles', 'De-risking burnout metrics', 20],
   ['electric_plug', 'Unplugging to maximize ROI', 30],
@@ -283,7 +286,7 @@ const AWAY = items('away', [
   ['palm_tree', 'Out of office, in the zone'],
   ['house', 'Leveraging the remote-first model'],
   ['train2', 'Rebalancing on the 17:42', 60],
-  ['dog', 'Walking the dog (stakeholder)', 20],
+  ['dog', 'Walking my four-legged stakeholder', 20],
   ['sleeping', 'Logging off for system maintenance'],
   ['car', 'Commuting at velocity', 30],
   ['bus', 'Transiting between deliverables', 30],
@@ -293,7 +296,7 @@ const AWAY = items('away', [
   ['baby', 'Handling a family-side deliverable', 45],
   ['school_satchel', 'Executing the school-run sprint', 45],
   ['shopping_cart', 'Sourcing groceries strategically', 45],
-  ['wave', 'Back in five (fifteen)', 15],
+  ['wave', 'Back in five, fifteen at most', 15],
   ['door', 'Stepping out of the building', 20],
   ['bed', 'Sunsetting for the evening'],
   ['tent', 'Disconnecting to reconnect'],
@@ -330,7 +333,7 @@ const SHIP = items('ship', [
   ['pray', 'Deploying with executive confidence', 20],
   ['dancer', 'Merging in lockstep', 20],
   ['bomb', 'De-risking a Friday deploy', 20],
-  ['ship', 'Shipping on schedule (ish)', 60],
+  ['ship', 'Shipping on an approximate schedule', 60],
   ['airplane_departure', 'Taking the release off the runway', 30],
   ['label', 'Tagging the release candidate', 20],
   ['ambulance', 'Triaging a production escalation', 45],
@@ -343,7 +346,7 @@ const MONDAY = items('monday', [
   ['sleepy', 'Ramping up to full capacity', 90],
   ['weary', 'Absorbing the weekly kickoff', 90],
   ['sunrise', 'Launching a fresh fiscal week', 120],
-  ['calendar', 'Planning the week (ignoring the plan)', 60],
+  ['calendar', 'Planning the week and ignoring the plan', 60],
   ['muscle', 'Mobilizing Monday momentum', 90],
   ['inbox_tray', 'Triaging the weekend backlog', 60],
   ['tea', 'Warming up the engines', 30],
@@ -353,13 +356,13 @@ const MONDAY = items('monday', [
 ]);
 
 const FRIDAY = items('friday', [
-  ['beers', 'Wrapping the week (no deploys)'],
+  ['beers', 'Wrapping the week with no deploys'],
   ['sunglasses', 'Entering low-power Friday mode'],
   ['tada', 'Celebrating the weekly close'],
   ['no_entry_sign', 'Enforcing the Friday deploy freeze'],
   ['sparkles', 'Only low-risk changes today'],
   ['partying_face', 'Offboarding the work week'],
-  ['cocktail', 'Networking at an offsite (mentally)'],
+  ['cocktail', 'Networking at a mental offsite'],
   ['clinking_glasses', 'Toasting the sprint outcomes'],
   ['sunny', 'Sunsetting the week'],
   ['dancer', 'Transitioning to weekend mode'],
@@ -370,12 +373,12 @@ const FRIDAY = items('friday', [
   ['crossed_fingers', 'Hoping for zero pages'],
   ['eyes', 'Monitoring the clock closely'],
   ['battery', 'Running at 3 percent capacity'],
-  ['ghost', 'Ghosting the week (professionally)'],
+  ['ghost', 'Ghosting the week professionally'],
 ]);
 
 const XMAS = items('xmas', [
   ['christmas_tree', 'Decking the roadmap'],
-  ['santa', 'Auditing the list (the backlog)'],
+  ['santa', 'Auditing the list, also known as the backlog'],
   ['snowflake', 'Freezing the roadmap for winter'],
   ['gift', 'Unwrapping Q1 deliverables'],
   ['star2', 'Entering the holiday freeze'],
@@ -392,11 +395,197 @@ const XMAS = items('xmas', [
   ['ribbon', 'Wrapping the year-end deliverables'],
   ['chestnut', 'Roasting chestnuts and the roadmap'],
   ['tangerine', 'Optimizing clementine intake'],
-  ['pray', 'Grateful for the year (mostly)'],
+  ['pray', 'Grateful for the year, mostly'],
   ['sleeping', 'Entering holiday hibernation mode'],
 ]);
 
-export interface Pack { id: string; label: string; items: StatusItem[] }
+const TUESDAY = items('tuesday', [
+  ['gear', 'Operating at normal capacity', 60],
+  ['chart_with_upwards_trend', 'Building momentum from Monday', 60],
+  ['inbox_tray', 'Clearing the Monday backlog', 60],
+  ['date', 'Syncing on the sync from yesterday', 45],
+  ['dart', 'Executing against weekly priorities', 90],
+  ['muscle', 'Hitting the Tuesday stride', 90],
+  ['handshake', 'Following up on Monday follow-ups', 45],
+  ['bulb', 'Ideating post Monday kickoff', 60],
+  ['taco', 'Embracing the taco strategy', 45],
+  ['coffee', 'Caffeinating for Tuesday execution', 10],
+  ['seedling', 'Nurturing the week from the ground up', 90],
+]);
+
+const WEDNESDAY = items('wednesday', [
+  ['camel', 'Cresting the hump', 60],
+  ['mountain', 'Reaching the midweek summit', 60],
+  ['scales', 'Balancing the week at the halfway point', 60],
+  ['hourglass', 'Time-boxing the midweek slump', 45],
+  ['bar_chart', 'Reviewing midweek progress', 45],
+  ['coffee', 'Refueling at the midweek checkpoint', 10],
+  ['chart_with_downwards_trend', 'Managing midweek energy levels', 60],
+  ['compass', 'Recalibrating at the midpoint', 45],
+  ['alarm_clock', 'Counting down to Friday', 60],
+  ['sparkles', 'Delivering a midweek miracle', 60],
+]);
+
+const THURSDAY = items('thursday', [
+  ['hourglass_flowing_sand', 'Entering the final stretch', 60],
+  ['runner', 'Sprinting toward the weekend', 60],
+  ['alarm_clock', 'Almost Friday, effectively', 60],
+  ['checkered_flag', 'Closing out the week deliverables', 90],
+  ['memo', 'Drafting the Friday handoff', 60],
+  ['dart', 'Prioritizing what actually ships this week', 90],
+  ['crossed_fingers', 'Praying for a quiet Friday', 60],
+  ['package', 'Wrapping up weekly commitments', 90],
+  ['coffee', 'Fueling the pre-Friday push', 10],
+  ['sunrise', 'Preparing for the weekend transition', 60],
+]);
+
+const WEEKEND = items('weekend', [
+  ['couch_and_lamp', 'Operating in low-power weekend mode'],
+  ['bed', 'Maximizing weekend recovery'],
+  ['tv', 'Binge-watching strategic content'],
+  ['sunny', 'Harvesting weekend vitamin D', 60],
+  ['pancakes', 'Executing a weekend brunch initiative', 90],
+  ['walking', 'Taking a weekend walking meeting', 60],
+  ['camping', 'Off-site, indefinitely'],
+  ['books', 'Upskilling on the couch', 120],
+  ['sleeping', 'Offline for weekend maintenance'],
+  ['house', 'Working from the home campus'],
+  ['coffee', 'Slow-brewing the weekend', 30],
+]);
+
+const NEWYEAR = items('newyear', [
+  ['fireworks', 'Kicking off the new year roadmap'],
+  ['calendar', 'Planning the year in one sitting'],
+  ['dart', 'Setting aggressive annual OKRs'],
+  ['muscle', 'Committing to new year resolutions'],
+  ['chart_with_upwards_trend', 'Targeting 10x growth this year'],
+  ['tophat', 'Rebooting the annual strategy'],
+  ['sparkles', 'Fresh year, fresh deliverables'],
+  ['inbox_tray', 'Clearing the pre-holiday backlog'],
+  ['coffee', 'Easing back into execution', 30],
+  ['new', 'Onboarding the new year'],
+  ['gear', 'Reactivating after the holiday freeze'],
+]);
+
+const WINTER = items('winter', [
+  ['snowflake', 'Weathering the winter quarter'],
+  ['cold_face', 'Operating below optimal temperature'],
+  ['thermometer', 'Monitoring the office temperature'],
+  ['coffee', 'Hibernating with a hot beverage', 20],
+  ['scarf', 'Layering up for Q1 execution'],
+  ['wind_blowing_face', 'Navigating the winter headwinds'],
+  ['bed', 'Conserving energy until spring'],
+  ['tea', 'Sipping tea at a strategic pace', 15],
+  ['snowflake', 'Remaining cool under pressure'],
+  ['sunny', 'Awaiting spring with cautious optimism'],
+  ['bar_chart', 'Delivering Q1 results indoors'],
+]);
+
+const SPRING = items('spring', [
+  ['cherry_blossom', 'Blossoming into Q2 initiatives'],
+  ['tulip', 'Growing the pipeline organically'],
+  ['seedling', 'Seeding the spring roadmap'],
+  ['sunny', 'Welcoming the longer days'],
+  ['herb', 'Refreshing the strategy for spring'],
+  ['bee', 'Busy as a bee on deliverables'],
+  ['rainbow', 'Pivoting after the spring showers'],
+  ['bike', 'Commuting under blue skies', 30],
+  ['umbrella', 'Weathering unpredictable spring conditions'],
+  ['sparkles', 'Spring cleaning the backlog'],
+]);
+
+const SUMMER = items('summer', [
+  ['beach_with_umbrella', 'Operating in summer mode'],
+  ['sunglasses', 'Running a reduced summer schedule'],
+  ['ice_cream', 'Cooling the burn rate with ice cream', 15],
+  ['watermelon', 'Hydrating at summer scale', 15],
+  ['sun_with_face', 'Basking in the summer slowdown'],
+  ['palm_tree', 'Out of office, in summer mode'],
+  ['airplane', 'Preparing for annual leave'],
+  ['tent', 'Offsite at a campsite'],
+  ['sunny', 'Weathering the summer heatwave'],
+  ['swimmer', 'Cooling off at the pool', 60],
+  ['cocktail', 'Networking on a terrace', 90],
+]);
+
+const RENTREE = items('rentree', [
+  ['school_satchel', 'Returning to work refreshed'],
+  ['calendar', 'Planning the September relaunch'],
+  ['books', 'Upskilling for the new season'],
+  ['inbox_tray', 'Digging out of the summer inbox'],
+  ['rocket', 'Relaunching after the summer pause'],
+  ['coffee', 'Reactivating the coffee supply', 10],
+  ['chart_with_upwards_trend', 'Reviving the pipeline post vacation'],
+  ['dart', 'Setting the back-to-work priorities'],
+  ['muscle', 'Rebuilding corporate stamina'],
+  ['pencil2', 'Sharpening the pencils for Q4'],
+]);
+
+const AUTUMN = items('autumn', [
+  ['fallen_leaf', 'Falling into Q4 planning'],
+  ['maple_leaf', 'Turning over a new leaf'],
+  ['coffee', 'Brewing a pumpkin-spiced strategy', 20],
+  ['umbrella', 'Navigating the autumn rain'],
+  ['bar_chart', 'Closing the books on Q3'],
+  ['tea', 'Warming up the Q4 pipeline', 15],
+  ['chestnut', 'Harvesting the autumn results'],
+  ['scarf', 'Layering up for budget season'],
+  ['calendar', 'Locking the Q4 roadmap'],
+  ['rainbow', 'Finding silver linings in October'],
+]);
+
+const HALLOWEEN = items('halloween', [
+  ['jack_o_lantern', 'Carving out time for pumpkins'],
+  ['ghost', 'Haunting the open action items'],
+  ['spider_web', 'Untangling a web of dependencies'],
+  ['candy', 'Securing a sugar-based quick win', 15],
+  ['ghost', 'Ghosting the weekly sync'],
+  ['jack_o_lantern', 'Operating in spooky season mode'],
+  ['candy', 'Trading candy for stakeholder buy-in', 15],
+  ['bat', 'Flying under the radar'],
+  ['spider_web', 'Spinning a corporate web'],
+  ['ghost', 'Haunted by an unresolved ticket'],
+]);
+
+const BLACKFRIDAY = items('blackfriday', [
+  ['shopping_bags', 'Optimizing for peak commerce volume'],
+  ['money_with_wings', 'Capturing Black Friday upside'],
+  ['chart_with_upwards_trend', 'Riding the peak demand curve'],
+  ['package', 'Fulfilling the surge deliverables'],
+  ['label', 'Discounting everything except my time'],
+  ['shopping_cart', 'Abandoning my cart strategically'],
+  ['zap', 'Surfing the promotional wave'],
+  ['eyes', 'Monitoring conversion rates closely'],
+  ['coffee', 'Fueling the traffic spike', 10],
+  ['moneybag', 'Maximizing the holiday run rate'],
+]);
+
+const QUARTEREND = items('quarterend', [
+  ['bank', 'Closing the quarter strongly'],
+  ['abacus', 'Reconciling the quarterly numbers'],
+  ['receipt', 'Filing the expense reports', 45],
+  ['chart_with_upwards_trend', 'Pushing for quarter-end targets'],
+  ['calendar', 'Sprinting to the quarter close'],
+  ['dart', 'Chasing the final quarterly target'],
+  ['hourglass_flowing_sand', 'Racing the quarter-end deadline'],
+  ['muscle', 'Powering through the quarterly close'],
+  ['sparkles', 'Polishing the quarterly narrative'],
+  ['scales', 'Balancing the books and my sanity'],
+  ['checkered_flag', 'Approaching the quarterly finish line'],
+]);
+
+/** A pack with a `when` shows only on the days it fits (and leads the mix then); one without is always there. */
+export interface Pack { id: string; label: string; items: StatusItem[]; when?: (d: Date) => boolean }
+
+/** Months are 0-based. */
+const between = (d: Date, m1: number, d1: number, m2: number, d2: number): boolean => {
+  const k = d.getMonth() * 100 + d.getDate();
+  const a = m1 * 100 + d1;
+  const b = m2 * 100 + d2;
+  return a <= b ? k >= a && k <= b : k >= a || k <= b;
+};
+/** The last ten days of a calendar quarter. */
+const quarterEnd = (d: Date): boolean => [2, 5, 8, 11].includes(d.getMonth()) && d.getDate() >= new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate() - 9;
 
 const PACKS: Pack[] = [
   { id: 'startup', label: 'startup', items: STARTUP },
@@ -405,9 +594,22 @@ const PACKS: Pack[] = [
   { id: 'food', label: 'food', items: FOOD },
   { id: 'away', label: 'away', items: AWAY },
   { id: 'ship', label: 'ship', items: SHIP },
-  { id: 'monday', label: 'monday', items: MONDAY },
-  { id: 'friday', label: 'friday', items: FRIDAY },
-  { id: 'xmas', label: 'xmas', items: XMAS },
+  { id: 'monday', label: 'monday', items: MONDAY, when: (d) => d.getDay() === 1 },
+  { id: 'tuesday', label: 'tuesday', items: TUESDAY, when: (d) => d.getDay() === 2 },
+  { id: 'wednesday', label: 'wednesday', items: WEDNESDAY, when: (d) => d.getDay() === 3 },
+  { id: 'thursday', label: 'thursday', items: THURSDAY, when: (d) => d.getDay() === 4 },
+  { id: 'friday', label: 'friday', items: FRIDAY, when: (d) => d.getDay() === 5 },
+  { id: 'weekend', label: 'weekend', items: WEEKEND, when: (d) => d.getDay() === 0 || d.getDay() === 6 },
+  { id: 'quarterend', label: 'quarterend', items: QUARTEREND, when: quarterEnd },
+  { id: 'newyear', label: 'newyear', items: NEWYEAR, when: (d) => between(d, 0, 2, 0, 20) },
+  { id: 'winter', label: 'winter', items: WINTER, when: (d) => between(d, 0, 21, 2, 19) },
+  { id: 'spring', label: 'spring', items: SPRING, when: (d) => between(d, 2, 20, 5, 20) },
+  { id: 'summer', label: 'summer', items: SUMMER, when: (d) => between(d, 5, 21, 7, 31) },
+  { id: 'rentree', label: 'rentree', items: RENTREE, when: (d) => between(d, 8, 1, 8, 25) },
+  { id: 'autumn', label: 'autumn', items: AUTUMN, when: (d) => between(d, 8, 26, 10, 19) },
+  { id: 'halloween', label: 'halloween', items: HALLOWEEN, when: (d) => between(d, 9, 18, 9, 31) },
+  { id: 'blackfriday', label: 'blackfriday', items: BLACKFRIDAY, when: (d) => between(d, 10, 20, 10, 30) },
+  { id: 'xmas', label: 'xmas', items: XMAS, when: (d) => between(d, 11, 1, 0, 6) },
 ];
 
 /** How many lines every pack holds, the generator not counted. */
@@ -415,12 +617,24 @@ export function packSize(id: string): number {
   return PACKS.find((p) => p.id === id)?.items.length ?? 0;
 }
 
-/** Pure: the pack ids on offer on this day ("mix" first); monday only on a Monday, friday on a Friday, xmas from 1 December to 6 January. */
+/** The pack of lines Haiku wrote on request (src/slack/fresh.ts): kept in slack.json, shown last. */
+export const FRESH_PACK = 'fresh';
+
+/** Every shortcode the packs know: what the model may choose from, so a fresh line never carries an emoji Slack might not have. */
+export function knownCodes(): string[] { return Object.keys(E); }
+export function glyphOf(code: string): string | null { return E[code] ?? null; }
+/** Every hand-written line, lower-cased: what a fresh line must not repeat. */
+export function allLineTexts(): string[] { return PACKS.flatMap((p) => p.items.map((i) => i.text.toLowerCase())); }
+
+/** Pure: the pack ids on offer on this day: "mix" first, the always-on packs, the ones that fit the day of the week or the time of year, "fresh" last. */
 export function packIds(now: number): string[] {
   const d = new Date(now);
-  const xmas = d.getMonth() === 11 || (d.getMonth() === 0 && d.getDate() <= 6);
-  const here = (id: string) => (id === 'friday' ? d.getDay() === 5 : id === 'monday' ? d.getDay() === 1 : id === 'xmas' ? xmas : true);
-  return ['mix', ...PACKS.filter((p) => here(p.id)).map((p) => p.id)];
+  return ['mix', ...PACKS.filter((p) => !p.when || p.when(d)).map((p) => p.id), FRESH_PACK];
+}
+
+/** Pure: the ids of the packs that depend on the day (the order they appear in). */
+export function contextualPacks(): string[] {
+  return PACKS.filter((p) => p.when).map((p) => p.id);
 }
 
 export function packLabel(id: string): string {
@@ -457,15 +671,10 @@ const PERSONAL = [
 /** Mundane human activities in corporate clothes: "Executing a midday nutrition pivot". */
 const MUNDANE = [
   'midday nutrition pivot', 'hydration sprint', 'restroom offsite', 'caffeine-led sync', 'cognitive reboot', 'strategic power nap', 'biological break',
-  'mandatory system reboot', 'decompression retrospective', 'ergonomic realignment', 'snack-based standup', 'walking meeting (no agenda)',
-  'lunch-and-learn (lunch only)', 'quarterly stretch goal', 'mindfulness deep dive', 'low-power mode', 'sleep-based reset', 'window-gazing session',
+  'mandatory system reboot', 'decompression retrospective', 'ergonomic realignment', 'snack-based standup', 'walking meeting with no agenda',
+  'lunch-and-learn without the learn', 'quarterly stretch goal', 'mindfulness deep dive', 'low-power mode', 'sleep-based reset', 'window-gazing session',
 ];
 const MUNDANE_VERBS = ['Executing a', 'Scheduling a', 'Running a', 'Launching a', 'Facilitating a', 'Hosting a', 'Piloting a'];
-/** The honest part, in brackets: short. */
-const TRUTHS = [
-  'eating lunch', 'AFK', 'BRB', 'coffee', 'in a call', 'thinking', 'reading Slack', 'on mute', 'offline', 'napping', '5 min', 'on a walk', 'on hold',
-  'ask me later', 'in my head', 'lunch', 'off-site',
-];
 /** For the mundane shape: an emoji that fits a nap, a lunch or a walk. */
 const HUMAN_EMOJI = ['sleeping', 'coffee', 'walking', 'green_salad', 'battery', 'herb', 'electric_plug', 'sandwich', 'tea'] as const;
 const EMOJI = [
@@ -504,8 +713,7 @@ export function generateStartup(rnd: () => number): StatusItem {
       : shape === 2 ? pick(rnd, VERBS) + ' ' + pick(rnd, NOUNS)
       : shape <= 4 ? pick(rnd, VERBS) + (shape === 3 ? ' my own ' : ' my ') + pick(rnd, PERSONAL)
       : pick(rnd, MUNDANE_VERBS) + ' ' + pick(rnd, MUNDANE);
-    const withTruth = shape <= 4 && rnd() < 0.3 ? core + ' (' + pick(rnd, TRUTHS) + ')' : core;
-    const text = withTruth.length <= GENERATED_MAX ? withTruth : core;
+    const text = core;
     if (text.length <= GENERATED_MAX || tries > 12) return { code, glyph, text: text.slice(0, STATUS_MAX), pack: 'startup' };
   }
 }
@@ -530,13 +738,16 @@ export function dayKey(now: number): string {
  * Pure: the suggestions of a pack for a day. "mix" is a blend: two made-up startup lines, one from the pasted startup list, then
  * one from each of the other packs in turn (the contextual ones, friday and christmas, first). `roll` is the "show me others" counter.
  */
-export function suggest(pack: string, now: number, roll = 0): StatusItem[] {
+export function suggest(pack: string, now: number, roll = 0, fresh: readonly StatusItem[] = []): StatusItem[] {
   const rnd = rng(dayKey(now) + ':' + pack + ':' + roll);
+  if (pack === FRESH_PACK) return shuffled(fresh, rnd).slice(0, 9);
   const ids = packIds(now);
   if (pack === 'mix') {
     const out: StatusItem[] = [generateStartup(rnd), generateStartup(rnd), shuffled(STARTUP, rnd)[0]];
     const others = PACKS.filter((p) => p.id !== 'startup' && ids.includes(p.id));
-    const first = others.filter((p) => p.id === 'friday' || p.id === 'xmas');
+    // a day with fresh lines in the drawer: one of them joins the mix
+    if (fresh.length) out.push(shuffled(fresh, rnd)[0]);
+    const first = others.filter((p) => p.when);
     for (const p of [...first, ...shuffled(others.filter((q) => !first.includes(q)), rnd)]) out.push(shuffled(p.items, rnd)[0]);
     return out.slice(0, 9);
   }

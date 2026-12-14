@@ -13,7 +13,7 @@ export function openStatus(ui: UiState, ctx: DashCtx): Reduced {
 const ENABLE_ASK = 'turn ON slack.enabled? switchboard may then change your Slack status and snooze your Slack notifications (needs the token from sb slack setup)';
 
 export function statusKey(ui: UiState, st: StatusUi, key: Key, ctx: DashCtx, now: number): Reduced {
-  const items = statusItems(st, now);
+  const items = statusItems(st, now, ctx.slack?.fresh);
   const put = (p: Partial<StatusUi>): Reduced => ({ ui: { ...ui, flash: null, status: { ...st, ...p } }, action: null });
   const move = (n: number) => put({ at: Math.max(0, Math.min(items.length - 1, n)) });
   const packs = packIds(now).length;
@@ -58,6 +58,7 @@ export function statusKey(ui: UiState, st: StatusUi, key: Key, ctx: DashCtx, now
       if (ch === 'r') return reroll();
       if (ch === 'c') return clear;
       if (ch === 'e') return write;
+      if (ch === 'f') return { ui: { ...ui, flash: 'asking Haiku for a fresh batch …' }, action: { t: 'slack', op: 'fresh', pack: packIds(now)[Math.min(st.pack, packIds(now).length - 1)] } };
       if (ch === 'E') return toggle;
       if (ch === 'p') return token;
       if (ch === 'v') return verify;

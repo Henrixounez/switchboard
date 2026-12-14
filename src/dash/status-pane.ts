@@ -14,6 +14,8 @@ export interface SlackView {
   current: { text: string; code: string; until: number | null } | null;
   /** The Slack snooze started with quiet mode, while it lasts. */
   dnd: number | null;
+  /** The lines Haiku wrote on request (the "fresh" pack), newest first. */
+  fresh?: StatusItem[];
   /** Is a token stored? Read when the page opens (the Keychain is not asked at every refresh): unknown until then. */
   token?: 'yes' | 'no' | 'unknown';
 }
@@ -24,9 +26,9 @@ export interface StatusUi { at: number; pack: number; dur: number; roll: number 
 type Paint = (code: string, s: string) => string;
 
 /** Pure: the suggestions the page shows. */
-export function statusItems(st: StatusUi, now: number): StatusItem[] {
+export function statusItems(st: StatusUi, now: number, fresh: readonly StatusItem[] = []): StatusItem[] {
   const ids = packIds(now);
-  return suggest(ids[Math.max(0, Math.min(st.pack, ids.length - 1))], now, st.roll);
+  return suggest(ids[Math.max(0, Math.min(st.pack, ids.length - 1))], now, st.roll, fresh);
 }
 
 const hhmm = (t: number) => new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
@@ -49,7 +51,7 @@ export function statusPane(st: StatusUi, v: SlackView | undefined, w: number, h:
   while (from < pi && chips.slice(from, pi + 1).reduce((n, x) => n + x.text.length, 0) > tw - 2) from++;
   lines.push(' ' + (from > 0 ? c('90', '‹') : '') + chips.slice(from).map((x) => (x.i === pi ? c('1;36', x.text) : c('90', x.text))).join(''));
   lines.push('');
-  const items = statusItems(st, now);
+  const items = statusItems(st, now, v?.fresh);
   const entries: Array<{ y: number; value: string }> = [];
   items.forEach((it, i) => {
     const sel = i === st.at;
@@ -57,9 +59,11 @@ export function statusPane(st: StatusUi, v: SlackView | undefined, w: number, h:
     const hint = it.minutes ? (it.minutes >= 60 ? it.minutes / 60 + 'h' : it.minutes + 'm') : '';
     lines.push(' ' + (sel ? c('1;36', '▸ ') : '  ') + c('90', String(i + 1) + ' ') + it.glyph + ' ' + (sel ? c('1', clipW(it.text, tw - 12)) : clipW(it.text, tw - 12)) + (hint ? c('90', '  ' + hint) : ''));
   });
+  if (!items.length) lines.push(' ' + c('90', clipW(ids[pi] === 'fresh' ? 'nothing here yet: press f to ask Haiku for a fresh batch (one model call)' : 'nothing in this pack', tw - 1)));
   lines.push('');
   lines.push(' ' + c('90', 'for ') + STATUS_DURATIONS.map((x, i) => (i === st.dur ? c('1;36', '[' + x.label + ']') : c('90', ' ' + x.label + ' '))).join(''));
-  while (lines.length < h - 1) lines.push('');
-  lines.push(' ' + c('90', clipW('↑↓ choose · ←→ pack · enter set · t duration · r others · c clear · e write · E on/off · p token · v check · esc', tw)));
+  while (lines.length < h - 2) lines.push('');
+  lines.push(' ' + c('90', clipW('↑↓ choose · ←→ pack · enter set · t duration · r others · f fresh (Haiku)', tw)));
+  lines.push(' ' + c('90', clipW('c clear · e write · E Slack on/off · p token · v check · esc back', tw)));
   return { lines: lines.slice(0, h), entries: entries.filter((e) => e.y < h) };
 }

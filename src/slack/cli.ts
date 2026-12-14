@@ -4,13 +4,16 @@ import { parseDuration } from '../caffeinate/state.ts';
 import { SlackClient, errorText } from './api.ts';
 import { clearStatus, clientOrError, endsAt, hhmm, setStatus, SLACK_OFF, type SlackDeps } from './actions.ts';
 import { STATUS_MAX, dayKey, glyphFor, packIds, packLabel, parseEmoji, suggest, type StatusItem } from './packs.ts';
-import { currentStatus, readSlackState, rollFor, updateSlackState } from './state.ts';
+import { currentStatus, freshItems, readSlackState, rollFor, updateSlackState } from './state.ts';
+import { FRESH_COUNT, generateFresh } from './fresh.ts';
+import type { RunClaude } from '../summary.ts';
 import { KEYCHAIN_COMMAND, readToken } from './token.ts';
 
 export const STATUS_HELP = `  sb status [--pack mix|startup|focus|meeting|food|away|ship|monday|friday|xmas]   today's Slack status suggestions, numbered (offline)
   sb status <n> [--for 90m | --until 17:30 | --forever] [--pack P]   set suggestion n (default end: its own, else 19:00)
   sb status set "text" [--emoji :rocket:] [--for 2h]   your own words (100 characters at most)
   sb status random [--pack P] | more | clear   a surprise, other suggestions, or no status; --dry-run shows without writing
+  sb status fresh [--pack P] [--n 12]   ask Haiku for new lines in that pack's voice (one model call; they land in the "fresh" pack: sb status --pack fresh)
   sb slack setup   the app manifest, where to store the token, and a connection check (needs slack.enabled in config.json to set anything)`;
 
 export const MANIFEST = `display_information:
@@ -33,6 +36,8 @@ export interface StatusIo {
   now: () => number;
   cfg: Config;
   deps: SlackDeps;
+  /** The model call behind `fresh`; absent = the real Haiku (never under test). */
+  run?: RunClaude;
 }
 
 function flagValue(args: string[], name: string): string | null | undefined {
@@ -89,7 +94,9 @@ function show(io: StatusIo, pack: string): void {
   const st = readSlackState();
   const cur = currentStatus(st, now);
   io.log('status: ' + (cur ? glyphFor(cur.code) + ' ' + cur.text + (cur.until ? ' (until ' + hhmm(cur.until) + ')' : '') : 'none set from here'));
-  suggest(pack, now, rollFor(st, dayKey(now))).forEach((it, i) => io.log(line(i, it)));
+  const list = suggest(pack, now, rollFor(st, dayKey(now)), freshItems(st));
+  list.forEach((it, i) => io.log(line(i, it)));
+  if (!list.length) io.log(pack === 'fresh' ? 'no fresh lines yet: sb status fresh asks Haiku for a batch (one model call)' : 'nothing in that pack');
   io.log('packs: ' + packIds(now).map((p) => (p === pack ? '[' + packLabel(p) + ']' : packLabel(p))).join(' ') + '   sb status <n> to set, more for others');
   if (!slackConfig(io.cfg).enabled) io.log('(Slack is off: set "slack": { "enabled": true } in config.json to set these)');
 }
@@ -111,7 +118,8 @@ export async function runStatus(args: string[], io: StatusIo): Promise<number> {
   if (sub === undefined) { show(io, pack); return 0; }
 
   if (/^\d+$/.test(sub)) {
-    const list = suggest(pack, now, rollFor(readSlackState(), dayKey(now)));
+    const st0 = readSlackState();
+    const list = suggest(pack, now, rollFor(st0, dayKey(now)), freshItems(st0));
     const item = list[Number(sub) - 1];
     if (!item) { io.err('no suggestion ' + sub + ' (1 to ' + list.length + ')'); return 2; }
     const until = endFromFlags(args, item, now, io.err);
@@ -125,8 +133,21 @@ export async function runStatus(args: string[], io: StatusIo): Promise<number> {
       show(io, pack);
       return 0;
     }
+    case 'fresh': {
+      const nArg = flagValue(args, '--n');
+      const n = nArg === undefined ? FRESH_COUNT : Number(nArg);
+      if (!Number.isFinite(n) || n < 1) { io.err('--n takes a count, like 12'); return 2; }
+      const r = await generateFresh(pack, { n, run: io.run, now: io.now });
+      if (!r.ok) { io.err(r.message); return 1; }
+      io.log(r.message);
+      for (const it of r.items) io.log('  ' + it.glyph + ' ' + it.text);
+      io.log('sb status --pack fresh lists them numbered, sb status <n> --pack fresh sets one');
+      return 0;
+    }
     case 'random': {
-      const list = suggest(pack, now, Math.floor(Math.random() * 1e6));
+      const st1 = readSlackState();
+      const list = suggest(pack, now, Math.floor(Math.random() * 1e6), freshItems(st1));
+      if (!list.length) { io.err('nothing to pick from in that pack: sb status fresh asks Haiku for lines'); return 1; }
       const item = list[Math.floor(Math.random() * list.length)];
       const until = endFromFlags(args, item, now, io.err);
       return until === 'bad' ? 2 : apply(item, until);
@@ -148,7 +169,7 @@ export async function runStatus(args: string[], io: StatusIo): Promise<number> {
       return until === 'bad' ? 2 : apply({ text, code }, until);
     }
     default:
-      io.err('usage: sb status [n | set "text" | random | more | clear] [--pack P] [--for 2h] [--dry-run]');
+      io.err('usage: sb status [n | set "text" | random | more | fresh | clear] [--pack P] [--for 2h] [--dry-run]');
       return 2;
   }
 }

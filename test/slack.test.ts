@@ -72,6 +72,7 @@ test('every pack line is short and deadpan: at most 48 characters, no exclamatio
     for (let roll = 0; roll < 30; roll++) for (const it of suggest(id, MON_DEC, roll)) {
       assert.ok(it.text.length <= 48, id + ' too long (' + it.text.length + '): ' + it.text);
       assert.ok(!/[!?]/.test(it.text), id + ' is too excited: ' + it.text);
+      assert.ok(!/[()]/.test(it.text), id + ' hedges in brackets: ' + it.text);
       assert.ok(!/\p{Extended_Pictographic}/u.test(it.text), id + ' has an emoji in its text: ' + it.text);
     }
   }
@@ -81,6 +82,46 @@ test('the generator also dresses mundane life in corporate clothes (midday nutri
   const all = Array.from({ length: 600 }, (_, i) => generateStartup(rng('m' + i)).text);
   assert.ok(all.some((x) => /^(Executing|Scheduling|Running|Launching|Facilitating|Hosting|Piloting) a /.test(x)), 'some are the mundane kind');
   assert.ok(all.some((x) => / my (own )?/.test(x)) && all.some((x) => /^[A-Z][a-z-]+ \S+ \S+$/.test(x)));
+});
+
+test('the calendar: a pack for every weekday, the weekend, each season and the usual dates of the year', () => {
+  const on = (y: number, m: number, d: number) => packIds(new Date(y, m - 1, d, 10).getTime());
+  const day = (d: number) => on(2026, 6, d); // June 2026: the 8th is a Monday
+  assert.ok(day(8).includes('monday') && day(9).includes('tuesday') && day(10).includes('wednesday') && day(11).includes('thursday') && day(12).includes('friday'));
+  assert.ok(day(13).includes('weekend') && day(14).includes('weekend'));
+  for (const [d, id] of [[8, 'monday'], [9, 'tuesday'], [10, 'wednesday'], [11, 'thursday'], [12, 'friday'], [13, 'weekend']] as const) {
+    const others = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'weekend'].filter((x) => x !== id);
+    assert.ok(!others.some((x) => day(d).includes(x)), id + ' alone');
+  }
+  assert.ok(on(2027, 1, 5).includes('newyear') && !on(2027, 1, 21).includes('newyear'));
+  assert.ok(on(2027, 2, 10).includes('winter') && !on(2027, 3, 20).includes('winter'));
+  assert.ok(on(2026, 4, 15).includes('spring') && on(2026, 3, 20).includes('spring') && !on(2026, 6, 21).includes('spring'));
+  assert.ok(on(2026, 7, 14).includes('summer') && on(2026, 8, 31).includes('summer') && !on(2026, 9, 1).includes('summer'));
+  assert.ok(on(2026, 9, 10).includes('rentree') && !on(2026, 9, 26).includes('rentree'));
+  assert.ok(on(2026, 10, 5).includes('autumn') && on(2026, 11, 5).includes('autumn') && !on(2026, 11, 20).includes('autumn'));
+  assert.ok(on(2026, 10, 25).includes('halloween') && !on(2026, 10, 10).includes('halloween'));
+  assert.ok(on(2026, 11, 25).includes('blackfriday') && !on(2026, 11, 19).includes('blackfriday'));
+  assert.ok(on(2026, 12, 25).includes('xmas') && on(2027, 1, 3).includes('xmas') && !on(2027, 1, 7).includes('xmas'));
+  // the last ten days of a quarter: 22 to 31 March, 21 to 30 June
+  assert.ok(on(2026, 3, 22).includes('quarterend') && !on(2026, 3, 21).includes('quarterend'));
+  assert.ok(on(2026, 6, 21).includes('quarterend') && on(2026, 6, 30).includes('quarterend') && !on(2026, 6, 20).includes('quarterend'));
+  assert.ok(!on(2026, 7, 5).includes('quarterend'));
+  // every day of a year has the always-on packs, mix first, fresh last, and never a pack twice
+  for (let n = 0; n < 366; n++) {
+    const ids = packIds(new Date(2026, 0, 1 + n, 10).getTime());
+    assert.equal(ids[0], 'mix');
+    assert.equal(ids[ids.length - 1], 'fresh');
+    assert.equal(new Set(ids).size, ids.length);
+    for (const id of ['startup', 'focus', 'meeting', 'food', 'away', 'ship']) assert.ok(ids.includes(id));
+    assert.ok(ids.some((id) => ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'weekend'].includes(id)), 'a day-of-week pack every day');
+  }
+});
+
+test('the mix leads with what fits the day: the day-of-week pack and the season first', () => {
+  const sat = new Date(2026, 6, 11, 10).getTime(); // Saturday in July
+  const first = suggest('mix', sat, 0).map((i) => i.pack);
+  assert.ok(first.includes('weekend') && first.includes('summer'));
+  assert.ok(first.indexOf('weekend') < first.indexOf('focus') || !first.includes('focus'));
 });
 
 test('packs: monday only on a Monday, friday only on a Friday, xmas only around Christmas, mix first', () => {
@@ -95,26 +136,23 @@ test('packs: monday only on a Monday, friday only on a Friday, xmas only around 
   assert.ok(!suggest('mix', WED, 0).some((i) => i.pack === 'friday'));
 });
 
-test('generateStartup: short corporate-speak, deterministic per seed, with a short honest bracket on some', () => {
+test('generateStartup: short deadpan corporate-speak, deterministic per seed, never a parenthesis', () => {
   assert.deepEqual(generateStartup(rng('x')), generateStartup(rng('x')));
   const texts = new Set<string>();
-  let withBracket = 0;
   let longest = 0;
   for (let i = 0; i < 400; i++) {
     const t = generateStartup(rng('seed' + i)).text;
     texts.add(t);
     longest = Math.max(longest, t.length);
-    if (t.includes('(')) withBracket++;
-    assert.ok(!/\(.*\(/.test(t), 'never two brackets: ' + t);
+    assert.ok(!/[()]/.test(t), 'no parenthesis: ' + t);
     assert.match(t, /^[A-Z]/, 'starts like a sentence: ' + t);
   }
   assert.ok(texts.size > 330, 'plenty of variety: ' + texts.size);
   assert.ok(longest <= GENERATED_MAX, 'concise: ' + longest);
-  assert.ok(withBracket > 40 && withBracket < 220, 'about a third carry a bracket: ' + withBracket);
 });
 
 test('the startup pack: your original fourteen are all there, every line is short, and none tells a life lesson', () => {
-  const ORIGINAL = ['Disrupting my own bandwidth', 'Ideating next-gen paradigms', 'Optimizing cross-functional synergies', 'Double-clicking on deep work', 'Scaling mission-critical deliverables', 'Aligning on north-star metrics', 'Hacking growth vectors (eating lunch)', 'Pivoting to high-leverage outcomes', 'Building the plane while flying it', 'Recharging human capital (AFK)', 'Circling back to low-hanging fruit', '10x-ing my personal velocity', 'Boiling the ocean, BRB', 'Unlocking actionable insights'];
+  const ORIGINAL = ['Disrupting my own bandwidth', 'Ideating next-gen paradigms', 'Optimizing cross-functional synergies', 'Double-clicking on deep work', 'Scaling mission-critical deliverables', 'Aligning on north-star metrics', 'Hacking growth vectors over lunch', 'Pivoting to high-leverage outcomes', 'Building the plane while flying it', 'Recharging human capital, AFK', 'Circling back to low-hanging fruit', '10x-ing my personal velocity', 'Boiling the ocean, BRB', 'Unlocking actionable insights'];
   const seen = new Set<string>();
   for (let roll = 0; roll < 80; roll++) for (const it of suggest('startup', WED, roll)) seen.add(it.text);
   for (const line of ORIGINAL) assert.ok(seen.has(line), 'missing: ' + line);

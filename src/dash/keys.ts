@@ -282,6 +282,8 @@ export type Action =
   | { t: 'slack'; op: 'clear' }
   | { t: 'slack'; op: 'roll'; roll: number }
   /** Setup from the page: look for a stored token, check the connection, store the token typed at the masked prompt (checked first; never shown, never logged). */
+  /** f on the page: one Haiku call for new lines in the current pack's voice (they land in the "fresh" pack). */
+  | { t: 'slack'; op: 'fresh'; pack: string }
   | { t: 'slack'; op: 'check' }
   | { t: 'slack'; op: 'verify' }
   | { t: 'slack'; op: 'token'; token: string }

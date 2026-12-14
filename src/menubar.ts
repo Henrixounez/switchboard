@@ -13,7 +13,7 @@ import type { SectionLine } from './gitlab/lot3.ts';
 import { layoutItems, type DashRow } from './dash/view.ts';
 import { slackConfig } from './config.ts';
 import { dayKey, glyphFor, suggest } from './slack/packs.ts';
-import { currentStatus, readSlackState, rollFor } from './slack/state.ts';
+import { currentStatus, freshItems, readSlackState, rollFor } from './slack/state.ts';
 import { celebrationFor } from './dash/celebrate.ts';
 import { readStatusline } from './cost/statusline.ts';
 import type { TerminalAdapter } from './terminal/adapter.ts';
@@ -371,7 +371,7 @@ export function slackMenu(cfg: Parameters<typeof slackConfig>[0], now: number): 
   const cur = currentStatus(st, now);
   return {
     current: cur ? glyphFor(cur.code) + ' ' + cur.text : null,
-    items: suggest('mix', now, rollFor(st, dayKey(now))).slice(0, 6).map((it, i) => ({ n: i + 1, glyph: it.glyph, text: it.text })),
+    items: suggest('mix', now, rollFor(st, dayKey(now)), freshItems(st)).slice(0, 6).map((it, i) => ({ n: i + 1, glyph: it.glyph, text: it.text })),
   };
 }
 
