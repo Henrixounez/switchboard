@@ -267,8 +267,15 @@ export function trackCell(r: DashRow, c: Paint, stale: boolean): string {
   return s.track.map((x) => c(stale || x.tone === 'none' ? '90' : TONE_CODE[x.tone], cell(x.g, 1))).join('  ');
 }
 
+/**
+ * Drops the emoji variation selector: "⚔️" (a text character + VS16) is two cells to strWidth but one to Terminal.app, which paints
+ * it wide over the next cell and leaves the rest of the row one column short. Bare "⚔" is one cell everywhere and the cell pads it.
+ */
+export const narrowEmoji = (g: string): string => g.replace(/\u{FE0F}/gu, '');
+
 /** A glyph in a cell of `w` columns: measured, and one wider than its cell becomes "?". */
 function cell(g: string, w: number): string {
+  g = narrowEmoji(g);
   return padW(strWidth(g) > w ? '?' : g, w);
 }
 
@@ -279,7 +286,7 @@ export function rowCols(rows: DashRow[], now?: number): RowCols {
   for (const r of rows) {
     cols.numW = Math.max(cols.numW, String(r.s.number).length);
     cols.glyphW = Math.max(cols.glyphW, Math.min(2, strWidth(rowGlyph(r))));
-    cols.phaseW = Math.max(cols.phaseW, Math.min(2, strWidth(r.s.phase?.emoji ?? '')));
+    cols.phaseW = Math.max(cols.phaseW, Math.min(2, strWidth(narrowEmoji(r.s.phase?.emoji ?? ''))));
     cols.ageW = Math.max(cols.ageW, visibleWidth(ageCell(r, plainPaint, { now })));
     if ((r.ci ? r.ci.view.tone : r.pr ? r.pr.tone : null) || r.links?.length) cols.mr = true;
     cols.mrW = Math.max(cols.mrW ?? 1, visibleWidth(mrCell(r, plainPaint, false)));

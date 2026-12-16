@@ -7,7 +7,7 @@ import { buildRow, layoutItems, projectKey, selectableRows, type DashRow } from 
 import { DASH_DEFAULTS, dashSettings } from '../src/dash/settings.ts';
 import { buildFrame } from '../src/dash/cockpit.ts';
 import { commitDigits, ensureSelection, initialUi, reduceDash, type UiState } from '../src/dash/keys.ts';
-import { quotaBar, resetText } from '../src/dash/layout.ts';
+import { quotaBar, resetText, rowCols } from '../src/dash/layout.ts';
 import { fmtTokens, fmtUsd, quotaText, renderDashboard, rowLine, detailPane, metersLine } from '../src/dash/layout.ts';
 import { diffFrame } from '../src/dash/screen.ts';
 import { peekItems } from '../src/dash/peek.ts';
@@ -396,4 +396,17 @@ test('header quota: reset time within 24 h is a clock time, further away carries
   assert.equal(quotaBar(0), '▱▱▱▱▱▱');
   assert.equal(quotaBar(50), '▰▰▰▱▱▱');
   assert.equal(quotaBar(100), '▰▰▰▰▰▰');
+});
+
+test('row: a VS16 phase emoji (⚔️) is sent without the variation selector, so Terminal.app keeps the columns aligned', () => {
+  const link = (iid: number): any => ({ key: 'p!' + iid, projectPath: 'p', iid, title: null, url: null, urgency: 'running', state: 'open', tone: 'bad', glyph: '✗', open: true, source: 'branch' });
+  const a = row(sess(1, 'a', 'working', { phase: { id: 'conflicts', emoji: '⚔️', source: 'x', since: NOW } as any }), { links: [link(10004)] });
+  const b = row(sess(2, 'b', 'working', { phase: { id: 'shipping', emoji: '📦', source: 'x', since: NOW } as any }), { links: [link(297)] });
+  const k = rowCols([a, b], NOW);
+  const la = rowLine(a, false, 80, (_c, s) => s, { cols: k, beside: true });
+  const lb = rowLine(b, false, 80, (_c, s) => s, { cols: k, beside: true });
+  assert.ok(!la.includes('\u{FE0F}'));
+  assert.equal(visibleWidth(la), 80);
+  assert.equal(visibleWidth(lb), 80);
+  assert.equal(la.indexOf('✗!10004'), [...la.slice(0, la.indexOf('✗!10004'))].length, 'no wide cell before the MR column');
 });

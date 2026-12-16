@@ -270,7 +270,7 @@ test('phase picker: it is in the ? menu with its key; on the GitLab tab or a fol
   assert.equal(none.ui.picker, null);
   assert.match(none.ui.flash ?? '', /no session selected/);
   const pane = draw(ROWS3, viaMenu.ui, 120).lines.join('\n');
-  for (const [e, name] of [['🔍', 'exploring'], ['👷', 'building'], ['🧪', 'harden'], ['🧾', 'accept'], ['📦', 'shipping'], ['🚨', 'red'], ['⚔️', 'conflicts'], ['✅', 'merged'], ['💤', 'parked'], ['↺', 'auto']]) assert.ok(new RegExp(e + ' +' + name).test(pane), e + ' ' + name);
+  for (const [e, name] of [['🔍', 'exploring'], ['👷', 'building'], ['🧪', 'harden'], ['🧾', 'accept'], ['📦', 'shipping'], ['🚨', 'red'], ['⚔️', 'conflicts'], ['✅', 'merged'], ['💤', 'parked'], ['↺', 'auto']]) assert.ok(new RegExp(e.replace('\u{FE0F}', '') + ' +' + name).test(pane), e + ' ' + name); // VS16 is dropped from cells (⚔️ shows as ⚔)
 });
 
 // ---------- markdown ----------
