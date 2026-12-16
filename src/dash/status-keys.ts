@@ -36,7 +36,9 @@ export function statusKey(ui: UiState, st: StatusUi, key: Key, ctx: DashCtx, now
     : { ui: { ...ui, flash: null, confirm: { text: ENABLE_ASK, action: { t: 'setting', id: 'slack.enabled', value: true } } }, action: null };
   const token: Reduced = { ui: { ...ui, flash: null, prompt: { kind: 'slacktoken', id: 'slacktoken', label: 'token', buf: '' } }, action: null };
   const verify: Reduced = { ui: { ...ui, flash: 'checking the connection …' }, action: { t: 'slack', op: 'verify' } };
-  const write: Reduced = { ui: { ...ui, flash: null, prompt: { kind: 'status', id: 'status', label: 'status', buf: '' } }, action: null };
+  const prompt = (buf: string): Reduced => ({ ui: { ...ui, flash: null, prompt: { kind: 'status', id: 'status', label: 'status', buf, cur: buf.length } }, action: null });
+  // e: the highlighted line in the prompt, emoji included, to change a word before it goes to Slack; w: your own words from nothing
+  const edit = (): Reduced => { const it = items[st.at]; return prompt(it ? ':' + it.code + ': ' + it.text : ''); };
   switch (key.t) {
     case 'cancel': return { ui, action: { t: 'quit' } };
     case 'esc': return { ui: { ...ui, flash: null, status: null }, action: null };
@@ -58,7 +60,8 @@ export function statusKey(ui: UiState, st: StatusUi, key: Key, ctx: DashCtx, now
       if (ch === '-' || ch === '_') return longer(-1);
       if (ch === 'r') return reroll();
       if (ch === 'c') return clear;
-      if (ch === 'e') return write;
+      if (ch === 'e') return edit();
+      if (ch === 'w') return prompt('');
       if (ch === 'f') return { ui: { ...ui, flash: 'asking Haiku for a fresh batch …' }, action: { t: 'slack', op: 'fresh', pack: packIds(now)[Math.min(st.pack, packIds(now).length - 1)] } };
       // L: the suggestions in the other language (slack.language, written to config.json like any setting)
       if (ch === 'L') return { ui: { ...ui, flash: null, status: { ...st, at: 0 } }, action: { t: 'setting', id: 'slack.language', value: lang === 'fr' ? 'en' : 'fr' } };

@@ -37,7 +37,7 @@ import type { ServicesView } from './services-pane.ts';
 export interface MouseKey { t: 'mouse'; kind: 'press' | 'release' | 'wheel-up' | 'wheel-down' | 'other'; x: number; y: number }
 
 /** The dashboard's keys: the picker's, plus ← → tab, a lone Esc told apart from Ctrl-C (cancel), and the mouse. */
-export type Key = PickerKey | { t: 'left' } | { t: 'right' } | { t: 'tab' } | { t: 'btab' } | { t: 'esc' } | { t: 'pgup' } | { t: 'pgdn' } | { t: 'wordback' } | MouseKey;
+export type Key = PickerKey | { t: 'left' } | { t: 'right' } | { t: 'tab' } | { t: 'btab' } | { t: 'esc' } | { t: 'pgup' } | { t: 'pgdn' } | { t: 'wordback' } | { t: 'home' } | { t: 'end' } | { t: 'wordleft' } | { t: 'wordright' } | MouseKey;
 
 /** One SGR mouse report "ESC [ < b ; x ; y M|m" (1-based x, y; m is the release). */
 const SGR_MOUSE = /^\x1b\[<(\d+);(\d+);(\d+)([Mm])/;
@@ -93,6 +93,10 @@ export function parseKeys(chunk: string): Key[] {
       if (n === '[' && (chunk[i + 2] === '5' || chunk[i + 2] === '6') && chunk[i + 3] === '~') { keys.push({ t: chunk[i + 2] === '5' ? 'pgup' : 'pgdn' }); i += 3; continue; }
       // Option+Backspace (ESC DEL in Terminal.app / iTerm2): delete a word, never the Esc key that closes the input
       if (n === '\x7f' || n === '\b') { keys.push({ t: 'wordback' }); i += 1; continue; }
+      // Option+← / → (ESC b / ESC f, or the modified arrows): a word at a time in a text prompt
+      if (n === 'b' || n === 'f') { keys.push({ t: n === 'b' ? 'wordleft' : 'wordright' }); i += 1; continue; }
+      const mod = /^\x1b\[1;[35]([CD])/.exec(chunk.slice(i, i + 6));
+      if (mod) { keys.push({ t: mod[1] === 'D' ? 'wordleft' : 'wordright' }); i += mod[0].length - 1; continue; }
       if (n === '[') { i += 2; while (i < chunk.length && !/[A-Za-z~]/.test(chunk[i])) i++; continue; }
       keys.push({ t: 'esc' });
     } else if (ch === '\t') keys.push({ t: 'tab' });
@@ -101,6 +105,8 @@ export function parseKeys(chunk: string): Key[] {
     else if (ch === '\x7f' || ch === '\b') keys.push({ t: 'backspace' });
     else if (ch === '\x15') keys.push({ t: 'clear' });
     else if (ch === '\x17') keys.push({ t: 'wordback' });
+    else if (ch === '\x01') keys.push({ t: 'home' });
+    else if (ch === '\x05') keys.push({ t: 'end' });
     else if (ch >= ' ') keys.push({ t: 'char', ch });
   }
   return keys;
@@ -201,6 +207,8 @@ export interface Prompt {
   kind: Exclude<WriteKind, 'draft'> | 'rename' | 'setting' | 'reply' | 'link' | 'unlink' | 'status' | 'slacktoken'; id: string; label: string; buf: string;
   /** The rename prompt is waiting for Haiku's suggestion (buf is empty meanwhile; typing, esc or the answer ends the wait). */
   busy?: boolean;
+  /** Where the cursor sits in buf (UTF-16 units); absent = at the end. ← → Option+← → Ctrl-A Ctrl-E move it, typing inserts there. */
+  cur?: number;
 }
 
 export interface PhaseChoice {
@@ -670,6 +678,10 @@ export function reduceDash(ui0: UiState, key: Key, ctxIn: DashCtx | DashRow[], n
       return { ui: { ...cleared, known: landOn(ui.known, sel) }, action: sel ? { t: 'focus', id: sel.s.id } : null };
     case 'backspace':
     case 'wordback':
+    case 'home':
+    case 'end':
+    case 'wordleft':
+    case 'wordright':
     case 'clear': return { ui: cleared, action: null };
     case 'char': {
       const ch = key.ch;
@@ -1135,7 +1147,10 @@ const printable = (s: string) => s.length > 0 && [...s].every((c) => c.codePoint
 
 /** Every key while a prompt is open: Esc closes the prompt (never quits), Enter submits, anything printable is text. */
 function promptKey(ui: UiState, p: Prompt, key: Key): Reduced {
-  const set = (buf: string): Reduced => { const { busy: _wait, ...rest } = p; return { ui: { ...ui, flash: null, prompt: { ...rest, buf } }, action: null }; };
+  const at = Math.min(p.cur ?? p.buf.length, p.buf.length);
+  const set = (buf: string, cur = buf.length): Reduced => { const { busy: _wait, ...rest } = p; return { ui: { ...ui, flash: null, prompt: { ...rest, buf, cur } }, action: null }; };
+  const wordStart = (): number => { let i = at; while (i > 0 && p.buf[i - 1] === ' ') i--; while (i > 0 && p.buf[i - 1] !== ' ') i--; return i; };
+  const wordEnd = (): number => { let i = at; while (i < p.buf.length && p.buf[i] === ' ') i++; while (i < p.buf.length && p.buf[i] !== ' ') i++; return i; };
   switch (key.t) {
     case 'cancel':
     case 'esc': return { ui: { ...ui, prompt: null, flash: null }, action: null };
@@ -1169,11 +1184,17 @@ function promptKey(ui: UiState, p: Prompt, key: Key): Reduced {
     // Tab asks Haiku for a name (the rename prompt only; the buffer is emptied while it thinks, typing or esc ends the wait)
     case 'tab':
       if (p.kind !== 'rename' || p.busy) return { ui, action: null };
-      return { ui: { ...ui, flash: null, prompt: { ...p, buf: '', busy: true } }, action: { t: 'suggest-name', id: p.id } };
-    case 'backspace': return set(p.buf.slice(0, -1));
+      { const { cur: _cur, ...rest } = p; return { ui: { ...ui, flash: null, prompt: { ...rest, buf: '', busy: true } }, action: { t: 'suggest-name', id: p.id } }; }
+    case 'backspace': return at ? set(p.buf.slice(0, at - 1) + p.buf.slice(at), at - 1) : { ui, action: null };
     case 'clear': return set('');
-    case 'wordback': return set(dropWord(p.buf));
-    case 'char': return printable(key.ch) ? set(p.buf + key.ch) : { ui, action: null };
+    case 'wordback': { const s = wordStart(); return set(p.buf.slice(0, s) + p.buf.slice(at), s); }
+    case 'left': return set(p.buf, Math.max(0, at - 1));
+    case 'right': return set(p.buf, Math.min(p.buf.length, at + 1));
+    case 'home': return set(p.buf, 0);
+    case 'end': return set(p.buf, p.buf.length);
+    case 'wordleft': return set(p.buf, wordStart());
+    case 'wordright': return set(p.buf, wordEnd());
+    case 'char': return printable(key.ch) ? set(p.buf.slice(0, at) + key.ch + p.buf.slice(at), at + key.ch.length) : { ui, action: null };
     default: return { ui, action: null };
   }
 }

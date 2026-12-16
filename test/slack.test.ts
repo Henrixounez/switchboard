@@ -7,7 +7,7 @@ import { readSlackState, rollFor, currentStatus } from '../src/slack/state.ts';
 import { readToken, storeToken } from '../src/slack/token.ts';
 import { runSlack, runStatus, untilToday, MANIFEST, type StatusIo } from '../src/slack/cli.ts';
 import { resolveConfig, slackConfig } from '../src/config.ts';
-import { initialUi, reduceDash, toCtx, type DashCtx } from '../src/dash/keys.ts';
+import { initialUi, parseKeys, reduceDash, toCtx, type DashCtx } from '../src/dash/keys.ts';
 import { layoutFrame, type LayoutInput } from '../src/dash/layout.ts';
 import { reduceMouse } from '../src/dash/mouse.ts';
 import { panelEntries } from '../src/dash/actions-panel.ts';
@@ -440,6 +440,49 @@ const ctxOf = (v: SlackView = view()): DashCtx => ({ ...toCtx([]), slack: v });
 const inp = (ctx: DashCtx, now = WED): LayoutInput => ({ items: [], quota: { five: null, seven: null }, warning: null, quiet: false, now, peek: [], hiddenArchived: 0, ctx });
 const press = (ui: ReturnType<typeof initialUi>, ch: string, ctx: DashCtx, now = WED) => reduceDash(ui, { t: 'char', ch }, ctx, now);
 
+test('page: e opens the highlighted line in the prompt, emoji included, to edit it before it goes to Slack; w is the blank prompt', () => {
+  const ctx = ctxOf();
+  const open = press(initialUi(), 'Y', ctx).ui;
+  const it = suggest('mix', WED, 0)[0];
+  const e = press(open, 'e', ctx);
+  assert.equal(e.ui.prompt?.kind, 'status');
+  assert.equal(e.ui.prompt?.buf, ':' + it.code + ': ' + it.text);
+  assert.equal(press(open, 'w', ctx).ui.prompt?.buf, '');
+  // the cursor: home, then past ":code: ", type a word in front, enter sends the edited words with the same emoji
+  let ui = reduceDash(e.ui, { t: 'home' }, ctx, WED).ui;
+  for (let i = 0; i < it.code.length + 3; i++) ui = reduceDash(ui, { t: 'right' }, ctx, WED).ui;
+  for (const ch of 'Really ') ui = press(ui, ch, ctx).ui;
+  const sent = reduceDash(ui, { t: 'enter' }, ctx, WED);
+  assert.deepEqual(sent.action, { t: 'slack', op: 'say', code: it.code, text: 'Really ' + it.text, dur: 0 });
+});
+
+test('prompt: ← → move the cursor, Option+← → jump a word, typing and backspace work at the cursor, Ctrl-A / Ctrl-E go to the ends', () => {
+  const ctx = ctxOf();
+  let ui = press(press(initialUi(), 'Y', ctx).ui, 'w', ctx).ui;
+  const key = (k: Parameters<typeof reduceDash>[1]) => { ui = reduceDash(ui, k, ctx, WED).ui; };
+  for (const ch of 'one two three') ui = press(ui, ch, ctx).ui;
+  key({ t: 'wordleft' }); key({ t: 'wordleft' });
+  assert.equal(ui.prompt?.cur, 4);
+  press(ui, 'X', ctx);
+  ui = press(ui, 'X', ctx).ui;
+  assert.equal(ui.prompt?.buf, 'one Xtwo three');
+  key({ t: 'backspace' });
+  assert.equal(ui.prompt?.buf, 'one two three');
+  key({ t: 'wordright' });
+  assert.equal(ui.prompt?.cur, 7);
+  key({ t: 'wordback' });
+  assert.equal(ui.prompt?.buf, 'one  three');
+  key({ t: 'home' }); key({ t: 'left' });
+  assert.equal(ui.prompt?.cur, 0);
+  key({ t: 'backspace' });
+  assert.equal(ui.prompt?.buf, 'one  three', 'nothing before the cursor');
+  key({ t: 'end' }); key({ t: 'right' });
+  assert.equal(ui.prompt?.cur, 'one  three'.length);
+  ui = press(ui, '!', ctx).ui;
+  assert.equal(ui.prompt?.buf, 'one  three!');
+  assert.deepEqual(parseKeys('\x01\x05\x1bb\x1bf\x1b[1;3D\x1b[1;3C'), [{ t: 'home' }, { t: 'end' }, { t: 'wordleft' }, { t: 'wordright' }, { t: 'wordleft' }, { t: 'wordright' }]);
+});
+
 test('Y opens the page on every tab with the stored roll; esc closes; q quits', () => {
   for (const tab of ['agents', 'gitlab', 'board', 'day', 'insights'] as const) {
     assert.deepEqual(press({ ...initialUi(), tab }, 'Y', ctxOf(view({ roll: 3 }))).ui.status, { at: 0, pack: 0, dur: 0, roll: 3 }, tab);
@@ -489,10 +532,10 @@ test('page keys: r shows others and remembers the roll, c clears, Slack off flas
   assert.match(o.ui.flash!, /Slack is off: press E/);
 });
 
-test('page keys: e opens a prompt; ":code: words" picks the emoji, plain words get the balloon, too long or empty is refused, the duration travels', () => {
+test('page keys: w opens a blank prompt; ":code: words" picks the emoji, plain words get the balloon, too long or empty is refused, the duration travels', () => {
   const ctx = ctxOf();
   const open = press(press(initialUi(), 'Y', ctx).ui, 't', ctx).ui;
-  const prompt = press(open, 'e', ctx).ui;
+  const prompt = press(open, 'w', ctx).ui;
   assert.equal(prompt.prompt?.kind, 'status');
   const type = (ui: typeof prompt, s: string) => [...s].reduce((u, ch) => reduceDash(u, { t: 'char', ch }, ctx, WED).ui, ui);
   const sent = reduceDash(type(prompt, ':eyes: reading the plan'), { t: 'enter' }, ctx, WED);
