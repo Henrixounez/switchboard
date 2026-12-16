@@ -2,7 +2,7 @@ import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { SlackClient, errorText, type Fetch } from '../src/slack/api.ts';
 import { clearStatus, endsAt, saveToken, setStatus, syncQuiet, verifyConnection, SLACK_OFF, STATUS_DURATIONS } from '../src/slack/actions.ts';
-import { GENERATED_MAX, GLYPHS, STATUS_MAX, dayKey, generateStartup, glyphFor, packIds, packSize, parseEmoji, rng, suggest } from '../src/slack/packs.ts';
+import { GENERATED_MAX, GLYPHS, STATUS_MAX, allLineTexts, dayKey, generateStartup, glyphFor, packIds, packSize, parseEmoji, rng, suggest } from '../src/slack/packs.ts';
 import { readSlackState, rollFor, currentStatus } from '../src/slack/state.ts';
 import { readToken, storeToken } from '../src/slack/token.ts';
 import { runSlack, runStatus, untilToday, MANIFEST, type StatusIo } from '../src/slack/cli.ts';
@@ -65,12 +65,12 @@ test('the packs hold plenty: over 250 hand-written lines, one glyph per shortcod
   for (const [g, c] of byGlyph) assert.equal(c.size, 1, g + ' has two shortcodes: ' + [...c]);
 });
 
-test('every pack line is short and deadpan: at most 48 characters, no exclamation marks, no emoji in the text', () => {
+test('every pack line is short and deadpan: at most 48 characters (90 in the startup pack), no exclamation marks, no emoji in the text', () => {
   const MON_DEC = new Date(2026, 11, 14, 10).getTime();
   for (const id of packIds(MON_DEC)) {
     if (id === 'mix') continue;
     for (let roll = 0; roll < 30; roll++) for (const it of suggest(id, MON_DEC, roll)) {
-      assert.ok(it.text.length <= 48, id + ' too long (' + it.text.length + '): ' + it.text);
+      assert.ok(it.text.length <= (id === 'startup' ? 90 : 48), id + ' too long (' + it.text.length + '): ' + it.text);
       assert.ok(!/[!?]/.test(it.text), id + ' is too excited: ' + it.text);
       assert.ok(!/[()]/.test(it.text), id + ' hedges in brackets: ' + it.text);
       assert.ok(!/\p{Extended_Pictographic}/u.test(it.text), id + ' has an emoji in its text: ' + it.text);
@@ -151,13 +151,15 @@ test('generateStartup: short deadpan corporate-speak, deterministic per seed, ne
   assert.ok(longest <= GENERATED_MAX, 'concise: ' + longest);
 });
 
-test('the startup pack: your original fourteen are all there, every line is short, and none tells a life lesson', () => {
+test('the startup pack: your original fourteen and the pasted LinkedIn-parody lines are all there, none longer than 90 characters', () => {
   const ORIGINAL = ['Disrupting my own bandwidth', 'Ideating next-gen paradigms', 'Optimizing cross-functional synergies', 'Double-clicking on deep work', 'Scaling mission-critical deliverables', 'Aligning on north-star metrics', 'Hacking growth vectors over lunch', 'Pivoting to high-leverage outcomes', 'Building the plane while flying it', 'Recharging human capital, AFK', 'Circling back to low-hanging fruit', '10x-ing my personal velocity', 'Boiling the ocean, BRB', 'Unlocking actionable insights'];
   const seen = new Set<string>();
   for (let roll = 0; roll < 80; roll++) for (const it of suggest('startup', WED, roll)) seen.add(it.text);
   for (const line of ORIGINAL) assert.ok(seen.has(line), 'missing: ' + line);
-  assert.ok(packSize('startup') >= 60, 'hand-written: ' + packSize('startup'));
-  for (const text of seen) assert.ok(text.length <= 48, 'too long (' + text.length + '): ' + text);
+  assert.ok(packSize('startup') >= 160, 'hand-written: ' + packSize('startup'));
+  const all = allLineTexts('en');
+  for (const line of ['I don\'t solve problems, I iterate on opportunities', 'Fail fast, learn faster: every micro-task is a lesson in humility', 'The impossible is just a Jira ticket that hasn\'t been sized yet']) assert.ok(all.includes(line.toLowerCase()), 'missing: ' + line);
+  for (const text of seen) assert.ok(text.length <= 90, 'too long (' + text.length + '): ' + text);
   assert.ok(![...seen].some((x) => /taught me|Thrilled|Humbled|Unpopular|cat\b/i.test(x)));
 });
 

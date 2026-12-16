@@ -24,18 +24,27 @@ const GOOD = [
   ':handshake: Aligning on alignment metrics',
 ];
 
-test('freshPrompt: your brief, the theme, the count, a closed list of shortcodes, the five examples', () => {
+test('freshPrompt: the LinkedIn-parody brief, the count, a closed list of shortcodes, the examples; a theme keeps the voice but stays on topic', () => {
   const p = freshPrompt(themeOf('meeting'), 12);
-  assert.match(p, /satirical corporate buzzword generator/);
+  assert.match(p, /ultra-caricatured LinkedIn content creator/);
+  assert.match(p, /Generate 12 ideas for short Slack statuses \(12 words maximum each\)/);
   assert.match(p, /Theme of this batch: meetings, emails and alignment/);
-  assert.match(p, /Output ONLY 12 statuses/);
+  assert.match(p, /Stay on the theme of this batch \(meetings, emails and alignment\)/);
+  assert.doesNotMatch(p, /fit a whole working day/, 'a themed batch is not asked for whole-day lines');
+  assert.match(p, /output ONLY the 12 statuses/);
+  assert.match(p, /at most 12 words and 90 characters/);
+  assert.match(p, /the visionary who sees the future, the 10x growth obsessive, the humble-bragging well-wisher, and the AI and productivity zealot/);
   for (const code of knownCodes()) assert.ok(p.includes(code), code);
-  assert.match(p, /:sandwich: Executing a midday nutrition pivot/);
-  assert.match(p, /3 to 6 word/);
-  assert.match(p, /mundane human activities/);
+  assert.match(p, /:bulb: I don't solve problems, I iterate on opportunities/);
   assert.doesNotMatch(p, /Do not repeat/, 'no avoid list when there is nothing to avoid');
   assert.match(freshPrompt('x', 5, ['Moving the needle', 'Peeling the onion']), /Do not repeat[\s\S]*Moving the needle\nPeeling the onion/);
-  assert.match(themeOf('nope'), /a mix of/, 'an unknown pack falls back to the mix');
+  // the mix and the startup pack ask for whole-day lines, and an unknown pack falls back to the mix
+  assert.equal(themeOf('nope'), themeOf('mix'));
+  for (const pack of ['mix', 'startup', 'nope']) {
+    const g = freshPrompt(themeOf(pack), 5);
+    assert.match(g, /fit a whole working day/);
+    assert.doesNotMatch(g, /Theme of this batch|Stay on the theme/);
+  }
 });
 
 test('parseFresh: shortcode or glyph lead, bullets and numbers stripped; unknown emoji, bad length, shouting and repeats dropped', () => {
@@ -45,7 +54,7 @@ test('parseFresh: shortcode or glyph lead, bullets and numbers stripped; unknown
     '3. 🤝 Aligning on north-star metrics',
     ':not_a_real_emoji: Optimizing cross-functional synergies',
     ':bulb: Hi',
-    ':fire: ' + 'Scaling '.repeat(8),
+    ':fire: ' + 'Scaling '.repeat(14),
     ':dart: Pivoting to outcomes now!',
     ':hourglass: Optimizing synergies (quietly)',
     ':zap: Accelerating 🚀 transformation',
@@ -57,11 +66,12 @@ test('parseFresh: shortcode or glyph lead, bullets and numbers stripped; unknown
     ':telescope: Single',
     '',
     ':sparkles: "Quoted nonsense about synergies"',
+    ':trophy: Celebrating yesterday failures because they are the soil for tomorrow wins',
   ].join('\n');
   const items = parseFresh(out, ['Existing line already in the hand-written pack']);
   assert.ok(!items.some((i) => /[()]/.test(i.text)), 'a parenthesis is dropped');
-  assert.deepEqual(items.map((i) => i.text), ['Leveraging my core bandwidth', 'Ideating next-gen paradigms', 'Aligning on north-star metrics', 'Polishing mission-critical assets', 'Quoted nonsense about synergies']);
-  assert.deepEqual(items.map((i) => i.code), ['rocket', 'brain', 'handshake', 'gem', 'sparkles']);
+  assert.deepEqual(items.map((i) => i.text), ['Leveraging my core bandwidth', 'Ideating next-gen paradigms', 'Aligning on north-star metrics', 'Polishing mission-critical assets', 'Quoted nonsense about synergies', 'Celebrating yesterday failures because they are the soil for tomorrow wins']);
+  assert.deepEqual(items.map((i) => i.code), ['rocket', 'brain', 'handshake', 'gem', 'sparkles', 'trophy']);
   assert.ok(items.every((i) => i.pack === FRESH_PACK && i.glyph === glyphOf(i.code) && i.text.length <= FRESH_LINE_MAX));
   assert.equal(parseFresh(out, [], 2).length, 2, 'capped');
   assert.deepEqual(parseFresh('', []), []);
@@ -90,13 +100,13 @@ test('generateFresh: asks once, keeps the usable lines newest first, says how ma
   assert.equal(freshItems(readSlackState()).length, texts.length, 'failures changed nothing');
 });
 
-test('generateFresh: a line the hand-written packs already hold is not fresh, and the brief says no parentheses and no technical jargon', async () => {
+test('generateFresh: a line the hand-written packs already hold is not fresh, and the brief says no parentheses', async () => {
   const seen: string[] = [];
   const r = await generateFresh('startup', { run: async (s) => { seen.push(s); return ':ocean: Boiling the ocean, BRB\n:ocean: boiling the ocean, brb\n:key: Unlocking a brand new runway today'; } });
   assert.equal(r.ok, true);
   assert.deepEqual(r.ok && r.items.map((i) => i.text), ['Unlocking a brand new runway today']);
   assert.match(seen[0], /no parentheses/);
-  assert.match(seen[0], /No programming, AI-model or technical jargon/);
+  assert.match(seen[0], /fit a whole working day/, 'the startup pack asks for whole-day lines');
 });
 
 test('generateFresh: two at once are refused, and the real model is never called under test', async () => {

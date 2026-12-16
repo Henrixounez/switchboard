@@ -1,6 +1,6 @@
 /**
  * Slack status suggestions: hand-written packs plus a generator for the startup-speak ones. Pure: a seed in, the same list out, so
- * "sb status 3" means the line on screen. Slack wants an emoji :shortcode: and at most 100 characters of text; ours stay under 48.
+ * "sb status 3" means the line on screen. Slack wants an emoji :shortcode: and at most 100 characters of text; ours stay under 48, except the long lines of the startup pack (up to 90).
  * The register: deadpan corporate buzzwords, short, often applied to a mundane human activity ("Executing a midday nutrition pivot").
  */
 
@@ -29,7 +29,7 @@ export const isLanguage = (x: unknown): x is Language => x === 'en' || x === 'fr
 const E: Record<string, string> = {
   rocket: '🚀', brain: '🧠', chart_with_upwards_trend: '📈', bulb: '💡', fire: '🔥', globe_with_meridians: '🌐', zap: '⚡', dart: '🎯',
   hammer_and_wrench: '🛠️', bar_chart: '📊', jigsaw: '🧩', building_construction: '🏗️', telescope: '🔭', gear: '⚙️', gem: '💎', handshake: '🤝',
-  speaking_head_in_silhouette: '🗣️', arrows_counterclockwise: '🔄', pushpin: '📌', mega: '📣', compass: '🧭', satellite: '📡', date: '📅',
+  speaking_head_in_silhouette: '🗣️', arrows_counterclockwise: '🔄', pushpin: '📌', mega: '📣', compass: '🧭', satellite_antenna: '📡', date: '📅',
   scales: '⚖️', bridge_at_night: '🌉', microphone: '🎤', inbox_tray: '📥', battery: '🔋', coffee: '☕', green_salad: '🥗', walking: '🚶',
   electric_plug: '🔌', sandwich: '🥪', herb: '🌿', sleeping: '😴', robot_face: '🤖', unicorn_face: '🦄', cloud: '☁️', chains: '⛓️', dna: '🧬',
   crystal_ball: '🔮', flying_saucer: '🛸', firecracker: '🧨', ocean: '🌊', magnet: '🧲', shield: '🛡️', test_tube: '🧪',
@@ -57,6 +57,7 @@ const E: Record<string, string> = {
   camel: '🐫', jack_o_lantern: '🎃', spider_web: '🕸️', candy: '🍬', new: '🆕', tulip: '🌷', cherry_blossom: '🌸', watermelon: '🍉',
   fallen_leaf: '🍂', maple_leaf: '🍁', shopping_bags: '🛍️', tophat: '🎩', couch_and_lamp: '🛋️', tv: '📺', camping: '🏕️', mountain: '⛰️',
   rainbow: '🌈', thermometer: '🌡️', wind_blowing_face: '🌬️', sun_with_face: '🌞', bee: '🐝', bat: '🦇', bank: '🏦', receipt: '🧾', abacus: '🧮', money_with_wings: '💸',
+  earth_africa: '🌍', milky_way: '🌌', classical_building: '🏛️', tornado: '🌪️', eye: '👁️', performing_arts: '🎭', boom: '💥', bow_and_arrow: '🏹', bricks: '🧱', roller_coaster: '🎢', racing_car: '🏎️', ladder: '🪜', control_knobs: '🎛️', cyclone: '🌀', toolbox: '🧰', thread: '🧵', mirror: '🪞', person_in_lotus_position: '🧘', deciduous_tree: '🌳', footprints: '👣', balloon: '🎈', sunflower: '🌻', sports_medal: '🏅', computer: '💻', mechanical_arm: '🦾', dark_sunglasses: '🕶️', person_climbing: '🧗', satellite: '🛰️',
 };
 
 /** Slack's shortcode for every glyph used here, for `--emoji 🚀`. */
@@ -74,7 +75,7 @@ function items(pack: string, rows: Row[]): StatusItem[] {
   });
 }
 
-/** Tech, AI and buzzword overload. */
+/** Tech, AI and buzzword overload: the short originals, then the pasted LinkedIn-parody lists (up to 90 characters, each one fits a whole day). */
 const STARTUP = items('startup', [
   ['rocket', 'Disrupting my own bandwidth'],
   ['brain', 'Ideating next-gen paradigms'],
@@ -140,6 +141,111 @@ const STARTUP = items('startup', [
   ['eyes', 'Monitoring the market signals'],
   ['bar_chart', 'Slicing and dicing the data'],
   ['globe_with_meridians', 'Localizing the global strategy'],
+  // The Visionaries: high-altitude hot air
+  ['rocket', 'Disrupting the current paradigm to unlock maximum added value'],
+  ['bulb', "I don't solve problems, I iterate on opportunities"],
+  ['earth_africa', 'In holistic thinking mode to align our vision with the future of work'],
+  ['crystal_ball', 'Building the plane while flying it, and smiling through the turbulence'],
+  ['telescope', "Anticipating tomorrow's trends to shape the ecosystem of the day after"],
+  ['milky_way', 'Exploring new strategic and infinitely scalable horizons'],
+  ['compass', 'Redefining the rules of the game by aggressively thinking outside the box'],
+  ['flying_saucer', 'Deep in blue-sky thinking to unlock our latent potential'],
+  ['classical_building', 'Laying the foundations for a truly future-proof thought architecture'],
+  ['gem', 'Polishing our value proposition until it becomes inevitable'],
+  ['ocean', 'Riding the wave of continuous innovation without ever looking back at the shore'],
+  ['brain', 'Brainstorming with myself on the next major industry revolution'],
+  ['world_map', 'Drawing the roadmap to the impossible'],
+  ['zap', 'Catalyzing creative energies to spark pure genius'],
+  ['building_construction', 'Architecting disruptive solutions in a constantly shifting landscape'],
+  ['tornado', 'Challenging the status quo with every single breath'],
+  ['eye', 'Macro vision, micro execution, infinite mindset'],
+  ['key', 'Searching for the key that unlocks our next dimension'],
+  ['performing_arts', 'Reinventing the end-to-end experience of professional existence'],
+  ['satellite', 'Plugged into the innovation matrix, awaiting download'],
+  // The Growth Obsessed: everything is scalable
+  ['chart_with_upwards_trend', 'Focusing on mindset scalability before addressing the low-hanging fruit'],
+  ['fire', 'Currently in a phase of personal and cross-functional hyper-growth'],
+  ['zap', 'Hacking my own productivity to deliver a 10x impact'],
+  ['unicorn_face', 'Turning our pain points into exponential growth levers'],
+  ['rocket', 'To the moon, but with a strictly data-driven approach'],
+  ['bar_chart', 'Optimizing the ROI of every single micro-action today'],
+  ['seedling', 'Growth-hacking my own cognitive processes'],
+  ['boom', 'Maximizing thought velocity to shatter glass ceilings'],
+  ['battery', 'Fully charged to scale our ambitions globally'],
+  ['gear', 'Fine-tuning the gears of my operational efficiency'],
+  ['bow_and_arrow', 'Laser-focused on the metrics that actually move the needle'],
+  ['bricks', 'Stacking the bricks of success with metronomic consistency'],
+  ['roller_coaster', "Hyper-growth isn't a destination, it's my daily state of mind"],
+  ['magnet', 'Attracting opportunities by aligning my frequency with high performance'],
+  ['racing_car', 'Foot on the gas on the highway of frictionless execution'],
+  ['moneybag', 'Generating organic value with every click'],
+  ['dna', 'Scalability is hard-coded into my professional DNA'],
+  ['ladder', 'Climbing the ladder of excellence one KPI at a time'],
+  ['bomb', "Ready to crush our OKRs with a conqueror's mindset"],
+  ['tornado', 'Blitzscaling my daily to-do list'],
+  // Synergy, agility and buzzwords: nobody knows what you do
+  ['arrows_counterclockwise', 'Operating in agile, lean, and customer-centric mode, even while hydrating'],
+  ['handshake', 'Streamlining cross-team synergies to break down silos'],
+  ['jigsaw', 'Connecting the dots on a 360-degree approach'],
+  ['dart', 'Taking a permanent deep dive into empowering our core values'],
+  ['spider_web', 'Weaving the web of seamless, asynchronous collaboration'],
+  ['ocean', 'Full-stack management of my cross-functional priorities'],
+  ['arrows_counterclockwise', 'Iterating in tight loops to maximize workflow agility'],
+  ['hammer_and_wrench', 'Debunking the invisible blockers in our ecosystem'],
+  ['satellite_antenna', 'In cosmic alignment with all key stakeholders'],
+  ['ice_cube', 'Breaking the ice of rigid processes to unleash fluidity'],
+  ['control_knobs', 'Calibrating the slider between strategic vision and tactical execution'],
+  ['bridge_at_night', 'Building bridges between pure ideation and ground-level reality'],
+  ['dna', 'Total fusion of Lean methodology and creative intuition'],
+  ['cyclone', 'In the flow: turning ambient chaos into agile structure'],
+  ['battery', 'Plug-and-play mode activated for all mission-critical topics'],
+  ['scales', 'Balancing bandwidth between exploration and exploitation'],
+  ['toolbox', "Toolkit wide open: ready to pivot at a moment's notice"],
+  ['thread', 'Weaving bespoke solutions in a VUCA environment'],
+  ['vertical_traffic_light', 'All lights are green for optimal deployment'],
+  ['arrows_counterclockwise', 'Strategic pivot in progress: redefining my own goals'],
+  // The Humblebrag: the Tuesday-morning LinkedIn post
+  ['seedling', 'Fail fast, learn faster: every micro-task is a lesson in humility'],
+  ['brain', 'Unlearning my assumptions to reinvent myself today'],
+  ['sparkles', 'Obsessed with operational excellence, guided by radical empathy'],
+  ['trophy', 'My only KPI today: to inspire and be inspired'],
+  ['pray', 'Endless gratitude for this network pushing me to level up every day'],
+  ['book', 'Always in a learning posture: the day I stop learning, I stop existing'],
+  ['mirror', "Celebrating yesterday's failures—they are the soil for tomorrow's wins"],
+  ['heart', 'Putting humans first in a world run by algorithms'],
+  ['person_in_lotus_position', 'Seeking inner alignment to radiate outward impact'],
+  ['candle', 'True success is lighting the spark in others'],
+  ['ocean', 'Embracing uncertainty with serenity and insatiable curiosity'],
+  ['deciduous_tree', 'Planting seeds today so the team can enjoy the shade tomorrow'],
+  ['footprints', "Every small step is a victory when you're walking in the right direction"],
+  ['handshake', 'Alone we go faster, together we disrupt the market'],
+  ['gem', 'Vulnerability is my greatest leadership superpower'],
+  ['sunrise', 'Every morning is a blank canvas to write a new collective success story'],
+  ['compass', 'My North Star: positive impact and radical authenticity'],
+  ['balloon', 'Letting go of control to let collective intelligence emerge'],
+  ['sunflower', 'Cultivating kindness as a lever for sustainable performance'],
+  ['sports_medal', 'No competition, only co-elevation'],
+  // Hustle culture and AI-washing: the future is now
+  ['robot_face', 'Co-piloting my brain with generative AI'],
+  ['coffee', 'Fueled by caffeine, data, and unreasonable ambition'],
+  ['computer', "I don't work, I sculpt my digital masterpiece"],
+  ['battery', 'No days off in the pursuit of excellence, except weekends'],
+  ['dna', 'Training my own mental model on datasets of pure success'],
+  ['zap', '100% locked in: distractions are officially out of scope'],
+  ['rocket', "AI won't replace me; I'm using AI to replace you"],
+  ['stopwatch', 'Every second is an opportunity to build a digital asset'],
+  ['brain', 'Champion mindset: pressure is a privilege'],
+  ['globe_with_meridians', 'Plugged into the real-time pulse of global tech'],
+  ['mechanical_arm', 'Human augmented by passion and obsessive attention to detail'],
+  ['chart_with_downwards_trend', 'Reducing the latency between my ideas and production'],
+  ['fire', 'Burning my old limits to forge my next version'],
+  ['dart', 'Zero excuses, 100% ownership over my day'],
+  ['satellite_antenna', 'Picking up weak signals before they turn into noise'],
+  ['dark_sunglasses', 'The future is so bright I have to wear shades'],
+  ['gear', 'Automating the boring stuff to focus on the magic'],
+  ['person_climbing', "The impossible is just a Jira ticket that hasn't been sized yet"],
+  ['tornado', 'Silent hustle mode: moving mountains quietly'],
+  ['checkered_flag', 'Ready to crush it, always with an unbeatable team spirit'],
 ]);
 
 /** Fake productivity and deep work. */
@@ -200,7 +306,7 @@ const MEETING = items('meeting', [
   ['pushpin', 'Parking-lotting non-core ideas', 30],
   ['mega', 'Evangelizing the product roadmap', 45],
   ['compass', 'Navigating cross-team dependencies', 45],
-  ['satellite', 'Pinging bandwidth availability', 15],
+  ['satellite_antenna', 'Pinging bandwidth availability', 15],
   ['date', 'Syncing on Q4 deliverables', 45],
   ['scales', 'Balancing competing priorities', 45],
   ['bridge_at_night', 'Bridging the communication gap', 30],
@@ -763,7 +869,9 @@ export function suggest(pack: string, now: number, roll = 0, fresh: readonly Sta
   const ids = packIds(now);
   if (pack === 'mix') {
     const all = packsFor(lang);
-    const out: StatusItem[] = [generateStartup(rnd, lang), generateStartup(rnd, lang), shuffled(all.find((p) => p.id === 'startup')!.items, rnd)[0]];
+    // one draw for the pasted startup line, whatever the size of the list, so a day shows the same packs in both languages
+    const startup = all.find((p) => p.id === 'startup')!.items;
+    const out: StatusItem[] = [generateStartup(rnd, lang), generateStartup(rnd, lang), startup[Math.floor(rnd() * startup.length)]];
     const others = all.filter((p) => p.id !== 'startup' && ids.includes(p.id));
     // a day with fresh lines in the drawer: one of them joins the mix
     if (fresh.length) out.push(shuffled(fresh, rnd)[0]);

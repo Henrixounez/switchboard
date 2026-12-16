@@ -30,12 +30,13 @@ test('the French packs: every pack, over 250 lines, short and deadpan like the E
     const seen = new Set<string>();
     for (let roll = 0; roll < 60; roll++) for (const it of suggest(id, MON_DEC, roll, [], 'fr')) {
       if (it.pack !== 'startup') seen.add(it.text);
-      assert.ok(it.text.length > 0 && it.text.length <= 48, id + ' too long (' + it.text.length + '): ' + it.text);
+      assert.ok(it.text.length > 0 && it.text.length <= (id === 'startup' ? 90 : 48), id + ' too long (' + it.text.length + '): ' + it.text);
       assert.ok(!/[!?()]/.test(it.text), id + ' punctuation: ' + it.text);
       assert.ok(!/\p{Extended_Pictographic}/u.test(it.text), id + ' emoji in the text: ' + it.text);
       assert.match(it.text, FRENCH_START, id + ' starts like a sentence: ' + it.text);
       assert.equal(glyphOf(it.code), it.glyph, 'the emoji comes from the shared table');
-      assert.doesNotMatch(it.text, /^[A-Z][a-z]+ing\b/, id + ' reads as English: ' + it.text);
+      // an English gerund with no French word beside it is an untranslated line ("Building the plane..., et avec le sourire" is the franglais joke)
+      if (/^[A-Z][a-z]+ing\b/.test(it.text)) assert.match(it.text, /\b(le|la|les|un|une|des|de|du|dans|en|et|pour|sur|mon|ma|mes)\b/i, id + ' reads as English: ' + it.text);
       if (it.pack !== 'startup' || french.has(it.text.toLowerCase())) assert.ok(french.has(it.text.toLowerCase()), id + ' is not from the French table: ' + it.text);
     }
     if (id !== 'startup') assert.equal(seen.size, packSize(id, 'fr'), id + ': every line reachable, none twice');
@@ -124,18 +125,20 @@ test('sb status <n> in French sets the French line the listing showed', async ()
   assert.equal(JSON.parse(new URLSearchParams(calls[0].body).get('profile')!).status_text, shown.text);
 });
 
-test('fresh in French: the brief asks for French, the longer French phrases pass, the drawers of the two languages stay apart', async () => {
+test('fresh in French: the brief is French, the twelve-word limit is the same in both languages, the drawers of the two languages stay apart', async () => {
   const p = freshPrompt(themeOf('food'), 12, [], 'fr');
-  assert.match(p, /write every phrase in French/);
-  assert.match(p, /:sandwich: Opérer un pivot nutritionnel du midi/);
-  assert.doesNotMatch(p, /Disrupting my own bandwidth/);
-  assert.doesNotMatch(freshPrompt(themeOf('food'), 12), /French/);
-  const out = ':rocket: Aligner les parties prenantes sur la north star\n:gem: Faire un point sur les OKR de la team\n:fire: Faire le point sur les OKR de la team ops\n:key: Débloquer ma bande passante';
-  const items = parseFresh(out, [], 12, 'fr');
-  assert.deepEqual(items.map((x) => x.text), ['Aligner les parties prenantes sur la north star', 'Faire un point sur les OKR de la team', 'Débloquer ma bande passante'], 'ten words is too many, nine is the French limit');
-  assert.deepEqual(parseFresh(out, [], 12).map((x) => x.text), ['Aligner les parties prenantes sur la north star', 'Débloquer ma bande passante'], 'English keeps its 8 words');
+  assert.match(p, /créateur de contenu LinkedIn français ultra-caricatural/);
+  assert.match(p, /maximum 12 mots par statut/);
+  assert.match(p, /Reste sur le thème de ce lot \(lunch, coffee and snacks\)/);
+  assert.match(p, /:trophy: Mon seul KPI aujourd'hui : inspirer et être inspiré/);
+  assert.doesNotMatch(p, /ultra-caricatured|Disrupting my own bandwidth/);
+  assert.match(freshPrompt(themeOf('mix'), 12, [], 'fr'), /valables pour une journée entière/);
+  assert.doesNotMatch(freshPrompt(themeOf('food'), 12), /français|Génère/);
+  const out = ':rocket: Aligner les parties prenantes sur la north star\n:gem: Faire un point sur les OKR de la team\n:fire: Faire le point sur les OKR de la team ops et la roadmap globale du jour\n:key: Débloquer ma bande passante';
+  const items = parseFresh(out, []);
+  assert.deepEqual(items.map((x) => x.text), ['Aligner les parties prenantes sur la north star', 'Faire un point sur les OKR de la team', 'Débloquer ma bande passante'], 'sixteen words is too many, twelve is the limit');
 
-  const r = await generateFresh('food', { lang: 'fr', now: () => WED, run: async (prompt) => { assert.match(prompt, /French/); return ':coffee: Caféiner pour la performance maximale du jour\n:sandwich: Opérer un pivot déjeuner à fort impact'; } });
+  const r = await generateFresh('food', { lang: 'fr', now: () => WED, run: async (prompt) => { assert.match(prompt, /français/); return ':coffee: Caféiner pour la performance maximale du jour\n:sandwich: Opérer un pivot déjeuner à fort impact'; } });
   assert.ok(r.ok);
   assert.match((r as { message: string }).message, /in French/);
   assert.deepEqual(freshItems(readSlackState(), 'fr').map((x) => x.text), ['Caféiner pour la performance maximale du jour', 'Opérer un pivot déjeuner à fort impact']);
@@ -145,6 +148,17 @@ test('fresh in French: the brief asks for French, the longer French phrases pass
   assert.ok(en.ok);
   assert.equal(freshItems(readSlackState(), 'fr').length, 2);
   assert.equal(freshItems(readSlackState(), 'en').length, 1);
+});
+
+test('the French startup pack is the pasted LinkedIn-parody list: a hundred lines, the three brackets turned into commas, the English pack keeps its own', () => {
+  assert.equal(packSize('startup', 'fr'), 100);
+  const fr = allLineTexts('fr');
+  for (const line of ['Vision macro, exécution micro, mindset infini', 'Building the plane while flying it, et avec le sourire', 'En mode agile, lean et customer-centric, même quand je bois de l\'eau', 'No days off dans la quête de l\'excellence, sauf le week-end', 'Ready to crush it, mais toujours avec un esprit d\'équipe irréprochable']) assert.ok(fr.includes(line.toLowerCase()), line);
+  assert.ok(!fr.includes('disrupter ma propre bande passante'), 'the old French startup lines are gone');
+  const en = allLineTexts('en');
+  assert.ok(packSize('startup') >= 160, 'the 100 English lines joined the original ones');
+  for (const line of ['Macro vision, micro execution, infinite mindset', 'Building the plane while flying it, and smiling through the turbulence', 'Operating in agile, lean, and customer-centric mode, even while hydrating', 'No days off in the pursuit of excellence, except weekends', 'Disrupting my own bandwidth']) assert.ok(en.includes(line.toLowerCase()), line);
+  for (const t of [...fr, ...en]) assert.ok(t.length <= 90 && !/[!?()]/.test(t), t);
 });
 
 test('withFresh keeps FRESH_KEEP lines of each language, and an English line carries no lang field', () => {

@@ -1,5 +1,5 @@
 /**
- * "A fresh batch": ask Haiku for new status lines in the voice of the hand-written packs. One model call per request, only when asked
+ * "A fresh batch": ask Haiku for new status lines in the voice of the LinkedIn-parody startup pack. One model call per request, only when asked
  * (the Y page's f, `sb status fresh`), never by itself. The model answers with Slack shortcodes taken from the list the packs already
  * use, and every line is checked before it is kept: nothing it makes up (an unknown emoji, a long line, an exclamation mark) reaches Slack.
  */
@@ -9,12 +9,17 @@ import { freshItems, readSlackState, updateSlackState, withFresh } from './state
 
 export const FRESH_COUNT = 12;
 export const FRESH_MAX_COUNT = 30;
-/** Longest fresh line: as short as the hand-written ones. */
-export const FRESH_LINE_MAX = 48;
+/** Longest fresh line, in characters: the length of the pasted LinkedIn-parody lines, well under Slack's 100. */
+export const FRESH_LINE_MAX = 90;
+/** Most words in a fresh line (the brief asks for 12 at most). */
+export const FRESH_WORDS_MAX = 12;
+
+/** The batch with no particular topic: the five LinkedIn postures, every line good for a whole day. */
+const GENERIC_THEME = 'whole-day LinkedIn-parody statuses: the visionary, the 10x growth obsessive, the humble-bragging well-wisher, the buzzword consultant and the AI and productivity zealot';
 
 const THEMES: Record<string, string> = {
-  mix: 'a mix of: fake productivity and deep work, meetings and emails, stepping away for lunch, coffee or AFK, startup buzzword overload',
-  startup: 'buzzword overload: growth, strategy, startup talk and a little AI hype, in plain office language',
+  mix: GENERIC_THEME,
+  startup: GENERIC_THEME,
   focus: 'fake productivity and deep work',
   meeting: 'meetings, emails and alignment',
   food: 'lunch, coffee and snacks',
@@ -29,30 +34,75 @@ export function themeOf(pack: string): string {
   return THEMES[pack] ?? THEMES.mix;
 }
 
-/** Pure: the prompt, your satirical-buzzword brief with the emoji asked as a shortcode from a closed list. In French the brief is the same, the phrases come back in French. */
+/** The lines of the brief that change with the language; the structure is the same in both. */
+const BRIEF = {
+  en: {
+    role: 'Act as an ultra-caricatured LinkedIn content creator, obsessed with startup culture, hustle, AI and corporate hot air.',
+    task: (n: number) => 'Generate ' + n + ' ideas for short Slack statuses (12 words maximum each) that are completely empty of meaning but sound ultra-visionary and serious at first glance.',
+    theme: (t: string) => 'Theme of this batch: ' + t + '.',
+    jargon: 'Use as much startup, tech and consulting jargon as you can (e.g. disrupt, mindset, scale, pain points, quick wins, iterate, alignment, holistic, leverage, core values, deep dive, data-driven, etc.).',
+    wholeDay: 'The phrases are generic and fit a whole working day (not tied to a precise task like "in a meeting" or "on a lunch break").',
+    onTheme: (t: string) => 'Stay on the theme of this batch (' + t + '): that rule about a whole day does not apply, the voice stays just as caricatured.',
+    postures: 'Vary the postures: the visionary who sees the future, the 10x growth obsessive, the humble-bragging well-wisher, and the AI and productivity zealot.',
+    emoji: (codes: string) => 'Start every status with a relevant, cliché emoji (🚀, 💡, 🔥, 🧠, ⚡, 🌱, 🦄, 🎯...), written as a Slack shortcode between colons and chosen ONLY from this list: ' + codes + '. Format: :shortcode: phrase.',
+    phrase: 'The phrase is at most ' + FRESH_WORDS_MAX + ' words and ' + FRESH_LINE_MAX + ' characters, with no emoji, no quotes, no parentheses and no exclamation or question marks.',
+    only: (n: number) => 'Give no explanation and no introduction: output ONLY the ' + n + ' statuses, one per line, with no bullets or numbers.',
+    avoid: 'Do not repeat or closely paraphrase these existing lines:',
+    examples: [
+      ':bulb: I don\'t solve problems, I iterate on opportunities',
+      ':eye: Macro vision, micro execution, infinite mindset',
+      ':zap: Hacking my own productivity to deliver a 10x impact',
+      ':trophy: My only KPI today: to inspire and be inspired',
+      ':robot_face: Co-piloting my brain with generative AI',
+    ],
+  },
+  fr: {
+    role: 'Agis comme un créateur de contenu LinkedIn français ultra-caricatural, obsédé par la culture startup, le "hustle", l\'IA et le brassage d\'air corporate.',
+    task: (n: number) => 'Génère ' + n + ' idées de statuts Slack courts (maximum 12 mots par statut) qui sont totalement vides de sens mais qui sonnent ultra-visionnaires et sérieux au premier abord.',
+    theme: (t: string) => 'Thème de ce lot (en anglais) : ' + t + '.',
+    jargon: 'Utilise un maximum de franglais et de jargon startup, tech et conseil (ex : disrupter, mindset, scaler, pain points, quick wins, itérer, alignement, holistique, leverage, core values, deep dive, data-driven, etc.).',
+    wholeDay: 'Les phrases sont génériques et valables pour une journée entière (pas liées à une tâche précise comme "en réunion" ou "en pause déj").',
+    onTheme: (t: string) => 'Reste sur le thème de ce lot (' + t + ') : la règle de la journée entière ne s\'applique pas, la voix reste tout aussi caricaturale.',
+    postures: 'Varie les postures : le visionnaire qui voit le futur, l\'obsédé de la croissance 10x, le faux humble bienveillant, et le fanatique de l\'IA et de la productivité.',
+    emoji: (codes: string) => 'Commence chaque statut par un emoji pertinent et cliché (🚀, 💡, 🔥, 🧠, ⚡, 🌱, 🦄, 🎯...), écrit comme un shortcode Slack entre deux-points et choisi UNIQUEMENT dans cette liste : ' + codes + '. Format : :shortcode: phrase.',
+    phrase: 'La phrase fait au plus ' + FRESH_WORDS_MAX + ' mots et ' + FRESH_LINE_MAX + ' caractères, sans emoji, sans guillemets, sans parenthèses et sans point d\'exclamation ni d\'interrogation.',
+    only: (n: number) => 'Ne donne aucune explication ni introduction : liste uniquement les ' + n + ' statuts, un par ligne, sans puces ni numéros.',
+    avoid: 'Ne répète pas et ne paraphrase pas ces lignes existantes :',
+    examples: [
+      ':bulb: Je ne résous pas des problèmes, j\'itère sur des opportunités',
+      ':eye: Vision macro, exécution micro, mindset infini',
+      ':zap: Je hacke ma propre productivité pour délivrer un impact 10x',
+      ':trophy: Mon seul KPI aujourd\'hui : inspirer et être inspiré',
+      ':robot_face: En train de co-piloter mon cerveau avec l\'IA générative',
+    ],
+  },
+} as const;
+
+/**
+ * Pure: the prompt. A caricatured LinkedIn-creator brief (visionary, growth, humblebrag and AI-hustle postures, franglais in French),
+ * the emoji asked as a shortcode from a closed list so the answer can be checked. In French the whole brief is French. A batch with a
+ * theme of its own (lunch, meetings...) keeps the voice but stays on the topic; the mix and the startup pack are whole-day lines.
+ */
 export function freshPrompt(theme: string, n: number, avoid: readonly string[] = [], lang: Language = 'en'): string {
-  const fr = lang === 'fr';
+  const b = BRIEF[lang];
+  const generic = theme === GENERIC_THEME;
   return [
-    'You are a satirical corporate buzzword generator. Your job is to generate absurd, hyper-corporate, LinkedIn-style startup jargon meant to be used as humorous Slack statuses.',
+    b.role,
     '',
-    'Theme of this batch: ' + theme + '.',
-    fr ? 'Language: write every phrase in French (France): deadpan corporate French with the franglais of French startups (scaler, onboarder, timeboxer, quick wins, deep dive). Only the phrase is French: the shortcodes stay as given.' : '',
+    b.task(n),
+    generic ? '' : b.theme(theme),
     '',
-    'Rules:',
-    '1. Format every single status strictly as: :shortcode: [' + (fr ? '3 to 7' : '3 to 6') + ' word buzzword phrase]. The emoji is written as a Slack shortcode between colons, chosen ONLY from this list: ' + knownCodes().join(' ') + '.',
-    '2. The phrase is at most ' + FRESH_LINE_MAX + ' characters, has no emoji, no quotes, no parentheses and no exclamation marks.',
-    fr
-      ? '3. Combine corporate verbs in the infinitive (optimiser, aligner, scaler, pivoter, onboarder, synergiser, opérationnaliser, double-cliquer sur) with startup nouns and adjectives (bande passante, paradigmes, north star, quick wins, synergies transverses, livrables, vélocité, capital humain, parties prenantes).'
-      : '3. Combine corporate verbs (leveraging, disrupting, aligning, scaling, pivoting, optimizing, double-clicking, synergizing, operationalizing) with startup nouns and adjectives (bandwidth, paradigms, north-star metrics, low-hanging fruit, synergies, deliverables, velocity, flywheels, human capital).',
-    '4. Keep the tone deadpan, overly serious, and completely devoid of actual meaning. It must be able to pass in a real corporate workplace. No programming, AI-model or technical jargon: office corporate-speak only.',
-    '5. Occasionally apply corporate jargon to mundane human activities (eating lunch, going to the bathroom, taking a nap, logging off) for comedic contrast.',
-    '6. Output ONLY ' + n + ' statuses, one per line. No bullet points, numbers, intro text or outro text.',
-    avoid.length ? '7. Do not repeat or closely paraphrase these existing lines:\n' + avoid.slice(0, 12).join('\n') : '',
+    lang === 'fr' ? 'Règles strictes :' : 'Strict rules:',
+    '1. ' + b.jargon,
+    '2. ' + (generic ? b.wholeDay : b.onTheme(theme)),
+    '3. ' + b.postures,
+    '4. ' + b.emoji(knownCodes().join(' ')),
+    '5. ' + b.phrase,
+    '6. ' + b.only(n),
+    avoid.length ? '7. ' + b.avoid + '\n' + avoid.slice(0, 12).join('\n') : '',
     '',
-    'Examples:',
-    ...(fr
-      ? [':rocket: Disrupter ma propre bande passante', ':battery: Recharger le capital humain, AFK', ':handshake: Faire un point sur les quick wins', ':sandwich: Opérer un pivot nutritionnel du midi', ':ocean: Faire bouillir l\'océan, BRB']
-      : [':rocket: Disrupting my own bandwidth', ':battery: Recharging human capital (AFK)', ':handshake: Circling back to low-hanging fruit', ':sandwich: Executing a midday nutrition pivot', ':ocean: Boiling the ocean, BRB']),
+    lang === 'fr' ? 'Exemples :' : 'Examples:',
+    ...b.examples,
     '',
   ].filter((l, i, a) => l !== '' || a[i - 1] !== '').join('\n');
 }
@@ -72,10 +122,10 @@ function leadingCode(line: string): { code: string; rest: string } | null {
 }
 
 /**
- * Pure: the usable lines of a model answer, at most `max`. A line is kept when its emoji is one we know and its phrase is 2 to 8 words,
- * 8 to 48 characters, with no emoji of its own, no parenthesis, no exclamation or question mark and no repeat (of this batch or of `avoid`).
+ * Pure: the usable lines of a model answer, at most `max`. A line is kept when its emoji is one we know and its phrase is 2 to FRESH_WORDS_MAX words,
+ * 8 to FRESH_LINE_MAX characters, with no emoji of its own, no parenthesis, no exclamation or question mark and no repeat (of this batch or of `avoid`).
  */
-export function parseFresh(out: string, avoid: readonly string[] = [], max = FRESH_COUNT, lang: Language = 'en'): StatusItem[] {
+export function parseFresh(out: string, avoid: readonly string[] = [], max = FRESH_COUNT): StatusItem[] {
   const seen = new Set(avoid.map((a) => a.toLowerCase()));
   const items: StatusItem[] = [];
   for (const raw of out.split('\n')) {
@@ -85,7 +135,7 @@ export function parseFresh(out: string, avoid: readonly string[] = [], max = FRE
     const glyph = glyphOf(lead.code);
     const text = lead.rest.replace(/^["'“”]+|["'“”]+$/g, '').replace(/\s+/g, ' ').trim();
     const words = text.split(' ').length;
-    if (!glyph || text.length < 8 || text.length > FRESH_LINE_MAX || text.length > STATUS_MAX || words < 2 || words > (lang === 'fr' ? 9 : 8)) continue;
+    if (!glyph || text.length < 8 || text.length > FRESH_LINE_MAX || text.length > STATUS_MAX || words < 2 || words > FRESH_WORDS_MAX) continue;
     if (EMOJI_IN_TEXT.test(text) || /[!?()]/.test(text) || /^:|:$/.test(text)) continue;
     if (seen.has(text.toLowerCase())) continue;
     seen.add(text.toLowerCase());
@@ -115,7 +165,7 @@ export async function generateFresh(pack: string, opts: { n?: number; run?: RunC
     const answer = await run(freshPrompt(themeOf(pack), n, have, lang));
     if (answer === null) return { ok: false, message: 'Haiku gave no answer' + (haikuFailure() ? ' (' + haikuFailure() + ')' : '') };
     // a line the packs already hold, word for word, is not fresh
-    const items = parseFresh(answer, [...have, ...allLineTexts(lang)], n, lang);
+    const items = parseFresh(answer, [...have, ...allLineTexts(lang)], n);
     if (!items.length) return { ok: false, message: 'Haiku gave no usable line (every one was too long, repeated or used an unknown emoji)' };
     updateSlackState((s) => withFresh(s, items, (opts.now ?? Date.now)(), lang));
     return { ok: true, items, message: items.length + ' fresh line' + (items.length === 1 ? '' : 's') + ' from Haiku (' + (pack === 'mix' || pack === FRESH_PACK ? 'mixed themes' : packLabel(pack)) + (lang === 'fr' ? ', in French' : '') + ')' };
