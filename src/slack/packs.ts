@@ -869,9 +869,13 @@ export function suggest(pack: string, now: number, roll = 0, fresh: readonly Sta
   const ids = packIds(now);
   if (pack === 'mix') {
     const all = packsFor(lang);
-    // one draw for the pasted startup line, whatever the size of the list, so a day shows the same packs in both languages
+    // the three startup lines come from their own generator, so the rest of the mix is drawn the same way in both languages and a day
+    // shows the same packs in French and in English
     const startup = all.find((p) => p.id === 'startup')!.items;
-    const out: StatusItem[] = [generateStartup(rnd, lang), generateStartup(rnd, lang), startup[Math.floor(rnd() * startup.length)]];
+    const rs = rng(dayKey(now) + ':startup-slots:' + roll);
+    const out: StatusItem[] = lang === 'fr'
+      ? shuffled(startup, rs).slice(0, 3)
+      : [generateStartup(rs, lang), generateStartup(rs, lang), startup[Math.floor(rs() * startup.length)]];
     const others = all.filter((p) => p.id !== 'startup' && ids.includes(p.id));
     // a day with fresh lines in the drawer: one of them joins the mix
     if (fresh.length) out.push(shuffled(fresh, rnd)[0]);
@@ -881,6 +885,8 @@ export function suggest(pack: string, now: number, roll = 0, fresh: readonly Sta
   }
   const p = packsFor(lang).find((x) => x.id === pack);
   if (!p) return [];
+  // in French the whole tab is the pasted list: the French generator's lines never read like it
+  if (pack === 'startup' && lang === 'fr') return shuffled(p.items, rnd).slice(0, 9);
   if (pack === 'startup') return [generateStartup(rnd, lang), generateStartup(rnd, lang), generateStartup(rnd, lang), ...shuffled(p.items, rnd).slice(0, 6)];
   return shuffled(p.items, rnd).slice(0, 9);
 }

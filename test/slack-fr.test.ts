@@ -150,6 +150,17 @@ test('fresh in French: the brief is French, the twelve-word limit is the same in
   assert.equal(freshItems(readSlackState(), 'en').length, 1);
 });
 
+test('in French the startup tab and the mix draw their startup lines from the pasted list, never from the generator', () => {
+  const startup = new Set<string>();
+  for (let roll = 0; roll < 120; roll++) for (const it of suggest('startup', WED, roll, [], 'fr')) startup.add(it.text);
+  assert.ok(startup.size > 90, 'the tab walks the whole list: ' + startup.size);
+  for (const day of [WED, MON_DEC]) for (let roll = 0; roll < 40; roll++) {
+    const mix = suggest('mix', day, roll, [], 'fr');
+    assert.equal(new Set(mix.slice(0, 3).map((i) => i.text)).size, 3, 'three different startup lines');
+    for (const it of mix.slice(0, 3)) assert.ok(startup.has(it.text), 'startup slot not from the list: ' + it.text);
+  }
+});
+
 test('the French startup pack is the pasted LinkedIn-parody list: a hundred lines, the three brackets turned into commas, the English pack keeps its own', () => {
   assert.equal(packSize('startup', 'fr'), 100);
   const fr = allLineTexts('fr');
@@ -186,7 +197,7 @@ test('the Y page: the lines follow the language, L writes the other one to the c
   assert.equal((press(open, '2', ctxOf()).action as { text: string }).text, suggest('mix', WED, 0)[1].text);
   const ui = { ...initialUi(), status: { at: 0, pack: 0, dur: 0, roll: 0 } };
   const body = layoutFrame(inp(frCtx), ui, { cols: 120, rows: 28 }, false).lines.join('\n');
-  assert.ok(body.includes(french[0].text), 'French lines on screen');
+  assert.ok(body.includes(french[0].text.slice(0, 30)), 'French lines on screen (the long pasted ones are clipped to the pane)');
   assert.match(body, /in\s+en\s+\[fr\]/);
   assert.match(body, /L language/);
   assert.match(layoutFrame(inp(ctxOf()), ui, { cols: 120, rows: 28 }, false).lines.join('\n'), /in\s+\[en\]\s+fr/);
