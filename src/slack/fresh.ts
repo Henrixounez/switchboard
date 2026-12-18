@@ -23,7 +23,7 @@ const PALETTE = 'flywheel, North Star, playbook, deep dive, pain points, quick w
  * The headless call writes a batch with low effort: at the default effort Haiku "thinks" 10 to 15 thousand hidden tokens before writing the
  * ~500 visible ones (49 to 62 s a batch), at low about a third of that. The brief asks for little that has to be counted (the sizes, the quotas
  * of jargon and the choice of the best lines are done in code, see pickBest): with character counts, per-term caps and a ranking in the prompt
- * the model reasoned for 40 thousand tokens and two and a half minutes. A batch takes 30 to 50 s; the timeout leaves room for a slow day.
+ * the model reasoned for 40 thousand tokens and two and a half minutes. A batch takes 30 to 60 s (the pool is 1.25 times what is kept: every extra line asked costs about 3 s of reasoning); the timeout leaves room for a slow day.
  */
 export const FRESH_CLAUDE_ARGS = ['--effort', 'low'];
 export const FRESH_TIMEOUT_MS = 90_000;
@@ -201,7 +201,7 @@ export function pickBest(items: readonly StatusItem[], n: number): StatusItem[] 
 export interface FreshPromptOpts { pool?: number; examples?: readonly string[]; overused?: readonly string[] }
 
 /** Lines asked for per line kept: the model writes more than it is asked to deliver and ranks them, the best come first. */
-export const POOL_FACTOR = 1.5;
+export const POOL_FACTOR = 1.25;
 export const POOL_MAX = 36;
 const EXAMPLES_COUNT = 13;
 const EXAMPLES_OWN = 3;

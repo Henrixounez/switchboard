@@ -405,13 +405,13 @@ test('pickExamples: shortcode lines from the startup list, a different draw each
 });
 
 test('generateFresh: asks for a bigger pool with random examples and the worn-out words, keeps the best n in the order given', async () => {
-  const lines = Array.from({ length: 18 }, (_, i) => ':gem: wobble' + i + ' frazzle' + i + ' plinth' + i);
+  const lines = Array.from({ length: 15 }, (_, i) => ':gem: wobble' + i + ' frazzle' + i + ' plinth' + i);
   updateSlackState((s) => withFresh(s, Array.from({ length: 4 }, (_, i) => ({ code: 'gem', text: 'Relentless mindset number' + i + ' for good' })), WED));
   const seen: string[] = [];
   const r = await generateFresh('mix', { now: () => WED + 1, run: async (p) => { seen.push(p); return lines.join('\n'); } });
   assert.ok(r.ok);
-  assert.equal(POOL_FACTOR, 1.5);
-  assert.match(seen[0], /Generate 18 Slack statuses/);
+  assert.equal(POOL_FACTOR, 1.25);
+  assert.match(seen[0], /Generate 15 Slack statuses/);
   assert.match(seen[0], /worn out[^\n]*mindset/);
   assert.equal(seen[0].split('Examples of the density')[1].split('\n').filter((l) => /^:\w+: /.test(l)).length, 13, 'thirteen drawn examples, not the five stock ones');
   assert.deepEqual(r.ok && r.items.map((i) => i.text), lines.slice(0, 12).map((l) => l.replace(/^:\w+: /, '')), 'twelve kept, the first twelve of the ranking');
