@@ -170,7 +170,7 @@ export function pickExamples(pack: string, theme: string, lang: Language, rnd: (
 }
 
 /** The words of a line that count when comparing two lines: four letters or more, accents and case aside. */
-function wordSet(s: string): Set<string> {
+export function wordSet(s: string): Set<string> {
   return new Set(s.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').split(/[^a-z0-9]+/).filter((w) => w.length >= 4));
 }
 
