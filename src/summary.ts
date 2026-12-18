@@ -91,10 +91,10 @@ export function haikuFailure(): string | null { return lastFailure; }
 
 interface Attempt { out: string | null; fail: string | null; retry: boolean }
 
-function attemptHaiku(stdin: string, timeoutMs: number): Promise<Attempt> {
+function attemptHaiku(stdin: string, timeoutMs: number, extraArgs: readonly string[] = []): Promise<Attempt> {
   return new Promise((resolve) => {
     mkdirSync(summarizerDir(), { recursive: true });
-    const child = spawn(claudeBin(), summaryArgs(), { cwd: summarizerDir(), stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, SWITCHBOARD_DISABLE: '1' } });
+    const child = spawn(claudeBin(), [...summaryArgs(), ...extraArgs], { cwd: summarizerDir(), stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, SWITCHBOARD_DISABLE: '1' } });
     let out = '';
     let err = '';
     let timedOut = false;
@@ -118,11 +118,11 @@ function attemptHaiku(stdin: string, timeoutMs: number): Promise<Attempt> {
 /** One retry after a non-zero exit (a rate-limit blip, a claude that was still updating): never after a timeout, nobody should wait twice as long. */
 export const RETRY_DELAY_MS = 800;
 
-export const makeHaikuRunner = (timeoutMs: number): RunClaude => async (stdin) => {
-  let a = await attemptHaiku(stdin, timeoutMs);
+export const makeHaikuRunner = (timeoutMs: number, extraArgs: readonly string[] = []): RunClaude => async (stdin) => {
+  let a = await attemptHaiku(stdin, timeoutMs, extraArgs);
   if (a.retry) {
     await new Promise((r) => setTimeout(r, RETRY_DELAY_MS));
-    a = await attemptHaiku(stdin, timeoutMs);
+    a = await attemptHaiku(stdin, timeoutMs, extraArgs);
   }
   lastFailure = a.fail;
   return a.out;

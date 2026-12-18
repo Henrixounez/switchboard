@@ -13,6 +13,12 @@ export const FRESH_MAX_COUNT = 30;
 export const FRESH_LINE_MAX = 90;
 /** Most words in a fresh line (the brief asks for 12 at most). */
 export const FRESH_WORDS_MAX = 12;
+/**
+ * The headless call writes a batch with low effort: at the default effort Haiku "thinks" 10 to 15 thousand hidden tokens before writing the
+ * ~500 visible ones (49 to 62 s a batch), at low about a third of that (about 22 s), with lines just as good. The timeout leaves room for a slow day.
+ */
+export const FRESH_CLAUDE_ARGS = ['--effort', 'low'];
+export const FRESH_TIMEOUT_MS = 60_000;
 /** Most lines the "do not repeat" list of the prompt holds (the model takes about a second per line it reads and writes: a longer prompt is a slower batch). */
 export const AVOID_MAX = 60;
 /** How many of the newest fresh lines lead that list (the rest of it is the theme's own pack). */
@@ -228,7 +234,7 @@ let busy = false;
  */
 export async function generateFresh(pack: string, opts: { n?: number; run?: RunClaude; now?: () => number; lang?: Language; rnd?: () => number } = {}): Promise<FreshResult> {
   const lang = opts.lang ?? 'en';
-  const run = opts.run ?? (process.env.NODE_TEST_CONTEXT ? null : makeHaikuRunner(90_000));
+  const run = opts.run ?? (process.env.NODE_TEST_CONTEXT ? null : makeHaikuRunner(FRESH_TIMEOUT_MS, FRESH_CLAUDE_ARGS));
   if (!run) return { ok: false, message: 'no model call under test' };
   if (busy) return { ok: false, message: 'a fresh batch is already being written' };
   const n = Math.max(1, Math.min(FRESH_MAX_COUNT, Math.round(opts.n ?? FRESH_COUNT)));
