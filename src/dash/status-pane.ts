@@ -78,7 +78,7 @@ export function statusPane(st: StatusUi, v: SlackView | undefined, w: number, h:
   lines.push('');
   lines.push(' ' + c('90', 'for ') + STATUS_DURATIONS.map((x, i) => (i === st.dur ? c('1;36', '[' + x.label + ']') : c('90', ' ' + x.label + ' '))).join('') + c('90', '   in ') + LANGUAGES.map((x) => (x === lang ? c('1;36', '[' + x + ']') : c('90', ' ' + x + ' '))).join(''));
   while (lines.length < h - 2) lines.push('');
-  lines.push(' ' + c('90', clipW(searching ? '↑↓ pgup pgdn choose · type to filter · enter set · tab edit · ctrl-u clear' : '↑↓ choose · ←→ pack · enter set · t duration · r others · f fresh (Haiku)', tw)));
-  lines.push(' ' + c('90', clipW(searching ? 'esc back to the suggestions' : '/ library · c clear · e edit · w write · L language · E Slack · p token · v check · esc back', tw)));
+  lines.push(' ' + c('90', clipW(searching ? '↑↓ pgup pgdn choose · ←→ duration · enter set · tab edit · ctrl-u clear' : '↑↓ choose · ←→ pack · enter set · t duration · r others · f fresh (Haiku)', tw)));
+  lines.push(' ' + c('90', clipW(searching ? 'type to filter · esc back to the suggestions' : '/ library · c clear · e edit · w write · L language · E Slack · p token · v check · esc back', tw)));
   return { lines: lines.slice(0, h), entries: entries.filter((e) => e.y < h) };
 }

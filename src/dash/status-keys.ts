@@ -49,6 +49,9 @@ export function statusKey(ui: UiState, st: StatusUi, key: Key, ctx: DashCtx, now
       case 'down': return move(st.at + 1);
       case 'pgup': return move(st.at - 8);
       case 'pgdn': return move(st.at + 8);
+      // letters are typed, so the duration moves with the arrows here (they change the pack on the suggestions page, which the search has none of)
+      case 'left': return longer(-1);
+      case 'right': return longer(1);
       case 'enter': return set(st.at);
       case 'tab': return edit();
       case 'backspace': return find(st.q.slice(0, -1));

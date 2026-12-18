@@ -313,6 +313,11 @@ test('page: / opens the library search, typing filters, digits are typed, enter 
   const edit = key(down, { t: 'tab' });
   assert.equal(edit.ui.prompt?.buf, ':' + matches[1].code + ': ' + matches[1].text);
   assert.equal(key(ui, { t: 'clear' }).ui.status!.q, '');
+  const t = press(ui, 't', ctx).ui;
+  assert.equal(t.status!.q, 'luncht', 't is typed in the search');
+  assert.equal(key(ui, { t: 'right' }).ui.status!.dur, 1, 'the arrows change the duration instead');
+  assert.equal(key(key(ui, { t: 'right' }).ui, { t: 'left' }).ui.status!.dur, 0);
+  assert.equal(key(ui, { t: 'right' }).ui.status!.q, 'lunch', 'and keep the query');
   const back = key(ui, { t: 'esc' }).ui;
   assert.ok(back.status && back.status.q === null, 'esc closes the search, not the page');
   assert.equal(key(back, { t: 'esc' }).ui.status, null, 'the next esc closes the page');
