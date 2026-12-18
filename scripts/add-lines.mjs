@@ -3,12 +3,12 @@
  *   pbpaste | node --experimental-strip-types scripts/add-lines.mjs            dry run: what would be added, what is skipped and why
  *   pbpaste | node --experimental-strip-types scripts/add-lines.mjs --write    appends the rows (then commit)
  * Options: --skip N and --limit N take a slice of the pasted lines (the quality of a long batch often fades near the end).
- * A line is skipped when its emoji has no known Slack shortcode, when it is too long (over 90 characters, or with ! ? or parentheses),
+ * A line is skipped when its emoji has no known Slack shortcode, when it is too long (over 100 characters, Slack's limit, or with ! ? or parentheses),
  * when the library already holds it, or when it nearly repeats one (see nearDuplicate in src/slack/fresh.ts).
  */
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { GLYPHS, packTexts } from '../src/slack/packs.ts';
+import { GLYPHS, STATUS_MAX, packTexts } from '../src/slack/packs.ts';
 import { nearDuplicate, wordSet } from '../src/slack/fresh.ts';
 
 const args = process.argv.slice(2);
@@ -36,7 +36,7 @@ for (const line of input) {
   const text = line.slice(i + 1).trim().replace(/[.\s]+$/, '');
   const code = byGlyph[glyph];
   if (!code) { skipped.push(['no shortcode for ' + glyph, line]); continue; }
-  if (text.length < 8 || text.length > 90 || /[!?()]/.test(text)) { skipped.push(['length or punctuation', line]); continue; }
+  if (text.length < 8 || text.length > STATUS_MAX || /[!?()]/.test(text)) { skipped.push(['length or punctuation', line]); continue; }
   if (seen.has(text.toLowerCase())) { skipped.push(['already in the library', line]); continue; }
   const ws = wordSet(text);
   if (words.some((w) => nearDuplicate(ws, w))) { skipped.push(['close to a line already there', line]); continue; }

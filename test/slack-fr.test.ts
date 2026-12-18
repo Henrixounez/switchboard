@@ -30,7 +30,7 @@ test('the French packs: every pack, over 250 lines, short and deadpan like the E
     const seen = new Set<string>();
     for (let roll = 0; roll < 60; roll++) for (const it of suggest(id, MON_DEC, roll, [], 'fr')) {
       if (it.pack !== 'startup') seen.add(it.text);
-      assert.ok(it.text.length > 0 && it.text.length <= (id === 'startup' ? 90 : 48), id + ' too long (' + it.text.length + '): ' + it.text);
+      assert.ok(it.text.length > 0 && it.text.length <= (id === 'startup' ? 100 : 48), id + ' too long (' + it.text.length + '): ' + it.text);
       assert.ok(!/[!?()]/.test(it.text), id + ' punctuation: ' + it.text);
       assert.ok(!/\p{Extended_Pictographic}/u.test(it.text), id + ' emoji in the text: ' + it.text);
       assert.match(it.text, FRENCH_START, id + ' starts like a sentence: ' + it.text);
@@ -169,7 +169,9 @@ test('the French startup pack is the pasted LinkedIn-parody list: a hundred line
   const en = allLineTexts('en');
   assert.ok(packSize('startup') >= 160, 'the 100 English lines joined the original ones');
   for (const line of ['Macro vision, micro execution, infinite mindset', 'Building the plane while flying it, and smiling through the turbulence', 'Operating in agile, lean, and customer-centric mode, even while hydrating', 'No days off in the pursuit of excellence, except weekends', 'Disrupting my own bandwidth']) assert.ok(en.includes(line.toLowerCase()), line);
-  for (const t of [...fr, ...en]) assert.ok(t.length <= 90 && !/[!?()]/.test(t), t);
+  // the French list holds long lines too (Slack keeps 100 characters), the English one stays within 90
+  for (const t of fr) assert.ok(t.length <= 100 && !/[!?()]/.test(t), t);
+  for (const t of en) assert.ok(t.length <= 90 && !/[!?()]/.test(t), t);
 });
 
 test('withFresh keeps FRESH_KEEP lines of each language, and an English line carries no lang field', () => {
