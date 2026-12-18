@@ -750,6 +750,25 @@ export function glyphOf(code: string): string | null { return E[code] ?? null; }
 /** Every hand-written line of a language, lower-cased: what a fresh line must not repeat. */
 export function allLineTexts(lang: Language = 'en'): string[] { return packsFor(lang).flatMap((p) => p.items.map((i) => i.text.toLowerCase())); }
 
+/** The lines of one pack of a language, as written (what a fresh batch is asked not to repeat). */
+export function packTexts(id: string, lang: Language = 'en'): string[] { return packsFor(lang).find((p) => p.id === id)?.items.map((i) => i.text) ?? []; }
+
+/** Pure: the whole library of a language: the fresh drawer first, then every hand-written line of every pack (the day-bound packs included), each text once. */
+export function libraryItems(lang: Language = 'en', fresh: readonly StatusItem[] = []): StatusItem[] {
+  const seen = new Set<string>();
+  return [...fresh, ...packsFor(lang).flatMap((p) => p.items)].filter((i) => { const k = i.text.toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; });
+}
+
+const fold = (s: string): string => s.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '');
+
+/** Pure: the library lines that hold every word of the query (accents and case aside) in their text, shortcode or pack name; the whole library for an empty query. */
+export function searchLibrary(q: string, lang: Language = 'en', fresh: readonly StatusItem[] = []): StatusItem[] {
+  const terms = fold(q).split(/\s+/).filter(Boolean);
+  const all = libraryItems(lang, fresh);
+  if (!terms.length) return all;
+  return all.filter((i) => { const hay = fold(i.text + ' ' + i.code + ' ' + packLabel(i.pack)); return terms.every((t) => hay.includes(t)); });
+}
+
 /** Pure: the pack ids on offer on this day: "mix" first, the always-on packs, the ones that fit the day of the week or the time of year, "fresh" last. */
 export function packIds(now: number): string[] {
   const d = new Date(now);
@@ -865,7 +884,12 @@ export function dayKey(now: number): string {
  */
 export function suggest(pack: string, now: number, roll = 0, fresh: readonly StatusItem[] = [], lang: Language = 'en'): StatusItem[] {
   const rnd = rng(dayKey(now) + ':' + pack + ':' + roll);
-  if (pack === FRESH_PACK) return shuffled(fresh, rnd).slice(0, 9);
+  // the fresh drawer is newest first and is shown in that order, so a batch just asked for is what the page shows; "r others" pages on to older ones
+  if (pack === FRESH_PACK) {
+    if (!fresh.length) return [];
+    const start = (roll * 9) % fresh.length;
+    return Array.from({ length: Math.min(9, fresh.length) }, (_, i) => fresh[(start + i) % fresh.length]);
+  }
   const ids = packIds(now);
   if (pack === 'mix') {
     const all = packsFor(lang);

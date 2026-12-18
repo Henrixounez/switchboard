@@ -39,6 +39,24 @@ export function statusKey(ui: UiState, st: StatusUi, key: Key, ctx: DashCtx, now
   const prompt = (buf: string): Reduced => ({ ui: { ...ui, flash: null, prompt: { kind: 'status', id: 'status', label: 'status', buf, cur: buf.length } }, action: null });
   // e: the highlighted line in the prompt, emoji included, to change a word before it goes to Slack; w: your own words from nothing
   const edit = (): Reduced => { const it = items[st.at]; return prompt(it ? ':' + it.code + ': ' + it.text : ''); };
+  // the library search: every key but the cursor, enter, tab (edit) and esc types into the query
+  if (typeof st.q === 'string') {
+    const find = (q: string): Reduced => put({ q, at: 0 });
+    switch (key.t) {
+      case 'cancel': return { ui, action: { t: 'quit' } };
+      case 'esc': return put({ q: null, at: 0 });
+      case 'up': return move(st.at - 1);
+      case 'down': return move(st.at + 1);
+      case 'pgup': return move(st.at - 8);
+      case 'pgdn': return move(st.at + 8);
+      case 'enter': return set(st.at);
+      case 'tab': return edit();
+      case 'backspace': return find(st.q.slice(0, -1));
+      case 'clear': return find('');
+      case 'char': return find(st.q + key.ch);
+      default: return { ui, action: null };
+    }
+  }
   switch (key.t) {
     case 'cancel': return { ui, action: { t: 'quit' } };
     case 'esc': return { ui: { ...ui, flash: null, status: null }, action: null };
@@ -58,6 +76,7 @@ export function statusKey(ui: UiState, st: StatusUi, key: Key, ctx: DashCtx, now
       if (ch === 'l') return pack(1);
       if (ch === 't' || ch === '+' || ch === '=') return longer(1);
       if (ch === '-' || ch === '_') return longer(-1);
+      if (ch === '/') return put({ q: '', at: 0 });
       if (ch === 'r') return reroll();
       if (ch === 'c') return clear;
       if (ch === 'e') return edit();

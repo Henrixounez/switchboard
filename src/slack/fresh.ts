@@ -3,7 +3,7 @@
  * (the Y page's f, `sb status fresh`), never by itself. The model answers with Slack shortcodes taken from the list the packs already
  * use, and every line is checked before it is kept: nothing it makes up (an unknown emoji, a long line, an exclamation mark) reaches Slack.
  */
-import { STATUS_MAX, GLYPHS, allLineTexts, glyphOf, knownCodes, packLabel, type Language, type StatusItem, FRESH_PACK } from './packs.ts';
+import { STATUS_MAX, GLYPHS, allLineTexts, glyphOf, dayKey, knownCodes, packLabel, packTexts, type Language, type StatusItem, FRESH_PACK } from './packs.ts';
 import { makeHaikuRunner, haikuFailure, type RunClaude } from '../summary.ts';
 import { freshItems, readSlackState, updateSlackState, withFresh } from './state.ts';
 
@@ -13,6 +13,10 @@ export const FRESH_MAX_COUNT = 30;
 export const FRESH_LINE_MAX = 90;
 /** Most words in a fresh line (the brief asks for 12 at most). */
 export const FRESH_WORDS_MAX = 12;
+/** Most lines the "do not repeat" list of the prompt holds. */
+export const AVOID_MAX = 120;
+/** How many of the newest fresh lines lead that list (the rest of it is the theme's own pack). */
+const AVOID_FRESH = 20;
 
 /** The batch with no particular topic: the five LinkedIn postures, every line good for a whole day. */
 const GENERIC_THEME = 'whole-day LinkedIn-parody statuses: the visionary, the 10x growth obsessive, the humble-bragging well-wisher, the buzzword consultant and the AI and productivity zealot';
@@ -99,12 +103,24 @@ export function freshPrompt(theme: string, n: number, avoid: readonly string[] =
     '4. ' + b.emoji(knownCodes().join(' ')),
     '5. ' + b.phrase,
     '6. ' + b.only(n),
-    avoid.length ? '7. ' + b.avoid + '\n' + avoid.slice(0, 12).join('\n') : '',
+    avoid.length ? '7. ' + b.avoid + '\n' + avoid.slice(0, AVOID_MAX).join('\n') : '',
     '',
     lang === 'fr' ? 'Exemples :' : 'Examples:',
     ...b.examples,
     '',
   ].filter((l, i, a) => l !== '' || a[i - 1] !== '').join('\n');
+}
+
+/** The words of a line that count when comparing two lines: four letters or more, accents and case aside. */
+function wordSet(s: string): Set<string> {
+  return new Set(s.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').split(/[^a-z0-9]+/).filter((w) => w.length >= 4));
+}
+
+/** Pure: do two lines say nearly the same thing? Two or more shared words and at least half of all their words shared. */
+export function nearDuplicate(a: Set<string>, b: Set<string>): boolean {
+  let common = 0;
+  for (const w of a) if (b.has(w)) common++;
+  return common >= 2 && common / (a.size + b.size - common) >= 0.5;
 }
 
 const EMOJI_IN_TEXT = /\p{Extended_Pictographic}/u;
@@ -123,10 +139,11 @@ function leadingCode(line: string): { code: string; rest: string } | null {
 
 /**
  * Pure: the usable lines of a model answer, at most `max`. A line is kept when its emoji is one we know and its phrase is 2 to FRESH_WORDS_MAX words,
- * 8 to FRESH_LINE_MAX characters, with no emoji of its own, no parenthesis, no exclamation or question mark and no repeat (of this batch or of `avoid`).
+ * 8 to FRESH_LINE_MAX characters, with no emoji of its own, no parenthesis, no exclamation or question mark and no repeat or near-repeat (of this batch or of `avoid`).
  */
 export function parseFresh(out: string, avoid: readonly string[] = [], max = FRESH_COUNT): StatusItem[] {
   const seen = new Set(avoid.map((a) => a.toLowerCase()));
+  const known = avoid.map(wordSet);
   const items: StatusItem[] = [];
   for (const raw of out.split('\n')) {
     const line = raw.replace(/^[\s\-*•\d.)]+/, '').trim();
@@ -138,7 +155,11 @@ export function parseFresh(out: string, avoid: readonly string[] = [], max = FRE
     if (!glyph || text.length < 8 || text.length > FRESH_LINE_MAX || text.length > STATUS_MAX || words < 2 || words > FRESH_WORDS_MAX) continue;
     if (EMOJI_IN_TEXT.test(text) || /[!?()]/.test(text) || /^:|:$/.test(text)) continue;
     if (seen.has(text.toLowerCase())) continue;
+    // a paraphrase of a line we hold (or of one kept earlier in this batch) is not fresh either
+    const ws = wordSet(text);
+    if (known.some((k) => nearDuplicate(ws, k))) continue;
     seen.add(text.toLowerCase());
+    known.push(ws);
     items.push({ code: lead.code, glyph, text, pack: FRESH_PACK });
     if (items.length >= max) break;
   }
@@ -162,12 +183,19 @@ export async function generateFresh(pack: string, opts: { n?: number; run?: RunC
   busy = true;
   try {
     const have = freshItems(readSlackState(), lang).map((i) => i.text);
-    const answer = await run(freshPrompt(themeOf(pack), n, have, lang));
+    // the prompt lists what to stay away from: the newest fresh lines, then the lines of the theme's own pack (the startup list for a mix)
+    const theme = themeOf(pack);
+    const own = packTexts(theme === GENERIC_THEME ? 'startup' : pack, lang);
+    const avoidInPrompt = [...have.slice(0, AVOID_FRESH), ...own].slice(0, AVOID_MAX);
+    const answer = await run(freshPrompt(theme, n, avoidInPrompt, lang));
     if (answer === null) return { ok: false, message: 'Haiku gave no answer' + (haikuFailure() ? ' (' + haikuFailure() + ')' : '') };
     // a line the packs already hold, word for word, is not fresh
-    const items = parseFresh(answer, [...have, ...allLineTexts(lang)], n);
-    if (!items.length) return { ok: false, message: 'Haiku gave no usable line (every one was too long, repeated or used an unknown emoji)' };
-    updateSlackState((s) => withFresh(s, items, (opts.now ?? Date.now)(), lang));
+    const examples = BRIEF[lang].examples.map((e) => e.replace(/^:[^:]+:\s*/, ''));
+    const items = parseFresh(answer, [...have, ...allLineTexts(lang), ...examples], n);
+    if (!items.length) return { ok: false, message: 'Haiku gave no usable line (every one was too long, repeated, close to an existing line or used an unknown emoji)' };
+    // the new batch is what the fresh page shows next: its "r others" counter starts again
+    const at = (opts.now ?? Date.now)();
+    updateSlackState((s) => ({ ...withFresh(s, items, at, lang), roll: 0, rollDay: dayKey(at) }));
     return { ok: true, items, message: items.length + ' fresh line' + (items.length === 1 ? '' : 's') + ' from Haiku (' + (pack === 'mix' || pack === FRESH_PACK ? 'mixed themes' : packLabel(pack)) + (lang === 'fr' ? ', in French' : '') + ')' };
   } catch (e) {
     return { ok: false, message: 'could not ask Haiku: ' + String((e as Error)?.message ?? e).slice(0, 80) };

@@ -20,7 +20,7 @@ const WED = new Date(2026, 5, 10, 10, 0).getTime();
 const GOOD = [
   ':rocket: Leveraging my core bandwidth',
   ':sandwich: Executing a lunchtime synergy pivot',
-  ':coffee: Caffeinating for peak throughput',
+  ':coffee: Brewing espresso for the sprint ahead',
   ':handshake: Aligning on alignment metrics',
 ];
 
@@ -85,7 +85,7 @@ test('generateFresh: asks once, keeps the usable lines newest first, says how ma
   assert.match(r.message, /^4 fresh lines from Haiku \(focus\)$/);
   assert.equal(seen.length, 1);
   assert.match(seen[0], /fake productivity and deep work/);
-  assert.deepEqual(freshItems(readSlackState()).map((i) => i.text), ['Leveraging my core bandwidth', 'Executing a lunchtime synergy pivot', 'Caffeinating for peak throughput', 'Aligning on alignment metrics']);
+  assert.deepEqual(freshItems(readSlackState()).map((i) => i.text), ['Leveraging my core bandwidth', 'Executing a lunchtime synergy pivot', 'Brewing espresso for the sprint ahead', 'Aligning on alignment metrics']);
   // a second batch goes in front and the model is told what is already in the drawer
   const second = await generateFresh('mix', { run: async (s) => { seen.push(s); return ':key: Unlocking quarterly stakeholder runway\n' + GOOD[0]; }, now: () => WED + 1 });
   assert.equal(second.ok, true);
@@ -229,4 +229,105 @@ test('page: the fresh pack says how to fill it when empty, lists the drawer when
   const shown = suggest(FRESH_PACK, WED, 0, drawer);
   const set = reduceDash({ ...initialUi(), status: { at: 0, pack, dur: 0, roll: 0 } }, { t: 'char', ch: '2' }, full, WED);
   assert.deepEqual((set.action as { code: string; text: string }).text, shown[1].text);
+});
+
+
+/* ---------- fresh batches that are really fresh, and the library search ---------- */
+
+import { libraryItems, packTexts, searchLibrary } from '../src/slack/packs.ts';
+import { nearDuplicate } from '../src/slack/fresh.ts';
+import { statusPane, statusItems } from '../src/dash/status-pane.ts';
+
+test('suggest: the fresh page shows the newest lines first, and r pages on through the older ones', () => {
+  const drawer = freshItems(withFresh({ roll: 0, rollDay: '' }, Array.from({ length: 20 }, (_, i) => ({ code: 'gem', text: 'Fresh line number ' + i })), WED));
+  assert.deepEqual(suggest(FRESH_PACK, WED, 0, drawer).map((x) => x.text), drawer.slice(0, 9).map((x) => x.text), 'the first nine, in drawer order');
+  assert.deepEqual(suggest(FRESH_PACK, WED, 1, drawer).map((x) => x.text), drawer.slice(9, 18).map((x) => x.text));
+  assert.equal(suggest(FRESH_PACK, WED, 2, drawer).length, 9, 'wraps round to the newest ones');
+  assert.equal(new Set(suggest(FRESH_PACK, WED, 3, drawer.slice(0, 4)).map((x) => x.text)).size, 4);
+});
+
+test('generateFresh: a batch resets the page counter, so the new lines are what the fresh page shows', async () => {
+  const day = (t: number) => { const d = new Date(t); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+  updateSlackState((s) => ({ ...s, roll: 5, rollDay: day(WED) }));
+  const r = await generateFresh('mix', { now: () => WED, run: async () => GOOD.join('\n') });
+  assert.ok(r.ok);
+  assert.equal(readSlackState().roll, 0);
+  assert.deepEqual(suggest(FRESH_PACK, WED, readSlackState().roll, freshItems(readSlackState())).map((x) => x.text).slice(0, 4), GOOD.map((g) => g.replace(/^:\w+: /, '')));
+});
+
+test('nearDuplicate and parseFresh: a reworded existing line is dropped, a different one stays', () => {
+  const w = (s: string) => new Set(s.toLowerCase().split(/[^a-z]+/).filter((x) => x.length >= 4));
+  assert.equal(nearDuplicate(w('Caffeinating for peak performance today'), w('Caffeinating for peak performance')), true);
+  assert.equal(nearDuplicate(w('Boiling the ocean quietly'), w('Unlocking a brand new runway today')), false);
+  assert.equal(nearDuplicate(w('Quarterly alignment'), w('Alignment sprint')), false, 'one shared word is not enough');
+  const out = ':ocean: Boiling the ocean again today\n:key: Unlocking a brand new runway today\n:key: Unlocking a brand new runway for tomorrow';
+  assert.deepEqual(parseFresh(out, ['Boiling the ocean again']).map((i) => i.text), ['Unlocking a brand new runway today'], 'paraphrase of avoid and of a line kept earlier in the batch');
+});
+
+test('generateFresh: the prompt lists the pack to stay away from (the startup list for a mix), not just twelve fresh lines', async () => {
+  const seen: string[] = [];
+  await generateFresh('mix', { now: () => WED, run: async (p) => { seen.push(p); return GOOD.join('\n'); } });
+  const startup = packTexts('startup', 'en');
+  assert.ok(startup.length > 50);
+  assert.ok(startup.slice(0, 40).every((t) => seen[0].includes(t)), 'the startup lines are in the prompt');
+  assert.ok(seen[0].split('\n').length > 100);
+  const themed: string[] = [];
+  await generateFresh('food', { now: () => WED + 1, run: async (p) => { themed.push(p); return GOOD[0]; } });
+  assert.ok(packTexts('food', 'en').every((t) => themed[0].includes(t)), 'a themed batch lists its own pack');
+});
+
+test('library: every pack line once (the day-bound packs and the drawer too), searched by words, accents and case aside, in the language shown', () => {
+  const lib = libraryItems('en');
+  assert.ok(lib.length > 250);
+  assert.equal(new Set(lib.map((i) => i.text.toLowerCase())).size, lib.length, 'no text twice');
+  assert.ok(lib.some((i) => i.pack === 'christmas' || i.pack === 'xmas'), 'a pack that is not on today is still in the library');
+  const drawer = freshItems(withFresh({ roll: 0, rollDay: '' }, [{ code: 'gem', text: 'Zebra crossing the roadmap' }], WED));
+  assert.equal(libraryItems('en', drawer)[0].text, 'Zebra crossing the roadmap', 'the drawer leads');
+  assert.deepEqual(searchLibrary('ZEBRA road', 'en', drawer).map((i) => i.text), ['Zebra crossing the roadmap']);
+  assert.equal(searchLibrary('', 'en').length, lib.length);
+  assert.equal(searchLibrary('zzzqqq', 'en').length, 0);
+  const fr = searchLibrary('ecosysteme', 'fr');
+  assert.ok(fr.length > 0 && fr.every((i) => /cosyst/i.test(i.text.normalize('NFD').replace(/\p{M}/gu, ''))), 'accent-free query finds the accented text');
+  assert.ok(searchLibrary('food', 'en').length > 0, 'the pack name is searched too');
+});
+
+test('page: / opens the library search, typing filters, digits are typed, enter sets the highlighted match, tab edits it, esc goes back', () => {
+  const ctx = ctxOf();
+  const open = press(initialUi(), 'Y', ctx).ui;
+  const s0 = press(open, '/', ctx).ui;
+  assert.equal(s0.status!.q, '');
+  const key = (ui: typeof s0, k: Parameters<typeof reduceDash>[1]) => reduceDash(ui, k, ctx, WED);
+  let ui = s0;
+  for (const ch of 'lunch') ui = press(ui, ch, ctx).ui;
+  assert.equal(ui.status!.q, 'lunch');
+  ui = press(ui, '1', ctx).ui;
+  assert.equal(ui.status!.q, 'lunch1', 'a digit is typed, it does not set a line');
+  ui = key(ui, { t: 'backspace' }).ui;
+  assert.equal(ui.status!.q, 'lunch');
+  const matches = searchLibrary('lunch', 'en');
+  assert.ok(matches.length > 1);
+  const down = key(ui, { t: 'down' }).ui;
+  assert.equal(down.status!.at, 1);
+  const set = key(down, { t: 'enter' });
+  assert.deepEqual(set.action, { t: 'slack', op: 'set', code: matches[1].code, text: matches[1].text, until: (set.action as { until: number | null }).until });
+  const edit = key(down, { t: 'tab' });
+  assert.equal(edit.ui.prompt?.buf, ':' + matches[1].code + ': ' + matches[1].text);
+  assert.equal(key(ui, { t: 'clear' }).ui.status!.q, '');
+  const back = key(ui, { t: 'esc' }).ui;
+  assert.ok(back.status && back.status.q === null, 'esc closes the search, not the page');
+  assert.equal(key(back, { t: 'esc' }).ui.status, null, 'the next esc closes the page');
+  assert.deepEqual(key(ui, { t: 'cancel' }).action, { t: 'quit' });
+});
+
+test('page: the library view draws the query, the count and a window around the cursor with each line\'s pack', () => {
+  const c = (_c: string, s: string) => s;
+  const total = searchLibrary('', 'en').length;
+  const top = statusPane({ at: 0, pack: 0, dur: 0, roll: 0, q: '' }, view(), 100, 20, c, WED).lines.join('\n');
+  assert.match(top, /\/ ▏ +\d+ lines/);
+  assert.match(top, /▸ \S+ .+ {2}· \w+/);
+  const far = statusPane({ at: total - 1, pack: 0, dur: 0, roll: 0, q: '' }, view(), 100, 20, c, WED);
+  assert.ok(far.entries.some((e) => e.value === String(total - 1)), 'the cursor row is on screen');
+  assert.ok(far.entries.length <= 16);
+  assert.match(statusPane({ at: 0, pack: 0, dur: 0, roll: 0, q: 'zzzqqq' }, view(), 100, 20, c, WED).lines.join('\n'), /no line matches/);
+  assert.equal(statusItems({ at: 0, pack: 0, dur: 0, roll: 0, q: 'zzzqqq' }, WED).length, 0);
 });

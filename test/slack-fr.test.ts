@@ -138,13 +138,13 @@ test('fresh in French: the brief is French, the twelve-word limit is the same in
   const items = parseFresh(out, []);
   assert.deepEqual(items.map((x) => x.text), ['Aligner les parties prenantes sur la north star', 'Faire un point sur les OKR de la team', 'Débloquer ma bande passante'], 'sixteen words is too many, twelve is the limit');
 
-  const r = await generateFresh('food', { lang: 'fr', now: () => WED, run: async (prompt) => { assert.match(prompt, /français/); return ':coffee: Caféiner pour la performance maximale du jour\n:sandwich: Opérer un pivot déjeuner à fort impact'; } });
+  const r = await generateFresh('food', { lang: 'fr', now: () => WED, run: async (prompt) => { assert.match(prompt, /français/); return ':coffee: Un expresso pour nourrir ma vision\n:sandwich: Opérer un pivot déjeuner à fort impact'; } });
   assert.ok(r.ok);
   assert.match((r as { message: string }).message, /in French/);
-  assert.deepEqual(freshItems(readSlackState(), 'fr').map((x) => x.text), ['Caféiner pour la performance maximale du jour', 'Opérer un pivot déjeuner à fort impact']);
+  assert.deepEqual(freshItems(readSlackState(), 'fr').map((x) => x.text), ['Un expresso pour nourrir ma vision', 'Opérer un pivot déjeuner à fort impact']);
   assert.deepEqual(freshItems(readSlackState(), 'en'), [], 'English drawer untouched');
   assert.deepEqual(freshItems(readSlackState()), [], 'the default is English');
-  const en = await generateFresh('food', { now: () => WED + 1, run: async () => ':coffee: Caffeinating for peak performance today' });
+  const en = await generateFresh('food', { now: () => WED + 1, run: async () => ':coffee: Brewing espresso for the sprint ahead' });
   assert.ok(en.ok);
   assert.equal(freshItems(readSlackState(), 'fr').length, 2);
   assert.equal(freshItems(readSlackState(), 'en').length, 1);

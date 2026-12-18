@@ -1162,7 +1162,7 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
         // one model call beside the screen; the new lines show on the "fresh" pack, which the page switches to
         void generateFresh(a.pack === FRESH_PACK ? 'mix' : a.pack, { lang: slackConfig(col.cfg).language }).then((r) => {
           ui = { ...ui, flash: r.message };
-          if (r.ok && ui.status) ui = { ...ui, status: { ...ui.status, pack: Math.max(0, packIds(Date.now()).indexOf(FRESH_PACK)), at: 0 } };
+          if (r.ok && ui.status) ui = { ...ui, status: { ...ui.status, pack: Math.max(0, packIds(Date.now()).indexOf(FRESH_PACK)), at: 0, roll: 0, q: null } };
           if (!finished) draw();
         });
         return;
