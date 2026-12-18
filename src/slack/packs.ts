@@ -750,6 +750,9 @@ export function glyphOf(code: string): string | null { return E[code] ?? null; }
 /** Every hand-written line of a language, lower-cased: what a fresh line must not repeat. */
 export function allLineTexts(lang: Language = 'en'): string[] { return packsFor(lang).flatMap((p) => p.items.map((i) => i.text.toLowerCase())); }
 
+/** The lines of one pack of a language, emoji included (what a fresh batch takes its examples from). */
+export function packItems(id: string, lang: Language = 'en'): StatusItem[] { return packsFor(lang).find((p) => p.id === id)?.items ?? []; }
+
 /** The lines of one pack of a language, as written (what a fresh batch is asked not to repeat). */
 export function packTexts(id: string, lang: Language = 'en'): string[] { return packsFor(lang).find((p) => p.id === id)?.items.map((i) => i.text) ?? []; }
 

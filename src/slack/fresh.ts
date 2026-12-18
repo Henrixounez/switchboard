@@ -3,7 +3,7 @@
  * (the Y page's f, `sb status fresh`), never by itself. The model answers with Slack shortcodes taken from the list the packs already
  * use, and every line is checked before it is kept: nothing it makes up (an unknown emoji, a long line, an exclamation mark) reaches Slack.
  */
-import { STATUS_MAX, GLYPHS, allLineTexts, glyphOf, dayKey, knownCodes, packLabel, packTexts, type Language, type StatusItem, FRESH_PACK } from './packs.ts';
+import { STATUS_MAX, GLYPHS, allLineTexts, glyphOf, dayKey, knownCodes, packItems, packLabel, packTexts, shuffled, type Language, type StatusItem, FRESH_PACK } from './packs.ts';
 import { makeHaikuRunner, haikuFailure, type RunClaude } from '../summary.ts';
 import { freshItems, readSlackState, updateSlackState, withFresh } from './state.ts';
 
@@ -13,8 +13,8 @@ export const FRESH_MAX_COUNT = 30;
 export const FRESH_LINE_MAX = 90;
 /** Most words in a fresh line (the brief asks for 12 at most). */
 export const FRESH_WORDS_MAX = 12;
-/** Most lines the "do not repeat" list of the prompt holds. */
-export const AVOID_MAX = 120;
+/** Most lines the "do not repeat" list of the prompt holds (the model takes about a second per line it reads and writes: a longer prompt is a slower batch). */
+export const AVOID_MAX = 60;
 /** How many of the newest fresh lines lead that list (the rest of it is the theme's own pack). */
 const AVOID_FRESH = 20;
 
@@ -44,7 +44,7 @@ const BRIEF = {
     role: 'Act as an ultra-caricatured LinkedIn content creator, obsessed with startup culture, hustle, AI and corporate hot air.',
     task: (n: number) => 'Generate ' + n + ' ideas for short Slack statuses (12 words maximum each) that are completely empty of meaning but sound ultra-visionary and serious at first glance.',
     theme: (t: string) => 'Theme of this batch: ' + t + '.',
-    jargon: 'Use as much startup, tech and consulting jargon as you can (e.g. disrupt, mindset, scale, pain points, quick wins, iterate, alignment, holistic, leverage, core values, deep dive, data-driven, etc.).',
+    jargon: 'Use as much startup, tech and consulting jargon as you can (e.g. disrupt, mindset, scale, pain points, quick wins, iterate, alignment, holistic, leverage, core values, deep dive, data-driven, etc.); at least two lines in three carry one such word.',
     wholeDay: 'The phrases are generic and fit a whole working day (not tied to a precise task like "in a meeting" or "on a lunch break").',
     onTheme: (t: string) => 'Stay on the theme of this batch (' + t + '): that rule about a whole day does not apply, the voice stays just as caricatured.',
     postures: 'Vary the postures: the visionary who sees the future, the 10x growth obsessive, the humble-bragging well-wisher, and the AI and productivity zealot.',
@@ -52,6 +52,12 @@ const BRIEF = {
     phrase: 'The phrase is at most ' + FRESH_WORDS_MAX + ' words and ' + FRESH_LINE_MAX + ' characters, with no emoji, no quotes, no parentheses and no exclamation or question marks.',
     only: (n: number) => 'Give no explanation and no introduction: output ONLY the ' + n + ' statuses, one per line, with no bullets or numbers.',
     avoid: 'Do not repeat or closely paraphrase these existing lines:',
+    mechanism: 'Play it deadpan and sincere, never winking: pompous startup-speak and fake-profound aphorisms that sound like hard-won wisdom and say nothing. Pure LinkedIn jargon, buzzwords and hustle are the whole menu: the line never admits it is a joke and never pokes fun at the speaker. Every line needs a real verb and a concrete object, never a bare pile of buzzwords.',
+    lengths: 'Mix the lengths: about a third are short, punchy maxims of 3 to 6 words, the others run up to ' + FRESH_WORDS_MAX + ' words.',
+    openings: 'Vary the openings: no more than two lines start with the same word, and no more than two with "I".',
+    rank: 'Rank them: the ones that sound most convincingly profound and impactful first, the weakest last.',
+    overused: (w: string) => 'These words are worn out from earlier batches: use each at most once in the whole batch (' + w + ').',
+    examplesHead: 'Examples of the voice (to match, never to reuse):',
     examples: [
       ':bulb: I don\'t solve problems, I iterate on opportunities',
       ':eye: Macro vision, micro execution, infinite mindset',
@@ -64,7 +70,7 @@ const BRIEF = {
     role: 'Agis comme un créateur de contenu LinkedIn français ultra-caricatural, obsédé par la culture startup, le "hustle", l\'IA et le brassage d\'air corporate.',
     task: (n: number) => 'Génère ' + n + ' idées de statuts Slack courts (maximum 12 mots par statut) qui sont totalement vides de sens mais qui sonnent ultra-visionnaires et sérieux au premier abord.',
     theme: (t: string) => 'Thème de ce lot (en anglais) : ' + t + '.',
-    jargon: 'Utilise un maximum de franglais et de jargon startup, tech et conseil (ex : disrupter, mindset, scaler, pain points, quick wins, itérer, alignement, holistique, leverage, core values, deep dive, data-driven, etc.).',
+    jargon: 'Utilise un maximum de franglais et de jargon startup, tech et conseil (ex : disrupter, mindset, scaler, pain points, quick wins, itérer, alignement, holistique, leverage, core values, deep dive, data-driven, etc.); at least two lines in three carry one such word.',
     wholeDay: 'Les phrases sont génériques et valables pour une journée entière (pas liées à une tâche précise comme "en réunion" ou "en pause déj").',
     onTheme: (t: string) => 'Reste sur le thème de ce lot (' + t + ') : la règle de la journée entière ne s\'applique pas, la voix reste tout aussi caricaturale.',
     postures: 'Varie les postures : le visionnaire qui voit le futur, l\'obsédé de la croissance 10x, le faux humble bienveillant, et le fanatique de l\'IA et de la productivité.',
@@ -72,6 +78,12 @@ const BRIEF = {
     phrase: 'La phrase fait au plus ' + FRESH_WORDS_MAX + ' mots et ' + FRESH_LINE_MAX + ' caractères, sans emoji, sans guillemets, sans parenthèses et sans point d\'exclamation ni d\'interrogation.',
     only: (n: number) => 'Ne donne aucune explication ni introduction : liste uniquement les ' + n + ' statuts, un par ligne, sans puces ni numéros.',
     avoid: 'Ne répète pas et ne paraphrase pas ces lignes existantes :',
+    mechanism: 'Joue-le pince-sans-rire et sincère, sans jamais faire de clin d\'œil : du discours startup pompeux et des aphorismes faussement profonds qui sonnent comme de la sagesse durement acquise et ne disent rien. Le pur jargon LinkedIn, le franglais, les buzzwords et le hustle sont tout le menu : la phrase n\'avoue jamais que c\'est une blague et ne se moque jamais de celui qui parle. Chaque phrase a un vrai verbe et un objet concret, jamais un simple tas de buzzwords.',
+    lengths: 'Varie les longueurs : environ un tiers de maximes courtes et percutantes de 3 à 6 mots, les autres jusqu\'à ' + FRESH_WORDS_MAX + ' mots.',
+    openings: 'Varie les débuts de phrase : pas plus de deux phrases qui commencent par le même mot, et pas plus de deux par "Je".',
+    rank: 'Classe-les : ceux qui sonnent le plus profond et le plus percutant d\'abord, les plus faibles à la fin.',
+    overused: (w: string) => 'Ces mots sont usés par les lots précédents : utilise chacun au plus une fois dans tout le lot (' + w + ').',
+    examplesHead: 'Exemples de la voix (à imiter, jamais à reprendre) :',
     examples: [
       ':bulb: Je ne résous pas des problèmes, j\'itère sur des opportunités',
       ':eye: Vision macro, exécution micro, mindset infini',
@@ -87,28 +99,68 @@ const BRIEF = {
  * the emoji asked as a shortcode from a closed list so the answer can be checked. In French the whole brief is French. A batch with a
  * theme of its own (lunch, meetings...) keeps the voice but stays on the topic; the mix and the startup pack are whole-day lines.
  */
-export function freshPrompt(theme: string, n: number, avoid: readonly string[] = [], lang: Language = 'en'): string {
+export function freshPrompt(theme: string, n: number, avoid: readonly string[] = [], lang: Language = 'en', o: FreshPromptOpts = {}): string {
   const b = BRIEF[lang];
   const generic = theme === GENERIC_THEME;
+  const pool = Math.max(n, o.pool ?? n);
+  const rules = [
+    b.jargon,
+    b.mechanism,
+    generic ? b.wholeDay : b.onTheme(theme),
+    b.postures,
+    b.lengths,
+    b.openings,
+    b.emoji(knownCodes().join(' ')),
+    b.phrase,
+    o.overused?.length ? b.overused(o.overused.join(', ')) : '',
+    b.rank,
+    b.only(pool),
+  ].filter(Boolean);
+  const nextNo = rules.length + 1;
   return [
     b.role,
     '',
-    b.task(n),
+    b.task(pool),
     generic ? '' : b.theme(theme),
     '',
     lang === 'fr' ? 'Règles strictes :' : 'Strict rules:',
-    '1. ' + b.jargon,
-    '2. ' + (generic ? b.wholeDay : b.onTheme(theme)),
-    '3. ' + b.postures,
-    '4. ' + b.emoji(knownCodes().join(' ')),
-    '5. ' + b.phrase,
-    '6. ' + b.only(n),
-    avoid.length ? '7. ' + b.avoid + '\n' + avoid.slice(0, AVOID_MAX).join('\n') : '',
+    ...rules.map((r, i) => (i + 1) + '. ' + r),
+    avoid.length ? nextNo + '. ' + b.avoid + '\n' + avoid.slice(0, AVOID_MAX).join('\n') : '',
     '',
-    lang === 'fr' ? 'Exemples :' : 'Examples:',
-    ...b.examples,
+    b.examplesHead,
+    ...(o.examples?.length ? o.examples : b.examples),
     '',
   ].filter((l, i, a) => l !== '' || a[i - 1] !== '').join('\n');
+}
+
+/** What a batch adds to the brief: how many lines to ask for (the best n are kept), the examples shown, the worn-out words. */
+export interface FreshPromptOpts { pool?: number; examples?: readonly string[]; overused?: readonly string[] }
+
+/** Lines asked for per line kept: the model writes more than it is asked to deliver and ranks them, the best come first. */
+export const POOL_FACTOR = 2;
+export const POOL_MAX = 36;
+const EXAMPLES_COUNT = 13;
+const EXAMPLES_OWN = 3;
+
+const STOPWORDS = new Set(['chaque', 'toujours', 'jamais', 'notre', 'votre', 'avec', 'pour', 'dans', 'plus', 'sans', 'mais', 'cette', 'leurs', 'aussi', 'tout', 'tous', 'toute', 'toutes', 'entre', 'comme', 'every', 'always', 'never', 'about', 'with', 'that', 'this', 'your', 'their', 'from', 'into', 'than']);
+
+/** Pure: the words that most of the lines in a drawer lean on (five letters or more, three times or more), most used first: what the next batch is told to ease off. */
+export function overusedWords(texts: readonly string[], max = 8): string[] {
+  const count = new Map<string, number>();
+  for (const t of texts) for (const w of new Set(t.toLowerCase().normalize('NFC').split(/[^\p{L}0-9]+/u).filter((x) => x.length >= 5 && !STOPWORDS.has(x)))) count.set(w, (count.get(w) ?? 0) + 1);
+  return [...count].filter(([, c]) => c >= 3).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, max).map(([w]) => w);
+}
+
+/**
+ * The examples of a batch, drawn at random each time so two batches do not copy the same lines: the best-known voice (the startup list), and for
+ * a themed batch a few of the theme's own lines to show the topic. Written as ":code: text", the format the answer must have.
+ */
+export function pickExamples(pack: string, theme: string, lang: Language, rnd: () => number): string[] {
+  const fmt = (i: StatusItem) => ':' + i.code + ': ' + i.text;
+  const voice = shuffled(packItems('startup', lang), rnd);
+  if (theme === GENERIC_THEME) return voice.slice(0, EXAMPLES_COUNT).map(fmt);
+  const own = shuffled(packItems(pack, lang), rnd).slice(0, EXAMPLES_OWN);
+  return [...voice.slice(0, EXAMPLES_COUNT - own.length), ...own].map(fmt);
 }
 
 /** The words of a line that count when comparing two lines: four letters or more, accents and case aside. */
@@ -150,7 +202,7 @@ export function parseFresh(out: string, avoid: readonly string[] = [], max = FRE
     const lead = leadingCode(line);
     if (!lead) continue;
     const glyph = glyphOf(lead.code);
-    const text = lead.rest.replace(/^["'“”]+|["'“”]+$/g, '').replace(/\s+/g, ' ').trim();
+    const text = lead.rest.replace(/^["'“”]+|["'“”]+$/g, '').replace(/[.\s]+$/, '').replace(/\s+/g, ' ').trim();
     const words = text.split(' ').length;
     if (!glyph || text.length < 8 || text.length > FRESH_LINE_MAX || text.length > STATUS_MAX || words < 2 || words > FRESH_WORDS_MAX) continue;
     if (EMOJI_IN_TEXT.test(text) || /[!?()]/.test(text) || /^:|:$/.test(text)) continue;
@@ -174,9 +226,9 @@ let busy = false;
  * One Haiku call for a theme (a pack id); the usable lines go to the front of the fresh drawer (slack.json). `run` is injectable: under
  * node --test the real model is never called. Never throws; two calls at once are refused.
  */
-export async function generateFresh(pack: string, opts: { n?: number; run?: RunClaude; now?: () => number; lang?: Language } = {}): Promise<FreshResult> {
+export async function generateFresh(pack: string, opts: { n?: number; run?: RunClaude; now?: () => number; lang?: Language; rnd?: () => number } = {}): Promise<FreshResult> {
   const lang = opts.lang ?? 'en';
-  const run = opts.run ?? (process.env.NODE_TEST_CONTEXT ? null : makeHaikuRunner(45_000));
+  const run = opts.run ?? (process.env.NODE_TEST_CONTEXT ? null : makeHaikuRunner(90_000));
   if (!run) return { ok: false, message: 'no model call under test' };
   if (busy) return { ok: false, message: 'a fresh batch is already being written' };
   const n = Math.max(1, Math.min(FRESH_MAX_COUNT, Math.round(opts.n ?? FRESH_COUNT)));
@@ -186,12 +238,18 @@ export async function generateFresh(pack: string, opts: { n?: number; run?: RunC
     // the prompt lists what to stay away from: the newest fresh lines, then the lines of the theme's own pack (the startup list for a mix)
     const theme = themeOf(pack);
     const own = packTexts(theme === GENERIC_THEME ? 'startup' : pack, lang);
-    const avoidInPrompt = [...have.slice(0, AVOID_FRESH), ...own].slice(0, AVOID_MAX);
-    const answer = await run(freshPrompt(theme, n, avoidInPrompt, lang));
+    // a random part of the pack each time (the prompt stays short, the model is slow); every line is still checked locally afterwards
+    const rnd = opts.rnd ?? Math.random;
+    const avoidInPrompt = [...have.slice(0, AVOID_FRESH), ...shuffled(own, rnd)].slice(0, AVOID_MAX);
+    // the model writes a bigger pool ranked best first; the first n usable lines are kept
+    const pool = Math.min(POOL_MAX, Math.max(n, Math.ceil(n * POOL_FACTOR)));
+    const overused = overusedWords(freshItems(readSlackState(), lang).map((i) => i.text));
+    const examples = pickExamples(pack, theme, lang, rnd);
+    const answer = await run(freshPrompt(theme, n, avoidInPrompt, lang, { pool, examples, overused }));
     if (answer === null) return { ok: false, message: 'Haiku gave no answer' + (haikuFailure() ? ' (' + haikuFailure() + ')' : '') };
     // a line the packs already hold, word for word, is not fresh
-    const examples = BRIEF[lang].examples.map((e) => e.replace(/^:[^:]+:\s*/, ''));
-    const items = parseFresh(answer, [...have, ...allLineTexts(lang), ...examples], n);
+    const shown = examples.map((e) => e.replace(/^:[^:]+:\s*/, ''));
+    const items = parseFresh(answer, [...have, ...allLineTexts(lang), ...shown], n);
     if (!items.length) return { ok: false, message: 'Haiku gave no usable line (every one was too long, repeated, close to an existing line or used an unknown emoji)' };
     // the new batch is what the fresh page shows next: its "r others" counter starts again
     const at = (opts.now ?? Date.now)();

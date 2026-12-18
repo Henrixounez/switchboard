@@ -75,6 +75,7 @@ test('parseFresh: shortcode or glyph lead, bullets and numbers stripped; unknown
   assert.ok(items.every((i) => i.pack === FRESH_PACK && i.glyph === glyphOf(i.code) && i.text.length <= FRESH_LINE_MAX));
   assert.equal(parseFresh(out, [], 2).length, 2, 'capped');
   assert.deepEqual(parseFresh('', []), []);
+  assert.deepEqual(parseFresh(':gem: Je trace le cap, mon équipe ajuste les voiles.\n:gem: Penser global, agir local, livrer vite. ').map((i) => i.text), ['Je trace le cap, mon équipe ajuste les voiles', 'Penser global, agir local, livrer vite'], 'a full stop at the end is dropped, like the hand-written lines');
 });
 
 test('generateFresh: asks once, keeps the usable lines newest first, says how many; failures are sentences', async () => {
@@ -268,9 +269,10 @@ test('generateFresh: the prompt lists the pack to stay away from (the startup li
   const seen: string[] = [];
   await generateFresh('mix', { now: () => WED, run: async (p) => { seen.push(p); return GOOD.join('\n'); } });
   const startup = packTexts('startup', 'en');
-  assert.ok(startup.length > 50);
-  assert.ok(startup.slice(0, 40).every((t) => seen[0].includes(t)), 'the startup lines are in the prompt');
-  assert.ok(seen[0].split('\n').length > 100);
+  assert.ok(startup.length > 60);
+  const inPrompt = startup.filter((t) => seen[0].includes(t));
+  assert.ok(inPrompt.length >= 40, 'a good part of the startup list is in the prompt: ' + inPrompt.length);
+  assert.ok(inPrompt.length < startup.length, 'but only a random part of it, the prompt stays short');
   const themed: string[] = [];
   await generateFresh('food', { now: () => WED + 1, run: async (p) => { themed.push(p); return GOOD[0]; } });
   assert.ok(packTexts('food', 'en').every((t) => themed[0].includes(t)), 'a themed batch lists its own pack');
@@ -335,4 +337,69 @@ test('page: the library view draws the query, the count and a window around the 
   assert.ok(far.entries.length <= 16);
   assert.match(statusPane({ at: 0, pack: 0, dur: 0, roll: 0, q: 'zzzqqq' }, view(), 100, 20, c, WED).lines.join('\n'), /no line matches/);
   assert.equal(statusItems({ at: 0, pack: 0, dur: 0, roll: 0, q: 'zzzqqq' }, WED).length, 0);
+});
+
+
+/* ---------- the reworked brief: examples from the pasted list, a ranked pool, worn-out words ---------- */
+
+import { overusedWords, pickExamples, POOL_FACTOR } from '../src/slack/fresh.ts';
+
+test('freshPrompt: the mechanism and length rules, a ranked pool, the given examples instead of the stock ones, the worn-out words only when there are some, rules numbered without gaps', () => {
+  const plain = freshPrompt(themeOf('mix'), 12);
+  assert.match(plain, /Play it deadpan and sincere, never winking/);
+  assert.match(plain, /never pokes fun at the speaker/);
+  assert.match(plain, /no more than two with "I"/);
+  assert.match(plain, /at least two lines in three carry one such word/);
+  assert.match(plain, /a real verb and a concrete object/);
+  assert.match(plain, /about a third are short, punchy maxims of 3 to 6 words/);
+  assert.match(plain, /Rank them: the ones that sound most convincingly profound and impactful first/);
+  assert.doesNotMatch(plain, /worn out/);
+  assert.doesNotMatch(plain, /franglais|jargon-free/i, 'the startup jargon stays asked for');
+  const p = freshPrompt(themeOf('mix'), 12, ['Old line one'], 'en', { pool: 30, examples: [':gem: Polishing the unpolishable'], overused: ['mindset', 'impact'] });
+  assert.match(p, /Generate 30 ideas/);
+  assert.match(p, /output ONLY the 30 statuses/);
+  assert.match(p, /use each at most once in the whole batch \(mindset, impact\)/);
+  assert.match(p, /Examples of the voice[\s\S]*:gem: Polishing the unpolishable/);
+  assert.doesNotMatch(p, /I don't solve problems/, 'the stock examples give way to the given ones');
+  const nums = [...p.matchAll(/^(\d+)\. /gm)].map((m) => Number(m[1]));
+  assert.deepEqual(nums, nums.map((_, i) => i + 1), 'numbered 1..n with the avoid list last');
+  const fr = freshPrompt(themeOf('mix'), 12, [], 'fr', { pool: 30, overused: ['mindset'] });
+  assert.match(fr, /Joue-le pince-sans-rire et sincère/);
+  assert.match(fr, /utilise chacun au plus une fois dans tout le lot \(mindset\)/);
+  assert.match(fr, /Génère 30 idées/);
+  assert.match(fr, /franglais/, 'French keeps asking for franglais');
+});
+
+test('overusedWords: the words three lines or more lean on, stop words and short words left out, most used first', () => {
+  const lines = ['Mindset licorne activé', 'Mon mindset est data-driven', 'Un mindset de gagnant', 'Chaque impact compte', 'Chaque impact scale', 'Chaque impact ici', 'Impact de ouf', 'Les gens du coin'];
+  assert.deepEqual(overusedWords(lines), ['impact', 'mindset']);
+  assert.deepEqual(overusedWords(['Un mot ici', 'Un mot la']), []);
+  assert.equal(overusedWords(Array.from({ length: 30 }, (_, i) => 'alpha bravo charlie delta foxtrot hotel india juliet november oscar ' + i)).length, 8, 'at most eight');
+});
+
+test('pickExamples: shortcode lines from the startup list, a different draw each time, a themed batch adds its own lines', () => {
+  const seq = (seed: number) => { let x = seed; return () => { x = (x * 16807) % 2147483647; return x / 2147483647; }; };
+  const a = pickExamples('mix', themeOf('mix'), 'en', seq(1));
+  const b = pickExamples('mix', themeOf('mix'), 'en', seq(2));
+  assert.equal(a.length, 13);
+  assert.ok(a.every((e) => /^:[a-z0-9_+'-]+: .+/.test(e)));
+  assert.ok(a.every((e) => packTexts('startup', 'en').includes(e.replace(/^:[^:]+: /, ''))));
+  assert.notDeepEqual(a, b);
+  const food = pickExamples('food', themeOf('food'), 'fr', seq(3));
+  assert.equal(food.length, 13);
+  assert.equal(food.filter((e) => packTexts('food', 'fr').includes(e.replace(/^:[^:]+: /, ''))).length, 3);
+});
+
+test('generateFresh: asks for a bigger pool with random examples and the worn-out words, keeps the best n in the order given', async () => {
+  const lines = Array.from({ length: 24 }, (_, i) => ':gem: wobble' + i + ' frazzle' + i + ' plinth' + i);
+  updateSlackState((s) => withFresh(s, Array.from({ length: 4 }, (_, i) => ({ code: 'gem', text: 'Relentless mindset number' + i + ' for good' })), WED));
+  const seen: string[] = [];
+  const r = await generateFresh('mix', { now: () => WED + 1, run: async (p) => { seen.push(p); return lines.join('\n'); } });
+  assert.ok(r.ok);
+  assert.equal(POOL_FACTOR, 2);
+  assert.match(seen[0], /Generate 24 ideas/);
+  assert.match(seen[0], /Rank them/);
+  assert.match(seen[0], /worn out[^\n]*mindset/);
+  assert.equal(seen[0].split('Examples of the voice')[1].split('\n').filter((l) => /^:\w+: /.test(l)).length, 13, 'thirteen drawn examples, not the five stock ones');
+  assert.deepEqual(r.ok && r.items.map((i) => i.text), lines.slice(0, 12).map((l) => l.replace(/^:\w+: /, '')), 'twelve kept, the first twelve of the ranking');
 });
