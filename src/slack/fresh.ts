@@ -9,16 +9,24 @@ import { freshItems, readSlackState, updateSlackState, withFresh } from './state
 
 export const FRESH_COUNT = 12;
 export const FRESH_MAX_COUNT = 30;
-/** Longest fresh line, in characters: the length of the pasted LinkedIn-parody lines, well under Slack's 100. */
-export const FRESH_LINE_MAX = 90;
-/** Most words in a fresh line (the brief asks for 12 at most). */
-export const FRESH_WORDS_MAX = 12;
+/** Longest fresh line, in characters: Slack keeps 100 (the pasted Gemini lines the library took go up to it). */
+export const FRESH_LINE_MAX = 100;
+/** Most words in a fresh line (the brief asks for 16 at most, for the long ones). */
+export const FRESH_WORDS_MAX = 16;
+/** A line of up to SHORT_MAX characters is short, of up to MEDIUM_MAX medium, longer is long: the three sizes a batch is balanced over. */
+export const SHORT_MAX = 55;
+export const MEDIUM_MAX = 80;
+
+/** The palette the brief offers the model, to keep the vocabulary wide and turning (the same few terms in every line was the flaw of the first batches). */
+const PALETTE = 'flywheel, North Star, playbook, deep dive, pain points, quick wins, bottleneck, momentum, unfair advantage, go-to-market, growth hacking, pitch deck, churn, traction, full ownership, moat, runway, burn rate, cap table, Series A, due diligence, thought leadership, personal branding, buy-in, stakeholders, alignment, bandwidth, ideation, design thinking, lean, MLOps, LLM, prompt engineering, copilot, AI agents, synergies, paradigm shift, scalability, omnichannel, empowerment, onboarding, backlog, retro, squad, tribe, unicorn, exit, roadmap, funnel, MRR, ARR, CAC, LTV, OKR, KPI, ROI, PMF, MVP, SaaS, B2B, B2C, UX, API';
 /**
  * The headless call writes a batch with low effort: at the default effort Haiku "thinks" 10 to 15 thousand hidden tokens before writing the
- * ~500 visible ones (49 to 62 s a batch), at low about a third of that (about 22 s), with lines just as good. The timeout leaves room for a slow day.
+ * ~500 visible ones (49 to 62 s a batch), at low about a third of that. The brief asks for little that has to be counted (the sizes, the quotas
+ * of jargon and the choice of the best lines are done in code, see pickBest): with character counts, per-term caps and a ranking in the prompt
+ * the model reasoned for 40 thousand tokens and two and a half minutes. A batch takes 30 to 50 s; the timeout leaves room for a slow day.
  */
 export const FRESH_CLAUDE_ARGS = ['--effort', 'low'];
-export const FRESH_TIMEOUT_MS = 60_000;
+export const FRESH_TIMEOUT_MS = 90_000;
 /** Most lines the "do not repeat" list of the prompt holds (the model takes about a second per line it reads and writes: a longer prompt is a slower batch). */
 export const AVOID_MAX = 60;
 /** How many of the newest fresh lines lead that list (the rest of it is the theme's own pack). */
@@ -47,79 +55,90 @@ export function themeOf(pack: string): string {
 /** The lines of the brief that change with the language; the structure is the same in both. */
 const BRIEF = {
   en: {
-    role: 'Act as an ultra-caricatured LinkedIn content creator, obsessed with startup culture, hustle, AI and corporate hot air.',
-    task: (n: number) => 'Generate ' + n + ' ideas for short Slack statuses (12 words maximum each) that are completely empty of meaning but sound ultra-visionary and serious at first glance.',
-    theme: (t: string) => 'Theme of this batch: ' + t + '.',
-    jargon: 'Use as much startup, tech and consulting jargon as you can (e.g. disrupt, mindset, scale, pain points, quick wins, iterate, alignment, holistic, leverage, core values, deep dive, data-driven, etc.); at least two lines in three carry one such word.',
-    wholeDay: 'The phrases are generic and fit a whole working day (not tied to a precise task like "in a meeting" or "on a lunch break").',
-    onTheme: (t: string) => 'Stay on the theme of this batch (' + t + '): that rule about a whole day does not apply, the voice stays just as caricatured.',
-    postures: 'Vary the postures: the visionary who sees the future, the 10x growth obsessive, the humble-bragging well-wisher, and the AI and productivity zealot.',
-    emoji: (codes: string) => 'Start every status with a relevant, cliché emoji (🚀, 💡, 🔥, 🧠, ⚡, 🌱, 🦄, 🎯...), written as a Slack shortcode between colons and chosen ONLY from this list: ' + codes + '. Format: :shortcode: phrase.',
-    phrase: 'The phrase is at most ' + FRESH_WORDS_MAX + ' words and ' + FRESH_LINE_MAX + ' characters, with no emoji, no quotes, no parentheses and no exclamation or question marks.',
-    only: (n: number) => 'Give no explanation and no introduction: output ONLY the ' + n + ' statuses, one per line, with no bullets or numbers.',
-    avoid: 'Do not repeat or closely paraphrase these existing lines:',
-    mechanism: 'Play it deadpan and sincere, never winking: pompous startup-speak and fake-profound aphorisms that sound like hard-won wisdom and say nothing. Pure LinkedIn jargon, buzzwords and hustle are the whole menu: the line never admits it is a joke and never pokes fun at the speaker. Every line needs a real verb and a concrete object, never a bare pile of buzzwords.',
-    lengths: 'Mix the lengths: about a third are short, punchy maxims of 3 to 6 words, the others run up to ' + FRESH_WORDS_MAX + ' words.',
-    openings: 'Vary the openings: no more than two lines start with the same word, and no more than two with "I".',
-    rank: 'Rank them: the ones that sound most convincingly profound and impactful first, the weakest last.',
-    overused: (w: string) => 'These words are worn out from earlier batches: use each at most once in the whole batch (' + w + ').',
-    examplesHead: 'Examples of the voice (to match, never to reuse):',
+    role: "Act as an ultra-caricatured LinkedIn content creator, obsessed with startup culture, hustle, tech and corporate hot air.",
+    task: (n: number) => "Generate " + n + " Slack statuses, a third short, a third medium and a third long, mixed in random order. Goal: total jargon saturation. If it still sounds normal, it failed.",
+    theme: (t: string) => "Theme of this batch: " + t + ".",
+    lengths: "THREE LENGTHS, mixed: SHORT (5 to 7 words, a single clause), MEDIUM (9 to 12 words) and LONG (13 to " + FRESH_WORDS_MAX + " words, never more than " + FRESH_LINE_MAX + " characters). The longer the line, the more jargon it piles up.",
+    jargon: "MASSIVE JARGON: the content words are mostly startup, tech and consulting English; the other words only bind them. Turn English verbs into verbs of the sentence: leverage, ship, benchmark, onboard, timebox, pivot, challenge, kick off, scale, hack, track, sprint, monetize, disrupt, incubate, bootstrap, pitch, cascade, align, iterate.",
+    palette: "WIDE, ROTATING VOCABULARY: draw from all of this palette and vary the terms from one line to the next: " + PALETTE + ".",
+    compounds: "Every line has a hyphenated compound and an acronym (data-driven, cross-functional, customer-centric, mission-critical, best-in-class, hyper-scale, full-stack, ultra-profitable, user-first, tech-enabled, AI-native, cloud-native, results-driven; MRR, ARR, CAC, LTV, OKR, KPI, ROI, PMF, MVP, SaaS, B2B, B2C, UX, API...).",
+    structure: "STRUCTURE: verb + pompous abstract concept + (medium and long lines) a grand final clause (to..., in order to..., while..., until...). The ambition is out of proportion with the content. Short lines are a single clause with no subordinate.",
+    forms: "FORMS, in equal parts: (a) an opening gerund or verb phrase (Scaling..., Shipping..., Timeboxing...), (b) Currently... or In ... mode on ..., (c) I + a verb of power (I orchestrate, I catalyze, I ship, I inject, I incubate).",
+    tone: "Play it deadpan and sincere, never winking: no self-mockery, no gratitude, no predictions, no maxims, no short punchlines. The line never admits it is a joke.",
+    wholeDay: "The phrases are generic and fit a whole working day (not tied to a precise task like \"in a meeting\" or \"on a lunch break\").",
+    onTheme: (t: string) => "Stay on the theme of this batch (" + t + "): that rule about a whole day does not apply, the voice stays just as saturated.",
+    openings: "Vary the openings of the lines.",
+    emoji: (codes: string) => "Start every status with a relevant, cliché emoji, written as a Slack shortcode between colons and chosen ONLY from this list: " + codes + ". Vary them. Format: :shortcode: phrase.",
+    phrase: "The phrase has no emoji, no quotes, no parentheses, no exclamation or question marks and no final period.",
+    overused: (w: string) => "These words are worn out from earlier batches: use each at most once in the whole batch (" + w + ").",
+    only: (n: number) => "Give no explanation and no introduction: output ONLY the " + n + " statuses, one per line, with no bullets, numbers or labels.",
+    avoid: "Do not repeat or closely paraphrase these existing lines:",
+    examplesHead: "Examples of the density to match or beat (never to reuse):",
     examples: [
-      ':bulb: I don\'t solve problems, I iterate on opportunities',
-      ':eye: Macro vision, micro execution, infinite mindset',
-      ':zap: Hacking my own productivity to deliver a 10x impact',
-      ':trophy: My only KPI today: to inspire and be inspired',
-      ':robot_face: Co-piloting my brain with generative AI',
+      ":rocket: Shipping an AI-native MVP on our SaaS API",
+      ":fire: Leveraging our growth flywheel at hyper-scale",
+      ":brain: Timeboxing a cross-functional OKR deep dive",
+      ":zap: Currently benchmarking our OKRs to unlock a 10x go-to-market",
+      ":dart: I ship a customer-centric MVP to hack our CAC and our PMF",
+      ":gem: I catalyze a full-stack product-market fit roadmap to challenge every B2C bottleneck",
+      ":globe_with_meridians: Currently leveraging our data-driven North Star to monetize LTV and crush churn",
     ],
   },
   fr: {
-    role: 'Agis comme un créateur de contenu LinkedIn français ultra-caricatural, obsédé par la culture startup, le "hustle", l\'IA et le brassage d\'air corporate.',
-    task: (n: number) => 'Génère ' + n + ' idées de statuts Slack courts (maximum 12 mots par statut) qui sont totalement vides de sens mais qui sonnent ultra-visionnaires et sérieux au premier abord.',
-    theme: (t: string) => 'Thème de ce lot (en anglais) : ' + t + '.',
-    jargon: 'Utilise un maximum de franglais et de jargon startup, tech et conseil (ex : disrupter, mindset, scaler, pain points, quick wins, itérer, alignement, holistique, leverage, core values, deep dive, data-driven, etc.); at least two lines in three carry one such word.',
-    wholeDay: 'Les phrases sont génériques et valables pour une journée entière (pas liées à une tâche précise comme "en réunion" ou "en pause déj").',
-    onTheme: (t: string) => 'Reste sur le thème de ce lot (' + t + ') : la règle de la journée entière ne s\'applique pas, la voix reste tout aussi caricaturale.',
-    postures: 'Varie les postures : le visionnaire qui voit le futur, l\'obsédé de la croissance 10x, le faux humble bienveillant, et le fanatique de l\'IA et de la productivité.',
-    emoji: (codes: string) => 'Commence chaque statut par un emoji pertinent et cliché (🚀, 💡, 🔥, 🧠, ⚡, 🌱, 🦄, 🎯...), écrit comme un shortcode Slack entre deux-points et choisi UNIQUEMENT dans cette liste : ' + codes + '. Format : :shortcode: phrase.',
-    phrase: 'La phrase fait au plus ' + FRESH_WORDS_MAX + ' mots et ' + FRESH_LINE_MAX + ' caractères, sans emoji, sans guillemets, sans parenthèses et sans point d\'exclamation ni d\'interrogation.',
-    only: (n: number) => 'Ne donne aucune explication ni introduction : liste uniquement les ' + n + ' statuts, un par ligne, sans puces ni numéros.',
-    avoid: 'Ne répète pas et ne paraphrase pas ces lignes existantes :',
-    mechanism: 'Joue-le pince-sans-rire et sincère, sans jamais faire de clin d\'œil : du discours startup pompeux et des aphorismes faussement profonds qui sonnent comme de la sagesse durement acquise et ne disent rien. Le pur jargon LinkedIn, le franglais, les buzzwords et le hustle sont tout le menu : la phrase n\'avoue jamais que c\'est une blague et ne se moque jamais de celui qui parle. Chaque phrase a un vrai verbe et un objet concret, jamais un simple tas de buzzwords.',
-    lengths: 'Varie les longueurs : environ un tiers de maximes courtes et percutantes de 3 à 6 mots, les autres jusqu\'à ' + FRESH_WORDS_MAX + ' mots.',
-    openings: 'Varie les débuts de phrase : pas plus de deux phrases qui commencent par le même mot, et pas plus de deux par "Je".',
-    rank: 'Classe-les : ceux qui sonnent le plus profond et le plus percutant d\'abord, les plus faibles à la fin.',
-    overused: (w: string) => 'Ces mots sont usés par les lots précédents : utilise chacun au plus une fois dans tout le lot (' + w + ').',
-    examplesHead: 'Exemples de la voix (à imiter, jamais à reprendre) :',
+    role: "Agis comme un créateur de contenu LinkedIn français ultra-caricatural, obsédé par la culture startup, le hustle, la tech et le brassage d'air corporate.",
+    task: (n: number) => "Génère " + n + " statuts Slack, un tiers courts, un tiers moyens et un tiers longs, mélangés dans le désordre. Objectif : saturation totale de jargon. Si ça paraît encore normal, c'est raté.",
+    theme: (t: string) => "Thème de ce lot (en anglais) : " + t + ".",
+    lengths: "TROIS LONGUEURS, mélangées : COURT (5 à 7 mots, une seule proposition), MOYEN (9 à 12 mots) et LONG (13 à " + FRESH_WORDS_MAX + " mots, jamais plus de " + FRESH_LINE_MAX + " caractères). Plus la phrase est longue, plus elle empile de jargon.",
+    jargon: "FRANGLAIS MASSIF : au moins la moitié des mots de contenu sont du jargon startup, tech et conseil, surtout anglais ; les autres mots ne servent que de liant. Francise les verbes anglais : leverager, shipper, benchmarker, onboarder, timeboxer, pivoter, challenger, kicker off, scaler, hacker, tracker, sprinter, monétiser, disrupter, incuber, bootstrapper, pitcher, cascader, aligner, itérer.",
+    palette: "VOCABULAIRE LARGE ET TOURNANT : pioche dans toute cette palette et varie les termes d'une phrase à l'autre : " + PALETTE + ".",
+    compounds: "Chaque phrase a un composé à tiret et un acronyme (data-driven, cross-fonctionnel, customer-centric, mission-critical, best-in-class, hyper-scale, full-stack, ultra-rentable, user-first, tech-enabled, AI-native, cloud-native, results-driven ; MRR, ARR, CAC, LTV, OKR, KPI, ROI, PMF, MVP, SaaS, B2B, B2C, UX, API...).",
+    structure: "STRUCTURE : verbe + concept abstrait pompeux + (moyens et longs) une subordonnée finale grandiose (pour..., afin de..., tout en..., jusqu'à...). L'ambition est hors de proportion avec le contenu. Les courts sont une seule proposition, sans subordonnée.",
+    forms: "FORMES, à parts égales : (a) verbe à l'infinitif, (b) En train de... ou En mode ... sur ..., (c) Je + un verbe de puissance (j'orchestre, je catalyse, je shippe, j'injecte, j'incube).",
+    tone: "Joue-le pince-sans-rire et sincère, sans clin d'œil : aucune autodérision, aucune gratitude, aucune prédiction, aucune maxime, aucune punchline courte. La phrase n'avoue jamais que c'est une blague.",
+    wholeDay: "Les phrases sont génériques et valables pour une journée entière (pas liées à une tâche précise comme « en réunion » ou « en pause déj »).",
+    onTheme: (t: string) => "Reste sur le thème de ce lot (" + t + ") : la règle de la journée entière ne s'applique pas, la voix reste tout aussi saturée.",
+    openings: "Varie les débuts de phrase.",
+    emoji: (codes: string) => "Commence chaque statut par un emoji pertinent et cliché, écrit comme un shortcode Slack entre deux-points et choisi UNIQUEMENT dans cette liste : " + codes + ". Varie-les. Format : :shortcode: phrase.",
+    phrase: "La phrase est sans emoji, sans guillemets, sans parenthèses, sans point d'exclamation ni d'interrogation et sans point final.",
+    overused: (w: string) => "Ces mots sont usés par les lots précédents : utilise chacun au plus une fois dans tout le lot (" + w + ").",
+    only: (n: number) => "Ne donne aucune explication ni introduction : liste uniquement les " + n + " statuts, un par ligne, sans puces, numéros ni étiquettes.",
+    avoid: "Ne répète pas et ne paraphrase pas ces lignes existantes :",
+    examplesHead: "Exemples de la densité à égaler ou dépasser (jamais à reprendre) :",
     examples: [
-      ':bulb: Je ne résous pas des problèmes, j\'itère sur des opportunités',
-      ':eye: Vision macro, exécution micro, mindset infini',
-      ':zap: Je hacke ma propre productivité pour délivrer un impact 10x',
-      ':trophy: Mon seul KPI aujourd\'hui : inspirer et être inspiré',
-      ':robot_face: En train de co-piloter mon cerveau avec l\'IA générative',
+      ":rocket: Shipper un MVP data-driven pour hacker le CAC",
+      ":unicorn_face: Leverager notre flywheel growth en hyper-scale",
+      ":brain: Timeboxer un deep dive OKR cross-fonctionnel",
+      ":fire: En train de benchmarker nos OKR pour activer un go-to-market 10x",
+      ":zap: Je shippe un MVP customer-centric pour hacker le CAC et le PMF",
+      ":dart: Je catalyse une roadmap product-market fit full-stack afin de challenger chaque bottleneck B2C",
+      ":gem: En train de leverager notre North Star data-driven afin de monétiser la LTV et pulvériser le churn",
     ],
   },
 } as const;
 
 /**
- * Pure: the prompt. A caricatured LinkedIn-creator brief (visionary, growth, humblebrag and AI-hustle postures, franglais in French),
- * the emoji asked as a shortcode from a closed list so the answer can be checked. In French the whole brief is French. A batch with a
- * theme of its own (lunch, meetings...) keeps the voice but stays on the topic; the mix and the startup pack are whole-day lines.
+ * Pure: the prompt. The caricatured LinkedIn-creator brief as it was refined with the Gemini batches: a third of the lines short, a third
+ * medium, a third long (each with its own quota of jargon terms), franglais verbs, acronyms and hyphenated compounds, a wide palette used in
+ * rotation, a verb + pompous concept + grand final clause, three forms, deadpan with no wink. The emoji is asked as a shortcode from a closed
+ * list so the answer can be checked. A batch with a theme of its own (lunch, meetings...) keeps the voice but stays on the topic.
  */
 export function freshPrompt(theme: string, n: number, avoid: readonly string[] = [], lang: Language = 'en', o: FreshPromptOpts = {}): string {
   const b = BRIEF[lang];
   const generic = theme === GENERIC_THEME;
   const pool = Math.max(n, o.pool ?? n);
   const rules = [
-    b.jargon,
-    b.mechanism,
-    generic ? b.wholeDay : b.onTheme(theme),
-    b.postures,
     b.lengths,
+    b.jargon,
+    b.palette,
+    b.compounds,
+    b.structure,
+    b.forms,
+    b.tone,
+    generic ? b.wholeDay : b.onTheme(theme),
     b.openings,
     b.emoji(knownCodes().join(' ')),
     b.phrase,
     o.overused?.length ? b.overused(o.overused.join(', ')) : '',
-    b.rank,
     b.only(pool),
   ].filter(Boolean);
   const nextNo = rules.length + 1;
@@ -139,11 +158,50 @@ export function freshPrompt(theme: string, n: number, avoid: readonly string[] =
   ].filter((l, i, a) => l !== '' || a[i - 1] !== '').join('\n');
 }
 
+const fold = (s: string): string => s.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '');
+
+// jargon the score counts: verbs by their stem (leverag-, shipp-...), the rest as whole terms (an s, es or e allowed at the end)
+const JARGON_STEMS = ['leverag', 'scal', 'disrupt', 'pivot', 'ship', 'benchmark', 'onboard', 'timebox', 'challeng', 'kick off', 'hack', 'track', 'sprint', 'monetis', 'monetiz', 'incub', 'bootstrap', 'pitch', 'cascad', 'iter', 'align', 'synerg', 'mindset', 'holisti', 'empower', 'optimi', 'automati'];
+const JARGON_TERMS = ['flywheel', 'north star', 'playbook', 'deep dive', 'deep work', 'pain point', 'quick win', 'bottleneck', 'momentum', 'unfair advantage', 'go-to-market', 'growth hacking', 'growth', 'pitch deck', 'churn', 'traction', 'ownership', 'moat', 'runway', 'burn rate', 'cap table', 'serie a', 'due diligence', 'thought leadership', 'personal branding', 'buy-in', 'stakeholder', 'alignment', 'bandwidth', 'bande passante', 'ideation', 'design thinking', 'lean', 'mlops', 'llm', 'prompt engineering', 'copilot', 'agent ia', 'ai agent', 'scalabilit', 'omnicanal', 'omnichannel', 'onboarding', 'backlog', 'retro', 'squad', 'tribu', 'tribe', 'licorne', 'unicorn', 'exit', 'roadmap', 'funnel', 'workflow', 'framework', 'hustle', 'core values', 'mrr', 'arr', 'cac', 'ltv', 'okr', 'kpi', 'roi', 'pmf', 'mvp', 'saas', 'b2b', 'b2c', 'ux', 'api', 'ia', 'ai', 'data-driven', 'cross-fonctionnel', 'cross-functional', 'customer-centric', 'mission-critical', 'best-in-class', 'product-market fit', 'time-to-market', 'hyper-scale', 'hyper-croissance', 'full-stack', 'low-hanging', 'ultra-rentable', 'user-first', 'tech-enabled', 'ai-native', 'cloud-native', 'results-driven', 'disruptif', 'disruptive', 'ecosysteme', 'ecosystem', '10x'];
+const esc = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const JARGON_RE = new RegExp('(?<![a-z0-9])(?:(?:' + JARGON_STEMS.map(esc).join('|') + ')[a-z]*|(?:' + JARGON_TERMS.map(esc).join('|') + ')(?:s|es|e)?(?![a-z0-9]))', 'g');
+
+/** Pure: how many jargon terms a line carries (verbs by their stem, every occurrence counted). The brief asks for 3 to 5; the model often falls short, this is what the choice of the best lines relies on. */
+export function jargonScore(text: string): number {
+  return (fold(text).match(JARGON_RE) ?? []).length;
+}
+
+/** The least jargon terms a line needs to fill the share of its size in a batch. */
+const MIN_JARGON = 2;
+export type Tier = 'short' | 'medium' | 'long';
+export function tierOf(text: string): Tier {
+  return text.length <= SHORT_MAX ? 'short' : text.length <= MEDIUM_MAX ? 'medium' : 'long';
+}
+
+/**
+ * Pure: the best `n` of the usable lines: up to a third from each size, the most jargon-laden of each size first and only lines with at least two
+ * jargon terms, then the densest of what is left; the result keeps the order the model gave (it was asked to rank them). The model does not keep its quotas, this does.
+ */
+export function pickBest(items: readonly StatusItem[], n: number): StatusItem[] {
+  if (items.length <= n) return [...items];
+  const ranked = items.map((it, i) => ({ it, i, s: jargonScore(it.text) }));
+  const byScore = (a: { s: number; i: number }, b: { s: number; i: number }) => b.s - a.s || a.i - b.i;
+  const tiers: Record<Tier, typeof ranked> = { short: [], medium: [], long: [] };
+  for (const r of ranked) tiers[tierOf(r.it.text)].push(r);
+  for (const t of Object.values(tiers)) t.sort(byScore);
+  const chosen = new Set<number>();
+  const share = Math.ceil(n / 3);
+  // each size gets its share, but only with lines that are dense enough: a weak line never takes a place a dense line of another size could have
+  for (const t of ['long', 'medium', 'short'] as const) for (const r of tiers[t].filter((x) => x.s >= MIN_JARGON).slice(0, share)) if (chosen.size < n) chosen.add(r.i);
+  for (const r of [...ranked].sort(byScore)) if (chosen.size < n) chosen.add(r.i);
+  return ranked.filter((r) => chosen.has(r.i)).map((r) => r.it);
+}
+
 /** What a batch adds to the brief: how many lines to ask for (the best n are kept), the examples shown, the worn-out words. */
 export interface FreshPromptOpts { pool?: number; examples?: readonly string[]; overused?: readonly string[] }
 
 /** Lines asked for per line kept: the model writes more than it is asked to deliver and ranks them, the best come first. */
-export const POOL_FACTOR = 2;
+export const POOL_FACTOR = 1.5;
 export const POOL_MAX = 36;
 const EXAMPLES_COUNT = 13;
 const EXAMPLES_OWN = 3;
@@ -158,15 +216,24 @@ export function overusedWords(texts: readonly string[], max = 8): string[] {
 }
 
 /**
- * The examples of a batch, drawn at random each time so two batches do not copy the same lines: the best-known voice (the startup list), and for
- * a themed batch a few of the theme's own lines to show the topic. Written as ":code: text", the format the answer must have.
+ * The examples of a batch, drawn at random each time so two batches do not copy the same lines: the best-known voice (the startup list), a few
+ * of each size (the library holds short, medium and long lines), preferring the ones with the most jargon; for a themed batch a few of the theme's
+ * own lines show the topic. Written as ":code: text", the format the answer must have.
  */
 export function pickExamples(pack: string, theme: string, lang: Language, rnd: () => number): string[] {
   const fmt = (i: StatusItem) => ':' + i.code + ': ' + i.text;
   const voice = shuffled(packItems('startup', lang), rnd);
-  if (theme === GENERIC_THEME) return voice.slice(0, EXAMPLES_COUNT).map(fmt);
-  const own = shuffled(packItems(pack, lang), rnd).slice(0, EXAMPLES_OWN);
-  return [...voice.slice(0, EXAMPLES_COUNT - own.length), ...own].map(fmt);
+  const own = theme === GENERIC_THEME ? [] : shuffled(packItems(pack, lang), rnd).slice(0, EXAMPLES_OWN);
+  const want = EXAMPLES_COUNT - own.length;
+  const quota: Record<Tier, number> = { short: Math.floor(want / 3), medium: Math.floor(want / 3), long: want - 2 * Math.floor(want / 3) };
+  const stock = BRIEF[lang].examples.map((e) => { const m = /^:([^:]+):\s*(.*)$/.exec(e)!; return { code: m[1], glyph: '', text: m[2], pack: 'startup' } as StatusItem; });
+  const out: StatusItem[] = [];
+  for (const t of ['short', 'medium', 'long'] as const) {
+    const dense = [...voice.filter((i) => tierOf(i.text) === t && jargonScore(i.text) >= 3), ...shuffled(stock.filter((i) => tierOf(i.text) === t), rnd)];
+    out.push(...dense.filter((i) => !out.includes(i)).slice(0, quota[t]));
+  }
+  for (const i of [...voice, ...stock]) if (out.length < want && !out.includes(i)) out.push(i);
+  return [...out, ...own].map(fmt);
 }
 
 /** The words of a line that count when comparing two lines: four letters or more, accents and case aside. */
@@ -255,7 +322,8 @@ export async function generateFresh(pack: string, opts: { n?: number; run?: RunC
     if (answer === null) return { ok: false, message: 'Haiku gave no answer' + (haikuFailure() ? ' (' + haikuFailure() + ')' : '') };
     // a line the packs already hold, word for word, is not fresh
     const shown = examples.map((e) => e.replace(/^:[^:]+:\s*/, ''));
-    const items = parseFresh(answer, [...have, ...allLineTexts(lang), ...shown], n);
+    const usable = parseFresh(answer, [...have, ...allLineTexts(lang), ...shown], pool);
+    const items = pickBest(usable, n);
     if (!items.length) return { ok: false, message: 'Haiku gave no usable line (every one was too long, repeated, close to an existing line or used an unknown emoji)' };
     // the new batch is what the fresh page shows next: its "r others" counter starts again
     const at = (opts.now ?? Date.now)();

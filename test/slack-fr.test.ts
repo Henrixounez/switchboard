@@ -128,15 +128,15 @@ test('sb status <n> in French sets the French line the listing showed', async ()
 test('fresh in French: the brief is French, the twelve-word limit is the same in both languages, the drawers of the two languages stay apart', async () => {
   const p = freshPrompt(themeOf('food'), 12, [], 'fr');
   assert.match(p, /créateur de contenu LinkedIn français ultra-caricatural/);
-  assert.match(p, /maximum 12 mots par statut/);
+  assert.match(p, /COURT \(5 à 7 mots, une seule proposition\)/);
   assert.match(p, /Reste sur le thème de ce lot \(lunch, coffee and snacks\)/);
-  assert.match(p, /:trophy: Mon seul KPI aujourd'hui : inspirer et être inspiré/);
+  assert.match(p, /:rocket: Shipper un MVP data-driven pour hacker le CAC/);
   assert.doesNotMatch(p, /ultra-caricatured|Disrupting my own bandwidth/);
   assert.match(freshPrompt(themeOf('mix'), 12, [], 'fr'), /valables pour une journée entière/);
   assert.doesNotMatch(freshPrompt(themeOf('food'), 12), /français|Génère/);
-  const out = ':rocket: Aligner les parties prenantes sur la north star\n:gem: Faire un point sur les OKR de la team\n:fire: Faire le point sur les OKR de la team ops et la roadmap globale du jour\n:key: Débloquer ma bande passante';
+  const out = ':rocket: Aligner les parties prenantes sur la north star\n:gem: Faire un point sur les OKR de la team\n:fire: Faire le point sur les OKR de la team ops et la roadmap globale du jour et le plan\n:key: Débloquer ma bande passante';
   const items = parseFresh(out, []);
-  assert.deepEqual(items.map((x) => x.text), ['Aligner les parties prenantes sur la north star', 'Faire un point sur les OKR de la team', 'Débloquer ma bande passante'], 'sixteen words is too many, twelve is the limit');
+  assert.deepEqual(items.map((x) => x.text), ['Aligner les parties prenantes sur la north star', 'Faire un point sur les OKR de la team', 'Débloquer ma bande passante'], 'nineteen words is too many, sixteen is the limit');
 
   const r = await generateFresh('food', { lang: 'fr', now: () => WED, run: async (prompt) => { assert.match(prompt, /français/); return ':coffee: Un expresso pour nourrir ma vision\n:sandwich: Opérer un pivot déjeuner à fort impact'; } });
   assert.ok(r.ok);

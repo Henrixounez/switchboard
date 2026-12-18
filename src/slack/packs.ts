@@ -756,10 +756,15 @@ export function packItems(id: string, lang: Language = 'en'): StatusItem[] { ret
 /** The lines of one pack of a language, as written (what a fresh batch is asked not to repeat). */
 export function packTexts(id: string, lang: Language = 'en'): string[] { return packsFor(lang).find((p) => p.id === id)?.items.map((i) => i.text) ?? []; }
 
-/** Pure: the whole library of a language: the fresh drawer first, then every hand-written line of every pack (the day-bound packs included), each text once. */
+/**
+ * Pure: the whole library of a language, latest first: the fresh drawer (newest first), then the startup pack (where new lines are added at the
+ * end, so the last one written comes first), then every other pack the same way (the day-bound ones included), each text once.
+ */
 export function libraryItems(lang: Language = 'en', fresh: readonly StatusItem[] = []): StatusItem[] {
   const seen = new Set<string>();
-  return [...fresh, ...packsFor(lang).flatMap((p) => p.items)].filter((i) => { const k = i.text.toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; });
+  const packs = packsFor(lang);
+  const ordered = [...packs.filter((p) => p.id === 'startup'), ...packs.filter((p) => p.id !== 'startup')];
+  return [...fresh, ...ordered.flatMap((p) => [...p.items].reverse())].filter((i) => { const k = i.text.toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; });
 }
 
 const fold = (s: string): string => s.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '');
