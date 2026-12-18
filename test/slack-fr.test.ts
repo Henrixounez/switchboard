@@ -162,7 +162,7 @@ test('in French the startup tab and the mix draw their startup lines from the pa
 });
 
 test('the French startup pack is the pasted LinkedIn-parody list: a hundred lines, the three brackets turned into commas, the English pack keeps its own', () => {
-  assert.equal(packSize('startup', 'fr'), 100);
+  assert.equal(packSize('startup', 'fr'), 148, 'the pasted list (100) and two Gemini batches (48)');
   const fr = allLineTexts('fr');
   for (const line of ['Vision macro, exécution micro, mindset infini', 'Building the plane while flying it, et avec le sourire', 'En mode agile, lean et customer-centric, même quand je bois de l\'eau', 'No days off dans la quête de l\'excellence, sauf le week-end', 'Ready to crush it, mais toujours avec un esprit d\'équipe irréprochable']) assert.ok(fr.includes(line.toLowerCase()), line);
   assert.ok(!fr.includes('disrupter ma propre bande passante'), 'the old French startup lines are gone');
