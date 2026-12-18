@@ -57,7 +57,7 @@ const E: Record<string, string> = {
   camel: '🐫', jack_o_lantern: '🎃', spider_web: '🕸️', candy: '🍬', new: '🆕', tulip: '🌷', cherry_blossom: '🌸', watermelon: '🍉',
   fallen_leaf: '🍂', maple_leaf: '🍁', shopping_bags: '🛍️', tophat: '🎩', couch_and_lamp: '🛋️', tv: '📺', camping: '🏕️', mountain: '⛰️',
   rainbow: '🌈', thermometer: '🌡️', wind_blowing_face: '🌬️', sun_with_face: '🌞', bee: '🐝', bat: '🦇', bank: '🏦', receipt: '🧾', abacus: '🧮', money_with_wings: '💸',
-  earth_africa: '🌍', milky_way: '🌌', classical_building: '🏛️', tornado: '🌪️', eye: '👁️', performing_arts: '🎭', boom: '💥', bow_and_arrow: '🏹', bricks: '🧱', roller_coaster: '🎢', racing_car: '🏎️', ladder: '🪜', control_knobs: '🎛️', cyclone: '🌀', toolbox: '🧰', thread: '🧵', mirror: '🪞', person_in_lotus_position: '🧘', deciduous_tree: '🌳', footprints: '👣', balloon: '🎈', sunflower: '🌻', sports_medal: '🏅', computer: '💻', mechanical_arm: '🦾', dark_sunglasses: '🕶️', person_climbing: '🧗', satellite: '🛰️', snow_capped_mountain: '🏔️', studio_microphone: '🎙️',
+  earth_africa: '🌍', milky_way: '🌌', classical_building: '🏛️', tornado: '🌪️', eye: '👁️', performing_arts: '🎭', boom: '💥', bow_and_arrow: '🏹', bricks: '🧱', roller_coaster: '🎢', racing_car: '🏎️', ladder: '🪜', control_knobs: '🎛️', cyclone: '🌀', toolbox: '🧰', thread: '🧵', mirror: '🪞', person_in_lotus_position: '🧘', deciduous_tree: '🌳', footprints: '👣', balloon: '🎈', sunflower: '🌻', sports_medal: '🏅', computer: '💻', mechanical_arm: '🦾', dark_sunglasses: '🕶️', person_climbing: '🧗', satellite: '🛰️', snow_capped_mountain: '🏔️', studio_microphone: '🎙️', eagle: '🦅',
 };
 
 /** Slack's shortcode for every glyph used here, for `--emoji 🚀`. */
