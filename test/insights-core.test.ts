@@ -13,7 +13,7 @@ import { spansOf, spansOfSession, WORKING_CAP_MS } from '../src/insights/events.
 import { heatmapData, heatmapView, hourRange, readHeatmap } from '../src/insights/heatmap.ts';
 import { agentSpans, busyCells, countPrompts, parseTranscript, sessionLanes, swimlaneView, swimSessions, type SwimlaneData } from '../src/insights/swimlane.ts';
 import { allocate, leadtimeData, leadtimeView, notesFacts, refreshLeadtime, segmentMedians, segments, type LtMr, type Ms } from '../src/insights/leadtime.ts';
-import { readCache } from '../src/insights/store.ts';
+import { readCache, writeCache } from '../src/insights/store.ts';
 import { insightsFrame, insightsView, periodOf } from '../src/insights/index.ts';
 import { readMarks, refreshDue, refreshInsights, READ_TTL_MS } from '../src/insights/refresh.ts';
 import { INSIGHTS_DEFAULT, PERIODS, type InsightsUi, type ViewOpts } from '../src/insights/types.ts';
@@ -90,7 +90,7 @@ test('heatmap: concurrency per hour is session-hours of working, across hour and
   assert.deepEqual(hourRange(d), [0, 23], 'the hour range widens to the activity');
 });
 
-test('heatmap view: one row per day, shaded cells, per-day totals; m shows waiting; under two recorded days it degrades', () => {
+test('heatmap view: one row per day, shaded cells, per-day totals; m shows waiting; with nothing recorded it says so', () => {
   const list = [ev(at(9, 30), 'a', 'UserPromptSubmit', 'working'), ev(at(10, 30), 'a', 'Stop', 'done'), ev(at(11), 'a', 'Notification', 'needs-you', 'permission'), ev(at(11, 30), 'a', 'PostToolUse', 'working'), ev(at(12), 'a', 'Stop', 'done'), ev(at(10, 0, -1), 'a', 'UserPromptSubmit', 'working'), ev(at(10, 40, -1), 'a', 'Stop', 'done')];
   const d = heatmapData(spansOf(list, NOW), NOW, 7, 2);
   for (const w of [120, 200]) {
@@ -106,7 +106,9 @@ test('heatmap view: one row per day, shaded cells, per-day totals; m shows waiti
   const today = waiting.lines.find((l) => l.startsWith(' Fr 27'))!;
   assert.match(today, /░|▒|▓|█/, 'the wait shows');
   const few = heatmapView(heatmapData(spansOf([ev(at(9), 'a', 'UserPromptSubmit', 'working')], NOW), NOW, 7, 1), opts());
-  assert.match(few.lines.join('\n'), /not enough data yet for a heatmap \(1 day recorded\)/);
+  assert.match(few.lines.join('\n'), /[░▒▓█][\s\S]*1 active day/, 'one recorded day is drawn');
+  const none = heatmapView(heatmapData(spansOf([], NOW), NOW, 7, 0), opts());
+  assert.match(none.lines.join('\n'), /not enough data yet for a heatmap \(0 days recorded\)/);
 });
 
 test('heatmap view: the shade scale starts at one session at once, so a half-busy hour is ▒ and not full', () => {
@@ -365,15 +367,24 @@ test('lead time view: a bar per MR, glyphs per stretch, the median footer says w
     { ...full({ opened: at(11), green: at(11, 20), review: at(11, 30), merged: at(12) }), key: 'g/p!2', iid: 2 },
     { ...full({ opened: at(11), green: at(11, 20) }), key: 'g/p!3', iid: 3, open: true },
   ];
+  // a stretch's median needs three merge requests: two more of each of the first two
+  mrs.push(...[4, 6].map((iid) => ({ ...mrs[0], key: 'g/p!' + iid, iid })), ...[5, 7].map((iid) => ({ ...mrs[1], key: 'g/p!' + iid, iid })));
   for (const w of [120, 200]) {
     const out = leadtimeView({ mrs, recorded: 5, now: NOW }, opts({ w }));
     assert.ok(widths(out.lines) <= w, 'fits ' + w + ': ' + widths(out.lines));
     const text = out.lines.join('\n');
     for (const g of ['░', '▒', '▓', '█', '▞', '▉']) assert.ok(text.includes(g), g + ' drawn');
     assert.match(text, /median .*review 1h50/);
-    assert.match(text, /most time lost in: prod 2h/);
-    assert.match(out.legend, /coding.*CI.*review.*merge.*staging.*prod/);
+    assert.match(text, /most time lost in: to prod 2h/);
+    assert.match(out.legend, /to open.*to green CI.*to review.*to merge.*to staging.*to prod/);
   }
+  // with two of each, no median is stated at all
+  const two = leadtimeView({ mrs: [mrs[0], mrs[1]], recorded: 5, now: NOW }, opts({ w: 130 })).lines.join('\n');
+  assert.ok(!two.includes('median') && !two.includes('most time lost'), two);
+  // nobody picked (the new look's details): no row is marked, the links are all still there
+  const none0 = leadtimeView({ mrs, recorded: 5, now: NOW }, opts({ w: 130, sel: -1 }));
+  assert.ok(!none0.lines.join('\n').includes('▸'));
+  assert.equal(none0.links!.length, mrs.length);
   const none = leadtimeView({ mrs: [], recorded: 2, now: NOW }, opts());
   assert.match(none.lines.join(''), /not enough data yet for a lead-time flow \(2 days recorded\)/);
 });
@@ -563,7 +574,8 @@ test('insights frame: the legend is one line, an unread view (null data) degrade
   assert.equal(f.strip.length, 7);
 });
 
-test('sb dash --once --tab insights: the whole path (collector, frame, tab) draws the chosen sub-view over the data read from disk, at the chosen period, with a fake terminal', async () => {
+test('sb dash --once --tab insights: the whole path (collector, frame, tab) draws the chosen sub-view over the data read from disk, at the chosen period, with a fake terminal', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOW }); // the runner reads the clock: the events are of that day
   writeEvents([ev(at(9), 'a', 'UserPromptSubmit', 'working'), ev(at(10), 'a', 'Stop', 'done'), ev(at(9, 0, -1), 'a', 'UserPromptSubmit', 'working'), ev(at(9, 30, -1), 'a', 'Stop', 'done')]);
   const adapter = { name: 'fake', listTabs: async () => [], focusTab: async () => true, setTitle: async () => {}, frontmostTty: async () => null } as never;
   const lines = await renderOnce(adapter, { cols: 140, rows: 30, tab: 'insights', insights: { view: 'heatmap', days: 14 } });
@@ -580,4 +592,26 @@ test('every legend is one line that fits 120 columns', () => {
   const sw: SwimlaneData = { sessions: swimSessions(list, NOW, 7, new Map()), lanes: () => sessionLanes(list, null, NOW), recorded: 3 };
   const lt = leadtimeView({ mrs: [], recorded: 2, now: NOW }, opts());
   for (const l of [heatmapView(hm, opts()).legend, heatmapView(hm, opts({ mode: 'waiting' })).legend, swimlaneView(sw, opts()).legend, lt.legend]) assert.ok(visibleWidth(l) <= 118, visibleWidth(l) + ': ' + l);
+});
+
+test('lead time: "open" is what GitLab lists as open; a merge time comes from the branch cache too, else the request is left out and counted', () => {
+  const now = NOW;
+  const link = (iid: number, ago: number) => ({ session: 's', project: 'g/p', iid, source: 'created' as const, at: now - ago * 3600_000 });
+  const base = { now, days: 7, events: [], links: foldLinks([link(1, 50), link(2, 50), link(3, 1)]), fleet: [], merged: {}, fleetEvents: [], facts: {}, deploys: [] };
+  const seen = (d: ReturnType<typeof leadtimeData>) => d.mrs.map((m) => m.iid + (m.open ? ' open' : ' merged')).sort();
+  assert.deepEqual(seen(leadtimeData(base)), ['1 open', '2 open', '3 open'], 'the open ones were never read: nothing to compare with');
+  const d = leadtimeData({ ...base, fleetAt: now - 2 * 3600_000, ended: new Map([['g/p!1', now - 48 * 3600_000]]) });
+  assert.deepEqual(seen(d), ['1 merged', '3 open'], '1 merged, 2 unknown, 3 newer than the list');
+  assert.equal(d.unknown, 1);
+});
+
+test('lead time refresh: a finished request cached without its title is read once more, for the title alone', async () => {
+  const now = Date.now();
+  appendLinks([{ session: 's5', project: 'g/t', iid: 5, source: 'created', at: now - H }]);
+  writeCache('mrs', { v: 1, mrs: { 'g/t!5': { fetchedAt: 1, openedAt: now - H, mergedAt: now, firstGreenAt: 7, reviewAt: null, approvedAt: null, state: 'merged', complete: true } } });
+  const run = async (asked: string[]) => { await refreshLeadtime({ glab: fakeGlab({ 'g%2Ft/merge_requests/5': { title: 'Refund rounding', state: 'merged' } }, asked), now, pinned: [], days: 14, maxReads: 20 }); return asked.filter((p) => p.includes('g%2Ft')).length; };
+  assert.equal(await run([]), 1);
+  const f = readCache<{ mrs: Record<string, { title: string; firstGreenAt: number }> }>('mrs')!.mrs['g/t!5'];
+  assert.deepEqual([f.title, f.firstGreenAt], ['Refund rounding', 7]);
+  assert.equal(await run([]), 0, 'never again');
 });

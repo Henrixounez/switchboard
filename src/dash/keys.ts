@@ -37,7 +37,7 @@ import type { ServicesView } from './services-pane.ts';
 export interface MouseKey { t: 'mouse'; kind: 'press' | 'release' | 'wheel-up' | 'wheel-down' | 'other'; x: number; y: number }
 
 /** The dashboard's keys: the picker's, plus ← → tab, a lone Esc told apart from Ctrl-C (cancel), and the mouse. */
-export type Key = PickerKey | { t: 'left' } | { t: 'right' } | { t: 'tab' } | { t: 'btab' } | { t: 'esc' } | { t: 'pgup' } | { t: 'pgdn' } | { t: 'wordback' } | { t: 'home' } | { t: 'end' } | { t: 'wordleft' } | { t: 'wordright' } | MouseKey;
+export type Key = PickerKey | { t: 'left' } | { t: 'right' } | { t: 'tab' } | { t: 'btab' } | { t: 'esc' } | { t: 'pgup' } | { t: 'pgdn' } | { t: 'wordback' } | { t: 'home' } | { t: 'end' } | { t: 'wordleft' } | { t: 'wordright' } | { t: 'find' } | MouseKey;
 
 /** One SGR mouse report "ESC [ < b ; x ; y M|m" (1-based x, y; m is the release). */
 const SGR_MOUSE = /^\x1b\[<(\d+);(\d+);(\d+)([Mm])/;
@@ -105,6 +105,7 @@ export function parseKeys(chunk: string): Key[] {
     else if (ch === '\x7f' || ch === '\b') keys.push({ t: 'backspace' });
     else if (ch === '\x15') keys.push({ t: 'clear' });
     else if (ch === '\x17') keys.push({ t: 'wordback' });
+    else if (ch === '\x0b') keys.push({ t: 'find' });
     else if (ch === '\x01') keys.push({ t: 'home' });
     else if (ch === '\x05') keys.push({ t: 'end' });
     else if (ch >= ' ') keys.push({ t: 'char', ch });
@@ -578,7 +579,8 @@ export function filterMenu(entries: MenuEntry[], q: string): MenuEntry[] {
 export function reduceDash(ui0: UiState, key: Key, ctxIn: DashCtx | DashRow[], now: number, gl: GlTarget[] = []): Reduced {
   const ctx = toCtx(ctxIn, gl);
   // the mouse is reduced against the drawn geometry (reduceMouse): as a key it does nothing, and never reaches a prompt or a filter
-  if (key.t === 'mouse') return { ui: ui0, action: null };
+  // (ctrl+k belongs to the new look)
+  if (key.t === 'mouse' || key.t === 'find') return { ui: ui0, action: null };
   const overlaid = !!(ui0.prompt || ui0.confirm || ui0.menu || ui0.picker || ui0.mrPick || ui0.settings || ui0.filter?.editing);
   if (ui0.inbox && !ui0.prompt && !ui0.confirm) return inboxKey({ ...ui0, lastKeyAt: now }, ui0.inbox, key, ctx);
   if (ui0.update && !ui0.prompt && !ui0.confirm) return updateKey({ ...ui0, lastKeyAt: now }, ui0.update, key, ctx);

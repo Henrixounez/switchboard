@@ -218,6 +218,15 @@ export function reviewRequests(todos: Todo[]): Todo[] {
   return todos.filter((t) => t.state === 'pending' && t.targetType === 'MergeRequest' && REVIEW_ACTIONS.has(t.action));
 }
 
+/** One todo per merge request (the first listed): GitLab files a second one when the same review is asked again or by name. */
+export function onePerMr(todos: Todo[]): Todo[] {
+  const seen = new Set<string>();
+  return todos.filter((t) => {
+    const key = t.projectPath + '!' + String(t.targetIid ?? t.id);
+    return !seen.has(key) && !!seen.add(key);
+  });
+}
+
 /**
  * Milliseconds between two instants, Saturdays and Sundays (local time) left out when `weekdaysOnly`: a review requested on
  * Friday evening has not waited the weekend. Pure but for the local time zone (tzOffsetMin injects it).
@@ -270,13 +279,13 @@ export function reviewNudges(todos: Todo[], hours: number, weekdaysOnly: boolean
 
 /**
  * The todo lists the header, the GitLab tab and the recap show. `reviews` are the review requests addressed to the user, whoever wrote
- * the merge request and whatever `gitlab.todos` says: the very set the review nudges use (reviewRequests over the whole cache), so the
+ * the merge request and whatever `gitlab.todos` says: the very set the review nudges use (reviewRequests over the whole cache, one per merge request), so the
  * header's "reviews N", the "Reviews for me" group and the nudges always agree. `others` are the remaining todos `gitlab.todos` lets through.
  */
 export function todoGroups(all: Todo[], mode: 'own' | 'all' | 'off', username: string): { reviews: Todo[]; others: Todo[] } {
   const reviews = reviewRequests(all);
   const ids = new Set(reviews.map((t) => t.id));
-  return { reviews, others: visibleTodos(all, mode, username).filter((t) => !ids.has(t.id)) };
+  return { reviews: onePerMr(reviews), others: visibleTodos(all, mode, username).filter((t) => !ids.has(t.id)) };
 }
 
 /** Which todos the user sees besides their review requests (todoGroups): 'own' = those on merge requests they wrote (an unknown user or target author matches nothing), 'all', or 'off'. */

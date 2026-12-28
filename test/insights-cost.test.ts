@@ -402,7 +402,7 @@ test('costView: colour only on glyphs from the palette, never on padding, never 
   }
 });
 
-test('costView: too little data says so with the day count instead of drawing an empty chart', () => {
+test('costView: nothing recorded says so; one recorded day already draws the chart', () => {
   const none = costView(readCost(rd(30), { groups: () => [], quota: () => ({ last: null, history: [] }), index: new CostIndex() }), opts(120));
   assert.ok(plain(none.lines[0]).includes('not enough data yet (0 days recorded)'));
   assert.equal(none.lines.length, 1);
@@ -412,8 +412,8 @@ test('costView: too little data says so with the day count instead of drawing an
     const one = readCost(rd(30), t.deps([{ id: 'a', main: a, subs: [] }]));
     assert.equal(one.daysRecorded, 1);
     const v = costView(one, opts(200));
-    assert.ok(plain(v.lines[0]).includes('not enough data yet (1 day recorded)'));
-    assert.ok(!v.lines.some((l) => plain(l).includes('Daily cost')), 'no chart');
+    assert.ok(v.lines.some((l) => plain(l).includes('Daily cost')), 'the chart');
+    assert.ok(!v.lines.some((l) => plain(l).includes('not enough data')));
     assert.ok(v.legend.length > 0);
   } finally { cleanup(t.dir); }
 });

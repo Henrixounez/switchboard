@@ -245,6 +245,11 @@ test('todoGroups: reviews are the nudges\' set (every review request, whoever wr
   assert.deepEqual(todoGroups(todos, 'own', 'Henrixounez').others.map((t) => t.action), ['build_failed', 'unmergeable', 'review_submitted']);
   assert.equal(todoGroups(todos, 'all', 'Henrixounez').others.length, 4, 'all: everything but the review request');
   assert.deepEqual(todoGroups(todos, 'off', 'Henrixounez').others, []);
+  // the same review asked twice is one review, and its second todo does not become an "other"
+  const twice = [...todos, { ...todos.find((t) => t.id === reviewIds[0])!, id: 999_999, action: 'review_requested' }];
+  assert.equal(reviewRequests(twice).length, 2);
+  assert.deepEqual(todoGroups(twice, 'all', 'Henrixounez').reviews.map((t) => t.id), reviewIds);
+  assert.equal(todoGroups(twice, 'all', 'Henrixounez').others.length, 4);
   // the header count, the tab group and the nudges read one set
   const old = new Date(T - 3 * 86_400_000).getTime();
   const aged = todos.map((t) => ({ ...t, createdAt: old }));

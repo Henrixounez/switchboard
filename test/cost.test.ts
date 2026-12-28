@@ -362,3 +362,13 @@ test('quota: linear projection hits 100% before the reset, or says nothing', () 
   assert.equal(project([snap(10, 50, (now - 1000) / 1000)], 'five', now), null);
   assert.equal(project([], 'seven', now), null);
 });
+
+test('a late reading from an idle session neither hides the open window nor lowers it', () => {
+  const now = Date.parse('2026-12-28T17:00:00Z');
+  const open = now / 1000 + 2 * 3600;
+  const read = (min: number, pct: number, resetsAt: number) => ({ t: now - min * 60_000, five: { pct, resetsAt } });
+  const live = [read(30, 40, open), read(10, 47, open)];
+  assert.equal(project([...live, read(1, 90, now / 1000 - 600)], 'five', now)?.pct, 47, 'an expired window says nothing');
+  assert.equal(project([...live, read(1, 46, open)], 'five', now)?.pct, 47, 'use never drops inside a window');
+  assert.equal(project([read(1, 90, now / 1000 - 600)], 'five', now), null);
+});

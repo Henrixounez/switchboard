@@ -245,7 +245,7 @@ function cell(ms: number, cw: number, today: number, prod: ReleaseMark[], stg: n
   return [pad(l1), pad(l2)];
 }
 
-function gridLines(p: ReleasesProject, bw: number, o: ViewOpts, weeks: number, first: number): string[] {
+export function gridLines(p: ReleasesProject, bw: number, o: ViewOpts, weeks: number, first: number): string[] {
   const today = dayStart(o.now);
   const cw = Math.max(6, Math.min(16, Math.floor((bw - LEAD) / 7)));
   const prodBy = byDay(p.prod);
@@ -267,8 +267,9 @@ function gridLines(p: ReleasesProject, bw: number, o: ViewOpts, weeks: number, f
   return out;
 }
 
-const LIST_MAX = 12;
-function listLines(p: ReleasesProject, bw: number, o: ViewOpts, first: number): string[] {
+/** The page scrolls: the list only stops where nobody would read on. */
+const LIST_MAX = 60;
+export function listLines(p: ReleasesProject, bw: number, o: ViewOpts, first: number): string[] {
   const rows = p.prod.filter((m) => m.at >= first);
   if (!rows.length) return [' ' + o.c('90', 'no production release in this window')];
   const heads: Array<[number, string]> = [[18, 'released'], [11, 'version'], [9, 'MRs'], [13, 'staging'], [14, 'since previous']];

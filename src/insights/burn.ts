@@ -156,6 +156,17 @@ function windowLabel(start: number, end: number, now: number): string {
   return day + hhmm(start) + '–' + hhmm(end) + (end > now && start <= now ? ' (current)' : '');
 }
 
+/**
+ * The readings that speak for one window. A session that sat idle reports the limit as it last saw it, with that window's reset:
+ * only the readings naming this reset count, and use never goes down inside a window. The other windows keep every reading.
+ */
+export function windowQuota(quota: QuotaSnap[], win: BurnWindow): QuotaSnap[] {
+  if (win.kind !== 'quota') return quota;
+  let top = 0;
+  return quota.filter((s) => s.five && Math.round(s.five.resetsAt / 60) * 60_000 === win.end).sort((a, b) => a.t - b.t)
+    .map((s) => ({ ...s, five: { ...s.five!, pct: (top = Math.max(top, s.five!.pct)) } }));
+}
+
 /* ---------- the reader ---------- */
 
 export function readBurn(d: ReadDeps, deps: BurnDeps = {}): BurnData {
@@ -351,49 +362,22 @@ export function stackColumn(segs: Array<{ v: number; code: string }>, max: numbe
   return out;
 }
 
-export function burnView(d: BurnData, o: ViewOpts): ViewOut {
+/** The colour of a session in the burn chart: the four hungriest have their own. */
+export const burnCode = (bc: BurnCells, id: string): string => { const i = bc.sessions.findIndex((s) => s.id === id); return i >= 0 && i < 4 ? PALETTE[i] : OTHER; };
+
+/** (a) the quota filling over the window, (b) the burn per cell stacked by session with its ruler and top burst. `cw`: columns a cell. */
+export function burnCharts(d: BurnData, win: BurnWindow, bc: BurnCells, o: ViewOpts, size: { qrows: number; brows: number; cw: number }): string[] {
+  const { qrows, brows, cw } = size;
   const byUsd = o.mode === 'waiting';
-  const legend = '5h quota %, then burn per cell by session (' + (byUsd ? 'cost at list prices' : 'fresh tokens, no cache reads') + ') · ↑↓ pick a window · m: ' + (byUsd ? 'tokens' : 'cost');
-  const sel = Math.max(0, Math.min(d.windows.length - 1, o.sel));
-  const win = d.windows[sel];
-  const count = d.windows.length;
-  const lines: string[] = [];
   const labelW = 6;
-  const n = Math.max(20, Math.min(150, o.w - labelW - 4));
-  const bc = burnCells(d, win, n, byUsd);
-  if (bc.totalTok === 0) {
-    const pend = d.pending ? ' · indexing transcripts: ' + d.pending + ' file' + (d.pending === 1 ? '' : 's') + ' left' : '';
-    return { lines: [' ' + o.c('90', notEnough(d.daysRecorded, 'a burn chart') + ' · nothing burned in ' + win.label + pend)], legend, count };
-  }
-  // the window picker
-  const pick = d.windows.slice(0, 7).map((w, i) => (i === sel ? o.c('1;7', ' ' + w.label + ' ') : o.c('90', w.label))).join('  ');
-  lines.push(' ' + pick + (count > 7 ? o.c('90', '  … ' + (count - 7) + ' more (↓)') : ''));
-  const inWin = (s: QuotaSnap) => s.five && s.t >= win.start && s.t <= win.end;
-  const first = d.quota.filter(inWin).sort((a, b) => a.t - b.t);
-  const nowPct = first.length ? first[first.length - 1].five!.pct : null;
-  lines.push(' ' + [
-    win.kind === 'quota' ? '5h window ' + hhmm(win.start) + '–' + hhmm(win.end) + (win.end > o.now ? ' · resets in ' + fmtSpan(win.end - o.now) : ' · over') : win.label,
-    nowPct !== null ? 'quota ' + nowPct + '%' + (first.length > 1 ? ' (from ' + first[0].five!.pct + '%)' : '') : 'no quota sample',
-    fmtTok(bc.totalTok) + ' tok · ' + usd(bc.totalUsd),
-    'cells of ' + fmtSpan(bc.cellMs),
-  ].join(o.c('90', '  ·  ')));
-  if (win.kind === 'quota' && win.end > o.now) {
-    for (const [name, which] of [['5h', 'five'], ['7d', 'seven']] as const) {
-      const p = paceText(project(d.quota, which, o.now), which, o.now);
-      if (p) lines.push(' ' + name + ' ' + o.c(p.hot ? '31' : p.warm ? '38;5;214' : '32', clipW(p.text, Math.max(10, o.w - 6))));
-    }
-  }
-  lines.push('');
-  // (a) the quota
-  // a cell is drawn 1-3 columns wide so the chart uses the width (a 5h window has only 60 five-minute cells)
-  const cw = Math.max(1, Math.min(3, Math.floor((o.w - labelW - 18) / bc.n)));
-  const qc = quotaCells(d.quota, win, bc.n, bc.cellMs, o.now);
-  const qrows = 4;
+  const lines: string[] = [];
+  const mine = windowQuota(d.quota, win);
+  const qc = quotaCells(mine, win, bc.n, bc.cellMs, o.now);
   const colQ = (pct: number | null) => (pct === null ? null : stackColumn([{ v: pct, code: pct >= 85 ? '31' : pct >= 60 ? '38;5;214' : '32' }], 100, qrows));
   const qcols = qc.map(colQ);
   for (let r = qrows - 1; r >= 0; r--) {
     const label = r === qrows - 1 ? '100%' : r === 0 ? '  0%' : '';
-    lines.push(' ' + o.c('90', padW(label, labelW)) + qcols.map((c) => { const x = c?.[r]; return x ? o.c(x.code, x.g.repeat(cw)) : ' '.repeat(cw); }).join('') + (r === qrows - 1 && win.end > o.now && win.kind === 'quota' ? o.c('90', '┤ reset ' + hhmm(win.end)) : ''));
+    lines.push(' ' + o.c('90', padW(label, labelW)) + qcols.map((c) => { const x = c?.[r]; return x ? o.c(x.code, x.g.repeat(cw)) : ' '.repeat(cw); }).join('') + (r === qrows - 1 && win.end > o.now && win.kind === 'quota' && 1 + labelW + bc.n * cw + 13 <= o.w ? o.c('90', '┤ reset ' + hhmm(win.end)) : ''));
   }
   // (b) the burn
   lines.push('');
@@ -401,7 +385,6 @@ export function burnView(d: BurnData, o: ViewOpts): ViewOut {
   const code = (id: string) => { const i = top.indexOf(id); return i >= 0 ? PALETTE[i] : OTHER; };
   const totals = bc.cells.map((m) => [...m.values()].reduce((a, b) => a + b, 0));
   const max = Math.max(...totals, 0.0000001);
-  const brows = Math.max(4, Math.min(8, Math.floor(o.h / 4)));
   const cols = bc.cells.map((m) => {
     const segs = [...top.map((id) => ({ v: m.get(id) ?? 0, code: code(id) })), { v: [...m.entries()].filter(([id]) => !top.includes(id)).reduce((a, [, v]) => a + v, 0), code: OTHER }].filter((s) => s.v > 0);
     return segs.length ? stackColumn(segs, max, brows) : null;
@@ -421,15 +404,55 @@ export function burnView(d: BurnData, o: ViewOpts): ViewOut {
     lines.push(' ' + ' '.repeat(labelW + bi * cw) + o.c('1;31', '▲'));
     lines.push(' ' + o.c('1', 'top burst') + ' ' + hhmm(bc.burst.from) + '–' + hhmm(bc.burst.from + 2 * BUCKET_MS) + ' · ' + fmtTok(bc.burst.tok) + ' tok' + (sess ? ' · mostly ' + clipW(sess.title, Math.max(12, o.w - 70)) + (bc.burst.subs ? ' (' + bc.burst.subs + ' sub-agent' + (bc.burst.subs === 1 ? '' : 's') + ')' : '') + (bc.burst.share < 0.6 ? o.c('90', ' ' + Math.round(bc.burst.share * 100) + '%') : '') : ''));
   }
+  return lines;
+}
+
+export function burnView(d: BurnData, o: ViewOpts): ViewOut {
+  const byUsd = o.mode === 'waiting';
+  const legend = '5h quota %, then burn per cell by session (' + (byUsd ? 'cost at list prices' : 'fresh tokens, no cache reads') + ') · ↑↓ pick a window · m: ' + (byUsd ? 'tokens' : 'cost');
+  const sel = Math.max(0, Math.min(d.windows.length - 1, o.sel));
+  const win = d.windows[sel];
+  const count = d.windows.length;
+  const lines: string[] = [];
+  const labelW = 6;
+  const n = Math.max(20, Math.min(150, o.w - labelW - 4));
+  const bc = burnCells(d, win, n, byUsd);
+  if (bc.totalTok === 0) {
+    const pend = d.pending ? ' · indexing transcripts: ' + d.pending + ' file' + (d.pending === 1 ? '' : 's') + ' left' : '';
+    return { lines: [' ' + o.c('90', notEnough(d.daysRecorded, 'a burn chart') + ' · nothing burned in ' + win.label + pend)], legend, count };
+  }
+  // the window picker
+  const pick = d.windows.slice(0, 7).map((w, i) => (i === sel ? o.c('1;7', ' ' + w.label + ' ') : o.c('90', w.label))).join('  ');
+  lines.push(' ' + pick + (count > 7 ? o.c('90', '  … ' + (count - 7) + ' more (↓)') : ''));
+  const inWin = (s: QuotaSnap) => s.five && s.t >= win.start && s.t <= win.end;
+  const mine = windowQuota(d.quota, win);
+  const first = mine.filter(inWin).sort((a, b) => a.t - b.t);
+  const nowPct = first.length ? first[first.length - 1].five!.pct : null;
+  lines.push(' ' + [
+    win.kind === 'quota' ? '5h window ' + hhmm(win.start) + '–' + hhmm(win.end) + (win.end > o.now ? ' · resets in ' + fmtSpan(win.end - o.now) : ' · over') : win.label,
+    nowPct !== null ? 'quota ' + nowPct + '%' + (first.length > 1 ? ' (from ' + first[0].five!.pct + '%)' : '') : 'no quota sample',
+    fmtTok(bc.totalTok) + ' tok · ' + usd(bc.totalUsd),
+    'cells of ' + fmtSpan(bc.cellMs),
+  ].join(o.c('90', '  ·  ')));
+  if (win.kind === 'quota' && win.end > o.now) {
+    for (const [name, which] of [['5h', 'five'], ['7d', 'seven']] as const) {
+      const p = paceText(project(which === 'five' ? mine : d.quota, which, o.now), which, o.now);
+      if (p) lines.push(' ' + name + ' ' + o.c(p.hot ? '31' : p.warm ? '38;5;214' : '32', clipW(p.text, Math.max(10, o.w - 6))));
+    }
+  }
+  lines.push('');
+  // a cell is drawn 1-3 columns wide so the chart uses the width (a 5h window has only 60 five-minute cells)
+  const cw = Math.max(1, Math.min(3, Math.floor((o.w - labelW - 18) / bc.n)));
+  lines.push(...burnCharts(d, win, bc, o, { qrows: 4, brows: Math.max(4, Math.min(8, Math.floor(o.h / 4))), cw }));
   // (c) the table
   lines.push('');
   lines.push(heading('hungriest sessions · ' + win.label, o.w - 1, o.c));
   const titleW = Math.max(16, Math.min(60, o.w - 66));
-  lines.push(o.c('90', ' ' + padW('', 4) + padW('session', titleW) + padW('tokens', 9, true) + padW('cost', 9, true) + padW('share', 7, true) + padW('sub-agents', 12, true) + padW('peak 10m', 11, true)));
+  lines.push(o.c('90', ' ' + padW('', 4) + padW('session', titleW) + padW('tokens', 9, true) + padW('cost', 9, true) + padW('of cost', 8, true) + padW('sub-agents', 12, true) + padW('peak 10m', 11, true)));
   const rowsMax = Math.max(4, Math.min(10, o.h - lines.length - 1));
   bc.sessions.slice(0, rowsMax).forEach((s, i) => {
     const mark = i < 4 ? o.c(PALETTE[i], '██') : o.c(OTHER, '██');
-    lines.push(' ' + mark + '  ' + padW(clipW(s.title, titleW), titleW) + padW(fmtTok(s.tokens), 9, true) + padW(usd(s.usd), 9, true) + padW(Math.round(s.share * 100) + '%', 7, true) + padW(s.subs ? String(s.subs) : o.c('90', '–'), 12, true) + padW(fmtTok(s.peak), 11, true));
+    lines.push(' ' + mark + '  ' + padW(clipW(s.title, titleW), titleW) + padW(fmtTok(s.tokens), 9, true) + padW(usd(s.usd), 9, true) + padW(Math.round(s.share * 100) + '%', 8, true) + padW(s.subs ? String(s.subs) : o.c('90', '–'), 12, true) + padW(fmtTok(s.peak), 11, true));
   });
   if (bc.sessions.length > rowsMax) lines.push(o.c('90', '    … ' + (bc.sessions.length - rowsMax) + ' more'));
   if (d.pending) lines.push(o.c('90', ' indexing transcripts: ' + d.pending + ' file' + (d.pending === 1 ? '' : 's') + ' left (the figures grow as they are read)'));

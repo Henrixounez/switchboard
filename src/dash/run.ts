@@ -1,10 +1,11 @@
-import { statSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { loadConfig, phaseConfigFor, trainHealthConfig, type Config } from '../config.ts';
 import { setSessionPhase } from '../phase-cli.ts';
 import { renameEnded, renameSession, suggestForSession } from '../rename-run.ts';
 import { ttyOf } from '../proc.ts';
 import { focusSession } from '../focus.ts';
 import { CostIndex } from '../cost/index.ts';
+import { sharedCostIndex } from '../insights/cost.ts';
 import { readAgents, takeSnapshot } from '../gather.ts';
 import { chooseBackend } from '../notify/backend.ts';
 import { blockedWarning } from '../notify/health.ts';
@@ -26,10 +27,10 @@ import { CELEBRATION_MS, celebrationActive, celebrationFor, paintCelebration, ty
 import type { TerminalAdapter } from '../terminal/adapter.ts';
 import { applyTints } from '../terminal/tint.ts';
 import { enrichSessions, InfoCache, quotaView, type QuotaView } from './data.ts';
-import { applySuggestion, commitDigits, ESC_FLUSH_MS, ensureSelection, initialUi, parseKeys, phaseChoices, reduceDash, splitPartialMouse, type Action, type DashCtx, type UiState } from './keys.ts';
+import { applySuggestion, commitDigits, type Key, ESC_FLUSH_MS, ensureSelection, initialUi, parseKeys, phaseChoices, reduceDash, splitPartialMouse, type Action, type DashCtx, type UiState } from './keys.ts';
 import { layoutFrame, renderDashboard, type GlHealth } from './layout.ts';
 import { reduceMouse, type Geometry } from './mouse.ts';
-import { buildFrame, keyContext, observeGl, observeRows, staleness, type ListSnapshot } from './cockpit.ts';
+import { buildFrame, keyContext, landOn, landOnGl, observeGl, observeRows, staleness, type ListSnapshot } from './cockpit.ts';
 import { emptyHistory, jobRefs, shardOf, type GlMr, type GlTabData } from './gltab.ts';
 import { type LogData, type LogPane } from './logpane.ts';
 import { autoLogStep, LogReader, type Rest } from './logauto.ts';
@@ -52,6 +53,7 @@ import { sessionGit } from '../gitlab/rows.ts';
 import { readMerged } from '../gitlab/lot3-cache.ts';
 import { readReleaseState } from '../gitlab/release-watch.ts';
 import { laneJobStatus, laneViews } from './lane.ts';
+import { laneGraphKey } from './lanegraph.ts';
 import { keepShipping, shipOf, type Ship } from './ship.ts';
 import { parseTestProgress } from './testprogress.ts';
 import { readTimeline } from './timeline-read.ts';
@@ -59,7 +61,7 @@ import { readRecap } from './recap-read.ts';
 import { INDEX_EVERY_MS, spawnIndexer } from '../insights/burn-index.ts';
 import { periodOf, readInsights } from '../insights/index.ts';
 import { refreshDue, refreshInsights } from '../insights/refresh.ts';
-import { INSIGHTS_DEFAULT, type InsightsUi } from '../insights/types.ts';
+import { INSIGHTS_DEFAULT, VIEW_IDS, type InsightsUi, type InsightsView } from '../insights/types.ts';
 import { recapMarkdown, type Recap } from './recap.ts';
 import type { DashRow } from './view.ts';
 import { indexFleet, indexMerged, shippingOf, type Shipping } from './shipping.ts';
@@ -100,6 +102,8 @@ import type { SlackView } from './status-pane.ts';
 import type { ServicesView } from './services-pane.ts';
 import { planIsEmpty, planTeardown, runTeardown, summarizeSteps, type TeardownPlan } from '../teardown/teardown.ts';
 import { spawnSync } from 'node:child_process';
+import { Inflight, lockOf } from './inflight.ts';
+import { Patchbay, type Keyed } from '../ui/runner.ts';
 import { gitlabEnabled } from '../gitlab/poller.ts';
 import { runAction } from '../project/actions.ts';
 import { channelFor, channelProven, readChannels, type ChannelInfo } from '../channel/state.ts';
@@ -605,7 +609,7 @@ export async function renderOnce(adapter: TerminalAdapter, opts: { cols: number;
   ctx.update = col.updateView();
   ctx.caffeinate = col.caffView();
   ctx.slack = col.slackView(now);
-  const input = { items: av.items, quota: col.quota, warning: col.warning, quiet: col.quiet, now, peek, hiddenArchived: hiddenArchived(col.rows, ui), ciLog: logTail(row?.ci ?? null), gitlab: col.gitlab, glPeek: glOnce(ui, ctx, col), queue: ctx.queue, pending: av.pending, health: col.health, ctx, glTab: glItems && col.glTab ? { items: glItems, data: col.glTab } : null, glLog, glLogRunning: ui.glLog ? logJobRunning(col.glTab, ui.glLog) : false, glLogWaiting: ui.glLog ? logJobWaiting(col.glTab, ui.glLog) : false, actionsPanel: dashSettings(col.cfg).actionsPanel, ...(ui.tab === 'insights' ? { insights: readInsights((ui.insights ?? INSIGHTS_DEFAULT).view, { now, days: periodOf((ui.insights ?? INSIGHTS_DEFAULT).view, (ui.insights ?? INSIGHTS_DEFAULT).days), sessions: col.sessions, links: col.links, pinned: col.glTab?.pinned ?? [], cfg: col.cfg }) } : {}), ...(ui.tab === 'day' ? { timeline: readTimeline({ now, seq: col.seq, sessions: col.sessions, links: col.links }), recap: readRecap({ now, cfg: col.cfg, sessions: col.sessions, links: col.links, resume: col.resume, idx: col.idx }) } : {}) };
+  const input = { items: av.items, quota: col.quota, warning: col.warning, quiet: col.quiet, now, peek, hiddenArchived: hiddenArchived(col.rows, ui), ciLog: logTail(row?.ci ?? null), gitlab: col.gitlab, glPeek: glOnce(ui, ctx, col), queue: ctx.queue, pending: av.pending, health: col.health, ctx, glTab: glItems && col.glTab ? { items: glItems, data: col.glTab } : null, glLog, glLogRunning: ui.glLog ? logJobRunning(col.glTab, ui.glLog) : false, glLogWaiting: ui.glLog ? logJobWaiting(col.glTab, ui.glLog) : false, actionsPanel: dashSettings(col.cfg).actionsPanel, ...(ui.tab === 'insights' ? { insights: readInsights((ui.insights ?? INSIGHTS_DEFAULT).view, { now, days: periodOf((ui.insights ?? INSIGHTS_DEFAULT).view, (ui.insights ?? INSIGHTS_DEFAULT).days), sessions: col.sessions, links: col.links, pinned: col.glTab?.pinned ?? [], cfg: col.cfg }) } : {}), ...(ui.tab === 'day' ? { timeline: readTimeline({ now, seq: col.seq, sessions: col.sessions, links: col.links }), recap: readRecap({ now, cfg: col.cfg, sessions: col.sessions, links: col.links, resume: col.resume, idx: sharedCostIndex() }) } : {}) };
   // the columns-or-tree decision is the frame's: draw once to learn it, then again with it (the cursor's keys read it)
   const probe = layoutFrame(input, ui, { cols: opts.cols, rows: opts.rows }, false);
   const graph = !!probe.geo.graph;
@@ -673,12 +677,26 @@ function hiddenArchived(rows: DashRow[], ui: UiState): number {
 /** The dashboard's own Terminal tab title: Terminal.app would otherwise show whatever process runs in the tab (node, osascript, git ...). */
 export const DASH_TITLE = '🎛 switchboard';
 
+/** The terminal the dashboard draws on. Tests hand in a fake one, with `quietly` so that nothing is started beside it (watcher, indexer, update check, `claude agents`). */
+export interface DashIo {
+  stdin: Pick<NodeJS.ReadStream, 'isTTY' | 'setRawMode' | 'resume' | 'pause'> & { on(ev: 'data', f: (b: Buffer) => void): unknown; off(ev: 'data', f: (b: Buffer) => void): unknown };
+  stdout: Pick<NodeJS.WriteStream, 'isTTY' | 'columns' | 'rows'> & { write(s: string): unknown; on(ev: 'resize', f: () => void): unknown };
+  quietly?: boolean;
+}
+
+/** Where the conversation of a session is: a live one, else one that ended and can be resumed. */
+export function transcriptOf(col: Pick<Collector, 'rows' | 'paths' | 'resume'>, id: string): string | null {
+  const live = col.rows.find((r) => r.s.id === id);
+  if (live) return col.paths.get(id) ?? live.s.transcriptPath;
+  return col.resume.find((e) => e.id === id)?.transcriptPath ?? null;
+}
+
 /** The live dashboard: alternate screen, mouse reporting, diffed redraw, refresh every second. Resolves with the exit code. */
-export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number> {
+export async function runDashboard(rawAdapter: TerminalAdapter, io: DashIo = { stdin: process.stdin, stdout: process.stdout }): Promise<number> {
   // one osascript listTabs per TABS_TTL_MS at most (Terminal titles the tab "osascript" while one runs); a focus refreshes it
   const adapter = cachedTabs(rawAdapter);
-  const out = process.stdout;
-  const stdin = process.stdin;
+  const out = io.stdout;
+  const stdin = io.stdin;
   if (!stdin.isTTY || !out.isTTY) {
     const col = new Collector();
     await col.refresh(adapter, { tint: false });
@@ -694,6 +712,8 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
   let glCache: { key: string; peek: GlPeek } | null = null;
   let peekCache: { key: string; items: PeekItem[] } | null = null;
   let refreshing = false;
+  /** The first frame was drawn (without the terminal's tabs). */
+  let painted = false;
   let finished = false;
   /** U after an update: the loop ends, the terminal is restored, then the dashboard starts again on the new code. */
   let reloadRequested = false;
@@ -722,9 +742,27 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
 
   /** Reads the open log pane's job in the background (see LogReader); never awaited by a draw. */
   function pumpLog(): void {
-    const lg = ui.tab === 'gitlab' ? ui.glLog ?? null : null;
+    const lg = patchbay ? patchbay.wanted : ui.tab === 'gitlab' ? ui.glLog ?? null : null;
     if (!lg) { logReader.release(); return; }
     logReader.pump(lg, logJobRunning(col.glTab, lg) || logJobWaiting(col.glTab, lg));
+  }
+
+  /** The new look (dashboard.look): it draws and takes the keys instead of the code below; everything it shows and does is read and performed here. */
+  let patchbay: Patchbay | null = null;
+  function setLook(look: 'classic' | 'patchbay'): void {
+    if ((patchbay !== null) === (look === 'patchbay')) return;
+    patchbay = look === 'classic' ? null : new Patchbay({
+      col,
+      ctx: () => frameNow().ctx,
+      gl: glShown,
+      peek: (id) => peekPath(transcriptOf(col, id)),
+      recap: recapNow,
+      timeline: () => readTimeline({ now: Date.now(), seq: col.seq, sessions: col.sessions, links: col.links }),
+      insights: insightsOf,
+      log: (jobId) => logReader.data(jobId),
+    }, /truecolor|24bit/i.test(process.env.COLORTERM ?? '') ? 'true' : '16');
+    ui = { ...initialUi(ui.group), known: ui.known, tab: ui.tab };
+    prev = null;
   }
 
   let snap: ListSnapshot | null = null;
@@ -737,7 +775,7 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
     const now = Date.now();
     if (force || !recapCache.value || now - recapCache.at >= 30_000) {
       try {
-        recapCache = { at: now, value: readRecap({ now, cfg: col.cfg, sessions: col.sessions, links: col.links, resume: col.resume, idx: col.idx, nextOf: (id) => col.rows.find((r) => r.s.id === id)?.info?.handoff?.nextStep ?? null }) };
+        recapCache = { at: now, value: readRecap({ now, cfg: col.cfg, sessions: col.sessions, links: col.links, resume: col.resume, idx: sharedCostIndex(), nextOf: (id) => col.rows.find((r) => r.s.id === id)?.info?.handoff?.nextStep ?? null }) };
       } catch { recapCache = { ...recapCache, at: now }; }
     }
     return recapCache.value;
@@ -753,6 +791,16 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
     if (insCache?.key !== key) insCache = { key, data: readInsights(iu.view, { now, days: periodOf(iu.view, iu.days), sessions: col.sessions, links: col.links, pinned: col.glTab?.pinned ?? [], cfg: col.cfg }) };
     return insCache.data;
   };
+  /** The same, for the Insights wall: all seven reports are on screen at once. */
+  let wallCache = { key: '', data: new Map<string, unknown>() };
+  const insightsOf = (view: InsightsView, days: number): unknown => {
+    const now = Date.now();
+    const key = Math.floor(now / 60_000) + '|' + insGen;
+    if (wallCache.key !== key) wallCache = { key, data: new Map() };
+    const k = view + '|' + days;
+    if (!wallCache.data.has(k)) wallCache.data.set(k, readInsights(view, { now, days: periodOf(view, days), sessions: col.sessions, links: col.links, pinned: col.glTab?.pinned ?? [], cfg: col.cfg }));
+    return wallCache.data.get(k);
+  };
   /** The Burn view's transcript index, brought up to date by a child process every minute whatever tab is shown; the view re-reads when it ends. */
   let indexAt = 0;
   const kickIndex = (t: number): void => {
@@ -762,9 +810,10 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
   };
   /** The sub-view's GitLab reads (CI pipelines, MR facts, tags and deployments): once an hour per kind, in the background, only while the tab shows it. */
   const kickInsights = (): void => {
-    if (ui.tab !== 'insights' || insRefreshing || !col.glTab) return;
-    const iu = ui.insights ?? INSIGHTS_DEFAULT;
+    if (insRefreshing || !col.glTab || (patchbay ? patchbay.st.view !== 'insights' : ui.tab !== 'insights')) return;
     const now = Date.now();
+    const due = patchbay ? VIEW_IDS.find((v) => refreshDue(v, now)) : undefined;
+    const iu = patchbay ? { ...INSIGHTS_DEFAULT, view: due ?? INSIGHTS_DEFAULT.view, days: 30 as const } : ui.insights ?? INSIGHTS_DEFAULT;
     if (!refreshDue(iu.view, now)) return;
     insRefreshing = true;
     refreshInsights(iu.view, { glab: { writeActions: false }, now, pinned: col.glTab.pinned ?? [], days: periodOf(iu.view, iu.days) })
@@ -815,8 +864,10 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
   }
 
   function peekFor(row: DashRow | null): PeekItem[] {
-    if (!row) return [];
-    const path = col.paths.get(row.s.id) ?? row.s.transcriptPath;
+    return row ? peekPath(col.paths.get(row.s.id) ?? row.s.transcriptPath) : [];
+  }
+
+  function peekPath(path: string | null): PeekItem[] {
     if (!path) return [];
     let key = path;
     try {
@@ -829,9 +880,40 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
     return peekCache.items;
   }
 
-  function draw(): void {
+  /** A failure on screen without its saved log: the watcher is asked to read that job's log, once. */
+  function askLog(e: CiEntry | null): void {
+    const jobId = e?.view.red?.jobId;
+    if (!e || !jobId || e.logPath || focusAsked === jobId) return;
+    focusAsked = jobId;
+    try { setFocus({ jobId, projectPath: e.mr.projectPath }); } catch { /* the brief says "not fetched yet" */ }
+  }
+
+  function drawPatchbay(p: Patchbay, now: number): void {
+    // what the user went to is seen; what changed since shows as unseen
+    const fr = frameNow();
+    ui = { ...ui, known: observeGl(observeRows(ui.known, fr.av.visible), fr.ctx.gl) };
+    if (ui.confirm) { p.ask(ui.confirm.text, ui.confirm.action); ui = { ...ui, confirm: null }; }
+    if (ui.flash) { p.say(ui.flash); ui = { ...ui, flash: null }; }
+    const cols = out.columns || 100;
+    const lines = p.draw(now, cols, out.rows || 30, ui.toast);
+    const shown = celebrationActive(celebration, now) ? paintCelebration(lines, celebration, now, cols) : lines;
+    out.write(diffFrame(prev, shown));
+    prev = shown;
+    const open = p.opened();
+    if (open) askLog(entryFor(open));
+    pumpLog();
+    kickInsights();
+  }
+
+  /** `byKey`: only a key was pressed, so the facts are the ones already on screen. */
+  function draw(byKey = false): void {
     if (finished) return;
     const now = Date.now();
+    if (patchbay) {
+      if (!byKey) patchbay.stale();
+      drawPatchbay(patchbay, now);
+      return;
+    }
     // the TO RESUME group folds by itself when the live list needs the rows (header, tab bar and footer take 3)
     const room = Math.max(1, (out.rows || 30) - 3);
     if (ui.listRoom !== room) ui = { ...ui, listRoom: room };
@@ -857,12 +939,7 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
     const row = ui.tab === 'agents' ? av.order.find((r) => r.s.id === ui.selectedId) ?? (resSel ? resumeRow(resSel, now) : null) : null;
     const glMr = ui.tab === 'gitlab' ? col.glTab?.mrs.find((m) => 'mr:' + m.mr.key === ui.glSel) ?? null : null;
     const focusCi = ui.tab === 'gitlab' ? glMr?.ci ?? null : row?.ci ?? null;
-    const red = ui.focus === 'detail' ? focusCi?.view.red : null;
-    if (red?.jobId && !focusCi?.logPath && focusAsked !== red.jobId) {
-      // no saved log yet: ask the watcher to read this job's log once
-      focusAsked = red.jobId;
-      try { setFocus({ jobId: red.jobId, projectPath: focusCi!.mr.projectPath }); } catch { /* the brief says "not fetched yet" */ }
-    }
+    if (ui.focus === 'detail') askLog(focusCi);
     // the settings screen shows what the config holds now (it was just written, or edited by hand)
     const shown: UiState = ui.settings ? { ...ui, settingDefs: col.defs, settingValues: settingValues(col.cfg, col.defs) } : ui;
     const frame = layoutFrame(
@@ -1044,10 +1121,15 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
         ui = { ...ui, flash: r.message };
       }
     } else if (a.t === 'suggest-name') {
-      // never awaited: the dashboard keeps answering keys while Haiku thinks (up to 30 s); the answer fills the prompt if it still waits
-      void suggestForSession(a.id, { sessions: async () => col.sessions, ended: col.resume?.find((e) => e.id === a.id) ?? null })
+      // up to 30 s while Haiku thinks; the answer fills the prompt if it still waits
+      await suggestForSession(a.id, { sessions: async () => col.sessions, ended: col.resume?.find((e) => e.id === a.id) ?? null })
         .catch((err: Error) => ({ code: 1, name: null as string | null, message: 'could not ask haiku: ' + err.message }))
-        .then((r) => { if (finished) return; ui = applySuggestion(ui, a.id, r.name, r.message); draw(); });
+        .then((r) => {
+          if (finished) return;
+          if (patchbay && r.name) patchbay.suggest(a.id, r.name);
+          else ui = patchbay ? { ...ui, flash: r.message } : applySuggestion(ui, a.id, r.name, r.message);
+          draw();
+        });
     } else if (a.t === 'setting') {
       const d = findSetting(a.id, col.defs);
       if (!d) return;
@@ -1060,6 +1142,7 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
         // what the dashboard itself runs on takes the new value now, not at the next start
         if (d.id === 'dashboard.refreshMs') startLoop();
         if (d.id === 'dashboard.grouping') ui = { ...ui, group: set.grouping };
+        if (d.id === 'dashboard.look') setLook(set.look);
         col.known = knownProjects(col.cfg, col.sessions.map((s) => s.cwd));
         col.defs = settingDefs(col.known);
         const name = d.label ?? d.id;
@@ -1096,7 +1179,7 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
       col.updateBusy = true;
       const applying = a.t === 'update-apply';
       // a child `sb update`: git, the tests and the copy never run in this process (the screen keeps answering); its result is in update.json
-      void runUpdateChild(applying ? ['--yes'] : ['--check']).then((code) => {
+      await runUpdateChild(applying ? ['--yes'] : ['--check']).then((code) => {
         col.updateBusy = false;
         col.readUpdate();
         const s = col.update;
@@ -1110,20 +1193,17 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
       ui = { ...ui, flash: r.message };
     } else if (a.t === 'service') {
       // processes start and stop beside the screen; the page reads the result on the next refresh
-      void (async () => {
-        const g = await gitInfo(a.root).catch(() => null);
-        const pc = g ? projectConfigFor(col.cfg, g) : null;
-        const names = a.name ? namesOf(pc, [a.name]).names : namesOf(pc, 'all').names;
-        const rs = a.op === 'start' || a.op === 'start-all' ? await startNamed(a.root, pc, names) : a.op === 'stop' || a.op === 'stop-all' ? await stopNamed(a.root, names) : await restartNamed(a.root, pc, names);
-        ui = { ...ui, flash: summarize(rs) };
-        await col.readServices(a.root, ui.services?.at ?? 0);
-        if (!finished) draw();
-      })();
+      const g = await gitInfo(a.root).catch(() => null);
+      const pc = g ? projectConfigFor(col.cfg, g) : null;
+      const names = a.name ? namesOf(pc, [a.name]).names : namesOf(pc, 'all').names;
+      const rs = a.op === 'start' || a.op === 'start-all' ? await startNamed(a.root, pc, names) : a.op === 'stop' || a.op === 'stop-all' ? await stopNamed(a.root, names) : await restartNamed(a.root, pc, names);
+      ui = { ...ui, flash: summarize(rs) };
+      await col.readServices(a.root, ui.services?.at ?? 0);
     } else if (a.t === 'teardown-plan') {
       const s = col.sessions.find((x) => x.id === a.id);
       if (!s) { ui = { ...ui, flash: 'that session is gone' }; return; }
       const merged = !!col.rows.find((r) => r.s.id === a.id)?.info?.merged;
-      void planTeardown(s, col.cfg, adapter, { merged, others: col.sessions }).then((plan) => {
+      await planTeardown(s, col.cfg, adapter, { merged, others: col.sessions }).then((plan) => {
         planCache.set(a.id, plan);
         if (planIsEmpty(plan)) ui = { ...ui, flash: 'nothing to tear down for ' + s.title + (plan.notes.length ? ' (' + plan.notes[0] + ')' : '') + (plan.tree?.removable ? ' · its worktree is clean: sb teardown --worktree removes it' : '') };
         else {
@@ -1136,19 +1216,19 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
       const plan = planCache.get(a.id);
       if (!plan) { ui = { ...ui, flash: 'plan expired: run it again' }; return; }
       planCache.delete(a.id);
-      void runTeardown(plan, {}, {}, adapter).then((rs) => {
+      await runTeardown(plan, {}, {}, adapter).then((rs) => {
         ui = { ...ui, flash: summarizeSteps(rs) + (plan.tree?.removable ? ' · worktree is clean: sb teardown ' + a.id.slice(0, 8) + ' --worktree removes it' : '') };
         if (!finished) draw();
       });
     } else if (a.t === 'tidy-scan') {
       // osascript and ps run beside the screen: the list comes back as a y/N line naming the tabs
-      void findIdleTabs(adapter).then((tabs) => {
+      await findIdleTabs(adapter).then((tabs) => {
         if (!tabs.length) ui = { ...ui, flash: 'no idle tab: every tab runs something' };
         else ui = { ...ui, flash: null, confirm: { text: 'close ' + tabs.length + ' idle tab' + (tabs.length === 1 ? '' : 's') + '? ' + tabs.slice(0, 4).map((t) => t.tty + ' ' + (t.title.replace(/\s+/g, ' ').trim().slice(0, 28) || t.reason)).join(' · ') + (tabs.length > 4 ? ' · +' + (tabs.length - 4) + ' more' : ''), action: { t: 'tidy-close', ttys: tabs.map((x) => x.tty) } } };
         if (!finished) draw();
       });
     } else if (a.t === 'tidy-close') {
-      void closeIdleTabs(adapter, a.ttys).then((r) => {
+      await closeIdleTabs(adapter, a.ttys).then((r) => {
         ui = { ...ui, flash: 'closed ' + r.closed.length + ' tab' + (r.closed.length === 1 ? '' : 's') + (r.skipped.length ? ', left ' + r.skipped.length + ' (something started on it)' : '') };
         if (!finished) draw();
       });
@@ -1160,7 +1240,7 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
       }
       if (a.op === 'fresh') {
         // one model call beside the screen; the new lines show on the "fresh" pack, which the page switches to
-        void generateFresh(a.pack === FRESH_PACK ? 'mix' : a.pack, { lang: slackConfig(col.cfg).language }).then((r) => {
+        await generateFresh(a.pack === FRESH_PACK ? 'mix' : a.pack, { lang: slackConfig(col.cfg).language }).then((r) => {
           ui = { ...ui, flash: r.message };
           if (r.ok && ui.status) ui = { ...ui, status: { ...ui.status, pack: Math.max(0, packIds(Date.now()).indexOf(FRESH_PACK)), at: 0, roll: 0, q: null } };
           if (!finished) draw();
@@ -1173,7 +1253,7 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
       }
       if (a.op === 'verify' || a.op === 'token') {
         const job = a.op === 'verify' ? verifyConnection() : saveToken(a.token);
-        void job.then((r) => {
+        await job.then((r) => {
           if (a.op === 'token' && r.ok) col.slackToken = 'yes';
           ui = { ...ui, flash: r.message };
           if (!finished) draw();
@@ -1185,11 +1265,13 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
       const job = a.op === 'clear'
         ? clearStatus(col.cfg)
         : setStatus(col.cfg, { text: a.text, code: a.code }, a.op === 'say' ? endsAt(STATUS_DURATIONS[a.dur]?.minutes ?? 'auto', undefined, now) : a.until);
-      void job.then((r) => {
+      await job.then((r) => {
         ui = { ...ui, flash: r.message };
         if (!finished) draw();
       });
     } else if (a.t === 'update-reload') {
+      // the reload replaces this process: an action still running would lose its result (a retry its audit line, an update its output)
+      if (inflight.size > 0) { ui = { ...ui, flash: 'something is still running: reload again when it is done' }; return; }
       reloadRequested = true;
       finish(0);
     } else if (a.t === 'quiet') {
@@ -1206,26 +1288,71 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
     }
   }
 
-  async function onKeys(chunk: string, flushed = false): Promise<void> {
+  const inflight = new Inflight();
+  /** The session or merge request an action or space went to is seen from now on. */
+  function landed(id: string): void {
+    ui = { ...ui, known: landOnGl(landOn(ui.known, col.rows.find((r) => r.s.id === id)), frameNow().ctx.gl.find((t) => t.key === id)) };
+  }
+  function patchbayKeyed(p: Patchbay, r: Keyed): void {
+    if (r.quit) { start({ t: 'quit' }); return; }
+    for (const a of r.actions) {
+      if (a.t === 'focus') landed(a.id);
+      start(a);
+    }
+    if (patchbay !== p) return;
+    const sv = p.services();
+    if (sv?.root !== ui.services?.root || sv?.at !== ui.services?.at) {
+      ui = { ...ui, services: sv };
+      if (sv) void col.readServices(sv.root, sv.at).then(() => draw());
+    }
+  }
+  function patchbayKeys(p: Patchbay, keys: Key[]): void {
+    for (const k of keys) {
+      const view = p.st.view;
+      patchbayKeyed(p, p.key(k, Date.now(), ui.toast));
+      if (finished) return;
+      const on = p.seen();
+      if (on) landed(on);
+      // whether a Slack token is stored is asked of the Keychain once, when the page that says so opens
+      if (p.st.view === 'desk' && view !== 'desk' && col.slackToken === 'unknown') start({ t: 'slack', op: 'check' });
+    }
+    if (patchbay !== p) { draw(); return; }
+    draw(true);
+    if (digitTimer) clearTimeout(digitTimer);
+    if (p.st.digits) digitTimer = setTimeout(() => { patchbayKeyed(p, p.digits(Date.now())); draw(true); }, 750);
+  }
+  /** Starts an action and returns at once: what it does before its first wait shows in the caller's draw, the rest in its own. */
+  function start(a: Action): void {
+    if (!a) return;
+    const started = inflight.run(lockOf(a), () => perform(a), (err) => {
+      if (finished) return;
+      if (err) ui = { ...ui, flash: 'that failed: ' + err.message.slice(0, 120) };
+      draw();
+    });
+    if (!started) ui = { ...ui, flash: 'still working on that' };
+  }
+
+  function onKeys(chunk: string, flushed = false): void {
     if (escTimer) { clearTimeout(escTimer); escTimer = null; }
     const split = flushed ? { whole: carry + chunk, rest: '' } : splitPartialMouse(carry + chunk);
     carry = split.rest;
     // a held ESC that nothing follows is the Esc key: let it through after a moment
-    if (carry) escTimer = setTimeout(() => { escTimer = null; if (!finished) void onKeys('', true); }, ESC_FLUSH_MS);
+    if (carry) escTimer = setTimeout(() => { escTimer = null; if (!finished) onKeys('', true); }, ESC_FLUSH_MS);
+    if (patchbay) { patchbayKeys(patchbay, parseKeys(split.whole)); return; }
     for (const k of parseKeys(split.whole)) {
       const base: UiState = { ...ui, writeActions: col.cfg.gitlab?.writeActions === true, phases: phaseChoices(phaseConfigFor(col.cfg, null).emoji), settingDefs: col.defs, settingValues: settingValues(col.cfg, col.defs) };
       const r = k.t === 'mouse' ? (drawnGeo ? reduceMouse(base, k, ctxNow(), drawnGeo, Date.now()) : { ui, action: null }) : reduceDash(base, k, ctxNow(), Date.now());
       ui = r.ui;
-      await perform(r.action);
+      start(r.action);
       if (finished) return;
     }
     draw();
     if (digitTimer) clearTimeout(digitTimer);
     if (ui.digitBuf) {
-      digitTimer = setTimeout(async () => {
+      digitTimer = setTimeout(() => {
         const r = commitDigits(ui, ctxNow(), Date.now());
         ui = r.ui;
-        await perform(r.action);
+        start(r.action);
         draw();
       }, 750);
     }
@@ -1306,7 +1433,7 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
       });
   }
 
-  const dataHandler = (buf: Buffer) => { lastInputAt = Date.now(); void onKeys(buf.toString('utf8')); };
+  const dataHandler = (buf: Buffer) => { lastInputAt = Date.now(); onKeys(buf.toString('utf8')); };
   /**
    * The refresh loop: the next tick is scheduled when the last one ends, never on a fixed clock (a setInterval whose refresh took
    * longer than its period ran the next one at once, so the loop never left the CPU and keys waited behind it). The gap is the
@@ -1344,17 +1471,24 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
       // the GitLab watcher polls while a dashboard is open (it exits on its own when idle otherwise)
       const t = Date.now();
       try { touchDashAlive(t); } catch { /* no state dir */ }
-      kickIndex(t);
-      if (t - watcherAt > 30_000 && gitlabEnabled(col.cfg.gitlab)) {
+      if (!io.quietly) kickIndex(t);
+      if (!io.quietly && t - watcherAt > 30_000 && gitlabEnabled(col.cfg.gitlab)) {
         watcherAt = t;
         ensureWatcher();
+      }
+      if (!painted) {
+        painted = true;
+        // the first frame does not wait for the terminal to list its tabs (an osascript, a third of a second or more)
+        await col.refresh({ ...adapter, listTabs: async () => [] }, { tint: false, sweep: false, writeList: false });
+        draw();
       }
       await col.refresh(adapter);
       if (ui.services) await col.readServices(ui.services.root, ui.services.at);
       // a due update check (update.mode, update.everyHours) runs as its own process; the result shows in the header next refresh
-      if (t - updateAt > 60_000) { updateAt = t; try { updateTick(col.cfg, t, { state: col.update }); } catch { /* the next tick */ } }
+      if (!io.quietly && t - updateAt > 60_000) { updateAt = t; try { updateTick(col.cfg, t, { state: col.update }); } catch { /* the next tick */ } }
       // the shown MR's running test jobs, minus the one the log pane already follows
-      counter.pump(shownTestJobs(col.glTab, ui.tab, ui.glSel, ui.glOpen ?? []).filter((j) => j.jobId !== (ui.tab === 'gitlab' ? ui.glLog?.jobId : undefined)));
+      const followed = patchbay ? patchbay.wanted : ui.tab === 'gitlab' ? ui.glLog : null;
+      counter.pump((patchbay ? shownTestJobs(col.glTab, 'gitlab', patchbay.opened(), patchbay.unfolded(ownerKeyOf(patchbay.opened()))) : shownTestJobs(col.glTab, ui.tab, ui.glSel, ui.glOpen ?? [])).filter((j) => j.jobId !== followed?.jobId));
       const nt = newToast(col.inbox, toasted, toastSince, Date.now(), col.cfg.notifications);
       if (nt.toast) ui = { ...ui, toast: nt.toast };
       if (nt.bell) out.write('\x07');
@@ -1380,6 +1514,7 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
     }
   }
 
+  setLook(dashSettings(col.cfg).look);
   out.write(ENTER_ALL);
   stdin.setRawMode(true);
   stdin.resume();
@@ -1391,16 +1526,21 @@ export async function runDashboard(rawAdapter: TerminalAdapter): Promise<number>
   for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.once(sig, () => finish(0));
 
   const refreshAgents = () => { void readAgents().then((r) => { col.agents = r; }, () => {}); };
-  refreshAgents();
-  agentTimer = setInterval(refreshAgents, 10_000);
+  if (!io.quietly) {
+    refreshAgents();
+    agentTimer = setInterval(refreshAgents, 10_000);
+  }
   await tick();
   // the start-up check: after the first frame, in a child process (never blocks the screen); the chip appears when it lands. Skipped when the last check is under 10 minutes old
-  try { updateTick(col.cfg, Date.now(), { state: col.update, startup: true }); } catch { /* the periodic one */ }
+  if (!io.quietly) try { updateTick(col.cfg, Date.now(), { state: col.update, startup: true }); } catch { /* the periodic one */ }
   startLoop();
   const code = await result;
   if (reloadRequested) return reexecDashboard();
   return code;
 }
+
+/** The name shownTestJobs gives the owner of what is open: the merge request's key, or the default branch's graph. */
+const ownerKeyOf = (id: string | null): string => (id?.startsWith('master:') ? laneGraphKey(id.slice(7)) : id?.replace(/^mr:/, '') ?? '');
 
 /** The argv that starts this very dashboard again: the same node, flags and script (the installed copy now holds the new code). Pure. */
 export function reexecArgv(execPath: string, execArgv: readonly string[], argv: readonly string[]): { cmd: string; args: string[] } {
@@ -1408,11 +1548,13 @@ export function reexecArgv(execPath: string, execArgv: readonly string[], argv: 
 }
 
 /**
- * "Re-exec in place": node cannot replace its own image, so the dashboard starts again as a child on the same terminal and this
- * process waits for it and returns its exit code (it holds no screen state: finish() restored the terminal before this runs).
+ * The dashboard starts again on the new code in this same process (execve: same pid, same terminal), so any number of updates
+ * in a day leaves one process. finish() restored the terminal before this runs. execve ends the process when it fails, so the
+ * files are looked at first; a node without it (or one that moved) starts a child and waits for it.
  */
 function reexecDashboard(): number {
   const { cmd, args } = reexecArgv(process.execPath, process.execArgv, process.argv);
+  if (typeof process.execve === 'function' && existsSync(cmd) && existsSync(process.argv[1] ?? '')) process.execve(cmd, [cmd, ...args], process.env);
   // the child owns the terminal now: a Ctrl-C reaching the process group must not kill the waiting parent first
   const ignore = () => {};
   for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(sig, ignore);

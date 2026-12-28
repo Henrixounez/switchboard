@@ -217,9 +217,10 @@ test('burn indexer: one at a time (a live holder keeps the claim, a dead one is 
   assert.equal(claimIndexer(333, () => true), true);
   releaseIndexer(333);
   assert.equal(runIndex(Date.now(), 444), 0, 'nothing to read: done, and the claim is gone');
-  assert.equal(claimIndexer(555, () => true), true);
+  // runIndex asks the system whether the holder lives, so the holder is this very process
+  assert.equal(claimIndexer(process.pid, () => true), true);
   assert.equal(runIndex(Date.now(), 444), null, 'another indexer runs');
-  releaseIndexer(555);
+  releaseIndexer(process.pid);
 });
 
 test('burn reader: transcripts through injected groups, cached per file on disk with the byte offset, quota from the injected samples; a new line is read, not the whole file again', () => {

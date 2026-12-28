@@ -24,6 +24,10 @@ const TERMINAL = new Set(['success', 'manual', 'failed', 'canceled', 'skipped'])
 export interface CiPipe { id: number; status: string; createdAt: number; secs: number | null; wall: boolean }
 export interface CiDay { day: number; passed: number; failed: number; medianSecs: number | null }
 export interface FlakyRow { name: string; retried: number; failed: number; total: number }
+/** A job's median time over its green runs; only jobs that ran `MIN_RUNS` times. */
+export interface SlowJob { name: string; secs: number; runs: number }
+/** Below this many items a median says nothing. */
+export const MIN_RUNS = 3;
 export interface CiProject {
   project: string;
   perDay: CiDay[];
@@ -31,6 +35,10 @@ export interface CiProject {
   failed: number;
   medianSecs: number | null;
   latestSecs: number | null;
+  /** Pipelines that have a duration: what the median is over. */
+  timed: number;
+  /** The slowest jobs, slowest first. */
+  slow: SlowJob[];
   /** Days with at least one counted pipeline. */
   recordedDays: number;
   /** Some durations are wall time. */
@@ -106,7 +114,7 @@ export function mergePipes(s: CiSources): CiPipe[] {
 }
 
 /** Per-day and overall figures of one project's pipelines over the given local days (oldest first). */
-export function dayStats(pipes: CiPipe[], days: number[]): Pick<CiProject, 'perDay' | 'passed' | 'failed' | 'medianSecs' | 'latestSecs' | 'recordedDays' | 'wall'> {
+export function dayStats(pipes: CiPipe[], days: number[]): Pick<CiProject, 'perDay' | 'passed' | 'failed' | 'medianSecs' | 'latestSecs' | 'timed' | 'recordedDays' | 'wall'> {
   const idx = new Map(days.map((d, i) => [dayKey(d), i]));
   const perDay: CiDay[] = days.map((day) => ({ day, passed: 0, failed: 0, medianSecs: null }));
   const secsBy: number[][] = days.map(() => []);
@@ -135,6 +143,7 @@ export function dayStats(pipes: CiPipe[], days: number[]): Pick<CiProject, 'perD
     perDay, passed, failed,
     medianSecs: m === null ? null : m,
     latestSecs: latest ? latest.secs : null,
+    timed: all.length,
     recordedDays: perDay.filter((d) => d.passed + d.failed > 0).length,
     wall,
   };
@@ -189,6 +198,18 @@ export function attemptsOf(h: CiSources['jobHistory'], runs: MasterRun[], from: 
   return out;
 }
 
+/** The jobs that take longest: the median of each one's green runs inside the window, shard groups as one row. */
+export function slowJobs(h: CiSources['jobHistory'], from: number, top = 8): SlowJob[] {
+  const per = new Map<string, number[]>();
+  for (const r of h?.runs ?? []) {
+    if ((r.at != null && r.at < from) || !(r.duration > 0)) continue;
+    const g = groupName(r.name);
+    per.set(g, [...(per.get(g) ?? []), r.duration]);
+  }
+  return [...per].filter(([, secs]) => secs.length >= MIN_RUNS).map(([name, secs]) => ({ name, secs: median(secs)!, runs: secs.length }))
+    .sort((a, b) => b.secs - a.secs || (a.name < b.name ? -1 : 1)).slice(0, top);
+}
+
 /** Pure: everything the view needs from the already-read sources. */
 export function buildCi(projects: string[], sources: Record<string, CiSources>, now: number, days: number): CiData {
   const ds = lastDays(now, days);
@@ -197,7 +218,7 @@ export function buildCi(projects: string[], sources: Record<string, CiSources>, 
     const s = sources[project] ?? { cache: [], beyond: [], runs: [], jobHistory: null };
     const st = dayStats(mergePipes(s), ds);
     const fl = flakyJobs(attemptsOf(s.jobHistory, s.runs, ds[0]));
-    out.push({ project, ...st, flaky: fl.rows, jobRuns: fl.runs, jobSince: fl.since });
+    out.push({ project, ...st, flaky: fl.rows, slow: slowJobs(s.jobHistory, ds[0]), jobRuns: fl.runs, jobSince: fl.since });
   }
   return { daysRecorded: Math.max(0, ...out.map((p) => p.recordedDays)), days: ds, projects: out, wall: out.some((p) => p.wall) };
 }
@@ -277,7 +298,7 @@ function trendBlock(p: CiProject, o: ViewOpts, cw: number): Block {
   const meds = p.perDay.map((d) => d.medianSecs);
   const sd = [...spark(meds)];
   const durRow = sd.map((g, i) => c(meds[i] === null ? GREY : CYAN, g.repeat(cw))).join('');
-  const durTxt = p.medianSecs === null ? 'no duration yet' : 'median ' + fmtSpan(p.medianSecs * 1000) + (p.latestSecs !== null ? ' · latest ' + fmtSpan(p.latestSecs * 1000) : '');
+  const durTxt = p.medianSecs === null ? 'no duration yet' : p.timed < MIN_RUNS ? 'too few timed for a median' : 'median ' + fmtSpan(p.medianSecs * 1000) + (p.latestSecs !== null ? ' · latest ' + fmtSpan(p.latestSecs * 1000) : '');
   const gap = '   ';
   const lines = [
     axis,
@@ -329,7 +350,7 @@ export function ciView(d: CiData, o: ViewOpts): ViewOut {
   for (const p of d.projects) {
     if (lines.length) lines.push('');
     lines.push(heading(p.project, w, c));
-    if (p.recordedDays < 2) {
+    if (p.recordedDays < 1) {
       lines.push(' '.repeat(INDENT) + c(GREY, notEnough(p.recordedDays, 'master pipelines')));
       if (p.flaky.length) lines.push(...flakyBlock(p, o, w).lines);
       continue;

@@ -1,5 +1,5 @@
 /**
- * r in the GitLab tab: the manual retry of a failed job (owner decision 2026-11-27). Only here, only on a job under the detail cursor
+ * r in the GitLab tab, or on Ship in the Patchbay look: the manual retry of a failed job (owner decision 2026-11-27). Only here, only on a job under the detail cursor
  * (stage columns, the tree, the release rail's head jobs), only after a y on the confirm line; the guards and the POST live in
  * src/gitlab/retry.ts. Nothing else produces the 'retry-job' action: not space / the attention queue, not a channel, not a subcommand.
  */
@@ -38,5 +38,10 @@ export function retryKey(ui: UiState, ctx: DashCtx, cursor: string | null): Redu
   }
   const why = retryRefusal(info.target, ui.writeActions);
   if (why) return flash(why);
-  return { ui: { ...ui, flash: null, confirm: { text: retryQuestion(info.target, retryVerdict(info.verdict, null)), action: { t: 'retry-job', target: info.target } } }, action: null };
+  return { ui: { ...ui, flash: null, confirm: retryConfirm(info) }, action: null };
+}
+
+/** The question both looks ask before a retry, with the action a y runs: the only place that builds it. */
+export function retryConfirm(info: { target: RetryTarget; verdict: string }): NonNullable<UiState['confirm']> {
+  return { text: retryQuestion(info.target, retryVerdict(info.verdict, null)), action: { t: 'retry-job', target: info.target } };
 }

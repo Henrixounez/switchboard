@@ -207,9 +207,9 @@ test('ciView: too little data says so instead of drawing empty charts; a project
   assert.match(none.lines.join('\n'), /not enough data yet \(0 days recorded\)/);
   const one = buildCi(['grp/a', 'grp/b'], { 'grp/a': src({ cache: [cp(1, 0, 'success'), cp(2, 0, 'failed')] }) }, NOW, 14);
   const out = ciView(one, opts(120)).lines.map(stripSgr).join('\n');
-  assert.match(out, /grp\/a[\s\S]*not enough data yet for master pipelines \(1 day recorded\)/);
+  assert.match(out, /grp\/a[\s\S]*50% +1\/2 passed/, 'one recorded day is drawn');
   assert.match(out, /grp\/b[\s\S]*\(0 days recorded\)/);
-  assert.doesNotMatch(out, /[▁▂▃▄▅▆▇█]{2}/);
+  assert.doesNotMatch(out.slice(out.indexOf('grp/b')), /[▁▂▃▄▅▆▇█]{2}/);
   assert.equal(one.daysRecorded, 1);
 });
 

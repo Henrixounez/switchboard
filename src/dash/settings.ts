@@ -16,6 +16,8 @@ export interface DashSettings {
   /** 0..1: how much of the state colour is mixed into the tab's own background. */
   tintStrength: number;
   grouping: 'state' | 'project';
+  /** The interface: today's tabs, or Patchbay (src/ui). Changing it takes effect at once, in the same window. */
+  look: 'classic' | 'patchbay';
   /** The tab the dashboard opens on. */
   landingTab: 'agents' | 'board' | 'gitlab' | 'day' | 'insights';
   /** The ACTIONS panel under the list (every action for the selection, clickable). */
@@ -37,6 +39,7 @@ export const DASH_DEFAULTS: DashSettings = {
   tabTint: false,
   tintStrength: 0.18,
   grouping: 'state',
+  look: 'classic',
   landingTab: 'agents',
   actionsPanel: true,
   resumeSection: true,
@@ -52,6 +55,7 @@ export function dashSettings(cfg: Config | (Config & { dashboard?: Partial<DashS
     if (v !== undefined && typeof v === typeof DASH_DEFAULTS[k]) (out as unknown as Record<string, unknown>)[k] = v;
   }
   if (out.grouping !== 'state' && out.grouping !== 'project') out.grouping = 'state';
+  if (out.look !== 'classic' && out.look !== 'patchbay') out.look = 'classic';
   if (!['agents', 'board', 'gitlab', 'day', 'insights'].includes(out.landingTab)) out.landingTab = 'agents';
   return out;
 }

@@ -334,26 +334,9 @@ export function busyCells(iv: Iv[], from: number, to: number, n: number): number
 
 const PALETTE = ['33', '32', '34', '35', '36', '31'];
 
-export function swimlaneView(d: SwimlaneData, o: ViewOpts): ViewOut {
-  const legend = 'lanes: thinking · tools · waiting on you · shipping · sub-agents; shade = share of the cell busy · ↑↓ pick a session';
-  if (!d.sessions.length) return { lines: [' ' + o.c('90', notEnough(d.recorded, 'swimlanes'))], legend, count: 0 };
-  const sel = Math.max(0, Math.min(d.sessions.length - 1, o.sel));
+/** One session over its lifetime: a lane each for thinking, the tools, waiting, shipping and sub-agents, then the counts. */
+export function laneLines(s: SwSession, L: SessionLanes, o: ViewOpts): string[] {
   const lines: string[] = [];
-  // the session list: a window of 8 around the pick
-  const room = Math.max(3, Math.min(8, o.h - 14));
-  const top = Math.max(0, Math.min(sel - Math.floor(room / 2), d.sessions.length - room));
-  lines.push(heading('sessions (' + d.sessions.length + ')', o.w - 1, o.c));
-  const titleW = Math.max(16, Math.min(60, o.w - 52));
-  for (const [i, s] of d.sessions.slice(top, top + room).entries()) {
-    const k = top + i;
-    const on = k === sel;
-    lines.push(' ' + (on ? o.c('36', '▸') : ' ') + ' ' + padW(clipW(s.title, titleW), titleW) + ' ' + o.c('90', dayLabel(s.from) + ' ' + hhmm(s.from) + (s.live ? ' → now' : new Date(s.from).toDateString() === new Date(s.to).toDateString() ? '–' + hhmm(s.to) : ' → ' + dayLabel(s.to) + ' ' + hhmm(s.to))) + '  ' + padW(fmtSpan(s.to - s.from), 6, true) + (s.prompts ? '  ' + o.c('38;5;214', '✋' + s.prompts) : ''));
-  }
-  if (d.sessions.length > room) lines.push(o.c('90', '   ' + (top > 0 ? '↑ ' + top + ' newer  ' : '') + (top + room < d.sessions.length ? '↓ ' + (d.sessions.length - top - room) + ' older' : '')));
-  const s = d.sessions[sel];
-  const L = d.lanes(s.id);
-  lines.push('');
-  if (!L) return { lines, legend, count: d.sessions.length };
   lines.push(heading(clipW(s.title, Math.max(10, o.w - 40)) + ' · ' + hhmm(L.from) + '–' + (s.live ? 'now' : hhmm(L.to)) + ' (' + fmtSpan(L.to - L.from) + (L.trimmedFrom ? ', last burst of a ' + fmtSpan(L.to - L.trimmedFrom) + ' session' : '') + ')', o.w - 1, o.c));
   const labelW = 12;
   const n = Math.max(20, o.w - labelW - 22);
@@ -380,5 +363,29 @@ export function swimlaneView(d: SwimlaneData, o: ViewOpts): ViewOut {
   const avg = L.waiting.length ? total(L.waiting) / L.waiting.length : null;
   lines.push('');
   lines.push(' ' + 'permission prompts ' + o.c('38;5;214', String(L.permission)) + (L.other ? '   other prompts ' + L.other : '') + '   average wait ' + (avg === null ? o.c('90', '–') : o.c('38;5;214', fmtSpan(avg))) + '   sub-agents started ' + o.c('35', String(L.agents.length)));
+  return lines;
+}
+
+export function swimlaneView(d: SwimlaneData, o: ViewOpts): ViewOut {
+  const legend = 'lanes: thinking · tools · waiting on you · shipping · sub-agents; shade = share of the cell busy · ↑↓ pick a session';
+  if (!d.sessions.length) return { lines: [' ' + o.c('90', notEnough(d.recorded, 'swimlanes'))], legend, count: 0 };
+  const sel = Math.max(0, Math.min(d.sessions.length - 1, o.sel));
+  const lines: string[] = [];
+  // the session list: a window of 8 around the pick
+  const room = Math.max(3, Math.min(8, o.h - 14));
+  const top = Math.max(0, Math.min(sel - Math.floor(room / 2), d.sessions.length - room));
+  lines.push(heading('sessions (' + d.sessions.length + ')', o.w - 1, o.c));
+  const titleW = Math.max(16, Math.min(60, o.w - 52));
+  for (const [i, s] of d.sessions.slice(top, top + room).entries()) {
+    const k = top + i;
+    const on = k === sel;
+    lines.push(' ' + (on ? o.c('36', '▸') : ' ') + ' ' + padW(clipW(s.title, titleW), titleW) + ' ' + o.c('90', dayLabel(s.from) + ' ' + hhmm(s.from) + (s.live ? ' → now' : new Date(s.from).toDateString() === new Date(s.to).toDateString() ? '–' + hhmm(s.to) : ' → ' + dayLabel(s.to) + ' ' + hhmm(s.to))) + '  ' + padW(fmtSpan(s.to - s.from), 6, true) + (s.prompts ? '  ' + o.c('38;5;214', '✋' + s.prompts) : ''));
+  }
+  if (d.sessions.length > room) lines.push(o.c('90', '   ' + (top > 0 ? '↑ ' + top + ' newer  ' : '') + (top + room < d.sessions.length ? '↓ ' + (d.sessions.length - top - room) + ' older' : '')));
+  const s = d.sessions[sel];
+  const L = d.lanes(s.id);
+  lines.push('');
+  if (!L) return { lines, legend, count: d.sessions.length };
+  lines.push(...laneLines(s, L, o));
   return { lines, legend, count: d.sessions.length };
 }

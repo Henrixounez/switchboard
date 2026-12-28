@@ -257,6 +257,17 @@ export function addWorkMs(from: number, workMs: number, limit: number, w: WorkSc
 }
 
 /**
+ * The readings of the window open now, oldest first. A session that sat idle reports the limit as it last saw it: an expired window must not
+ * hide the open one, and a late lower reading must not take the figure down, since use never drops inside a window.
+ */
+function openWindow(history: QuotaSnap[], which: 'five' | 'seven', now: number): QuotaSnap[] {
+  const open = history.filter((h) => h[which] && h[which].resetsAt * 1000 > now).sort((a, b) => a.t - b.t);
+  const reset = open.reduce((m, h) => Math.max(m, h[which]!.resetsAt), 0);
+  let top = 0;
+  return open.filter((h) => reset - h[which]!.resetsAt < 120).map((h) => ({ ...h, [which]: { ...h[which]!, pct: (top = Math.max(top, h[which]!.pct)) } }));
+}
+
+/**
  * Projection of a window's usage.
  * 5-hour window: least squares percent-over-time on the CURRENT window's readings (same resets_at) of the last hour; needs two readings
  * at least 3 minutes apart and a rising trend. Wall-clock, since a session in progress is by definition work.
@@ -265,10 +276,9 @@ export function addWorkMs(from: number, workMs: number, limit: number, w: WorkSc
  * hitAt is set only if 100% is reached before resets_at.
  */
 export function project(history: QuotaSnap[], which: 'five' | 'seven', now: number, work: WorkSchedule = DEFAULT_WORK): Projection | null {
-  const pts = history.filter((h) => h[which]).sort((a, b) => a.t - b.t);
+  const pts = openWindow(history, which, now);
   const cur = pts[pts.length - 1]?.[which];
   if (!cur) return null;
-  if (cur.resetsAt * 1000 <= now) return null;
   const base: Projection = { pct: cur.pct, resetsAt: cur.resetsAt, ratePerHour: null, hitAt: null, endPct: null, fullAt: null };
   const done = (): Projection => ({ ...base, hitAt: now, endPct: 100, fullAt: now });
   if (which === 'seven') {
@@ -282,7 +292,7 @@ export function project(history: QuotaSnap[], which: 'five' | 'seven', now: numb
     base.endPct = Math.min(100, cur.pct + rate * (workMsBetween(now, cur.resetsAt * 1000, work) / 3600_000));
     return base;
   }
-  const window = pts.filter((h) => Math.abs((h[which] as { resetsAt: number }).resetsAt - cur.resetsAt) < 120 && h.t >= now - 3600_000);
+  const window = pts.filter((h) => h.t >= now - 3600_000);
   if (window.length < 2) return base;
   const span = window[window.length - 1].t - window[0].t;
   if (span < 180_000) return base;

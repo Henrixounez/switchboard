@@ -79,6 +79,8 @@ const CACHE = 'cost-days';
 let sharedIdx: CostIndex | null = null;
 let memo: { key: string; data: CostData } | null = null;
 let quotaMemo: { key: string; history: QuotaSnap[] } | null = null;
+/** The index that counts a message once, however many transcripts copy it (a resumed session holds the one before it): what a day's total is read with. */
+export const sharedCostIndex = (): CostIndex => (sharedIdx ??= CostIndex.load());
 /** Forget the in-memory state (tests). */
 export function resetCostMemo(): void { sharedIdx = null; memo = null; quotaMemo = null; }
 
@@ -114,6 +116,18 @@ function quotaOf(now: number, deps: CostDeps): { last: QuotaSnap | null; history
   return { last: st ? lastQuota() : null, history: quotaMemo.history };
 }
 
+/**
+ * The readings of the window still open (the latest reset ahead): a session that sat idle reports the limits as it last saw
+ * them, with the reset of a window long over. Five hour use never goes down inside its window, as in the burn report.
+ */
+export function openReadings(snaps: QuotaSnap[], which: 'five' | 'seven', now: number): QuotaSnap[] {
+  let reset = 0;
+  for (const s of snaps) { const r = s[which]?.resetsAt; if (r && r * 1000 > now && r > reset) reset = r; }
+  let top = 0;
+  return snaps.filter((s) => s[which] && Math.abs(s[which]!.resetsAt - reset) < 120).sort((a, b) => a.t - b.t)
+    .map((s) => (which === 'seven' ? s : { ...s, five: { ...s.five!, pct: (top = Math.max(top, s.five!.pct)) } }));
+}
+
 function buildQuota(now: number, q: { last: QuotaSnap | null; history: QuotaSnap[] }): CostQuota | null {
   const last = q.last ?? q.history[q.history.length - 1] ?? null;
   if (!last || (!last.five && !last.seven)) return null;
@@ -124,8 +138,11 @@ function buildQuota(now: number, q: { last: QuotaSnap | null; history: QuotaSnap
     const i = keys.indexOf(dayKey(s.t));
     if (i >= 0) peaks[i] = Math.max(peaks[i] ?? 0, s.seven.pct);
   }
-  const hist = q.history.length ? q.history : [last];
-  return { t: last.t, five: last.five, seven: last.seven, proj: { five: project(hist, 'five', now), seven: project(hist, 'seven', now) }, sevenDays: peaks };
+  const all = [...q.history, last];
+  const five = openReadings(all, 'five', now);
+  const seven = openReadings(all, 'seven', now);
+  // nothing open: the last reading stands, and reads as reset
+  return { t: five.at(-1)?.t ?? last.t, five: five.at(-1)?.five ?? last.five, seven: seven.at(-1)?.seven ?? last.seven, proj: { five: project(five, 'five', now), seven: project(seven, 'seven', now) }, sevenDays: peaks };
 }
 
 export function readCost(d: ReadDeps, deps: CostDeps = {}): CostData {
@@ -149,7 +166,7 @@ function empty(d: ReadDeps, deps: CostDeps): CostData {
 function indexFiles(now: number, deps: CostDeps): { files: Record<string, FileEntry>; pending: number } {
   const t0 = Date.now();
   const budget = deps.budgetMs ?? BUDGET_MS;
-  const idx = deps.index ?? (sharedIdx ??= CostIndex.load());
+  const idx = deps.index ?? sharedCostIndex();
   const gitRoot = deps.gitRoot ?? ((c: string) => readGitFs(c)?.mainRoot ?? null);
   const winStart = addDays(now, -(HORIZON_DAYS - 1));
   const startKey = dayKey(winStart);
@@ -336,7 +353,7 @@ function resetText(win: 'five' | 'seven', resetsAt: number, now: number): string
   return 'resets in ' + fmtSpan(at - now) + ' (' + clock + ')';
 }
 
-function quotaBlock(d: CostData, width: number, now: number, c: C): string[] {
+export function quotaBlock(d: CostData, width: number, now: number, c: C): string[] {
   const out = [heading('Subscription quota', width, c)];
   const q = d.quota;
   if (!q) return [...out, ' ' + c('90', 'no quota reading yet (the statusline records it while a session runs)')];
@@ -380,7 +397,7 @@ export function costView(d: CostData, o: ViewOpts): ViewOut {
   const W = Math.max(20, o.w - 1);
   const legend = legendOf(d, o.w);
   let lines: string[];
-  if (d.daysRecorded < 2) {
+  if (d.daysRecorded < 1) {
     lines = [' ' + c('90', notEnough(d.daysRecorded))];
     if (d.pending > 0) lines.push(' ' + c('90', 'indexing transcripts: ' + d.pending + ' file' + (d.pending === 1 ? '' : 's') + ' left, the figures grow on each refresh'));
     if (d.quota) lines.push('', ...quotaBlock(d, W, o.now, c));

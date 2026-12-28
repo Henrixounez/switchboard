@@ -67,7 +67,7 @@ export function heatmapView(d: HeatmapData, o: ViewOpts): ViewOut {
   const sumWork = d.working.flat().reduce((a, b) => a + b, 0);
   const sumWait = d.waiting.flat().reduce((a, b) => a + b, 0);
   const active = d.days.filter((_, i) => d.working[i].some((v) => v > 0) || d.waiting[i].some((v) => v > 0)).length;
-  if (d.recorded < 2 || (sumWork === 0 && sumWait === 0)) return { lines: [' ' + o.c('90', notEnough(d.recorded, 'a heatmap'))], legend };
+  if (d.recorded < 1 || (sumWork === 0 && sumWait === 0)) return { lines: [' ' + o.c('90', notEnough(d.recorded, 'a heatmap'))], legend };
   const [h0, h1] = hourRange(d);
   const n = h1 - h0 + 1;
   const labelW = 7;

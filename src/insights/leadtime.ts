@@ -8,7 +8,12 @@
  * approvals, merged, releases), merged.json, deployments, and insights/mrs.json (refreshLeadtime: the few notes / pipeline reads
  * GitLab events do not carry, once an hour).
  */
+import { readdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { glabRest } from '../gitlab/glab.ts';
+import { stateDir } from '../paths.ts';
+import type { ForgeCache } from '../project/forge.ts';
+import { readJson } from '../state/store.ts';
 import { readFleetCache, readFleetEvents } from '../gitlab/cache.ts';
 import { foldLinks, linkKey, readLinks, type LinkIndex } from '../gitlab/links.ts';
 import { readBeyond, readMerged, type MergedEntry } from '../gitlab/lot3-cache.ts';
@@ -24,7 +29,9 @@ import type { ReadDeps, RefreshCtx, ViewLink, ViewOpts, ViewOut } from './types.
 export type Ms = 'start' | 'opened' | 'green' | 'review' | 'merged' | 'staging' | 'prod';
 export const MS_ORDER: Ms[] = ['start', 'opened', 'green', 'review', 'merged', 'staging', 'prod'];
 /** A stretch is named by the milestone that ends it. */
-export const SEG_NAME: Record<Exclude<Ms, 'start'>, string> = { opened: 'coding', green: 'CI', review: 'review', merged: 'merge', staging: 'staging', prod: 'prod' };
+export const SEG_NAME: Record<Exclude<Ms, 'start'>, string> = { opened: 'to open', green: 'to green CI', review: 'to review', merged: 'to merge', staging: 'to staging', prod: 'to prod' };
+/** Below this many merge requests a median says nothing. */
+export const MEDIAN_MIN = 3;
 const SEG_GLYPH: Record<Exclude<Ms, 'start'>, { g: string; code: string }> = {
   opened: { g: '░', code: '36' },
   green: { g: '▒', code: '34' },
@@ -51,10 +58,10 @@ export interface LtMr {
   projectUrl?: string | null;
 }
 export interface Rel { at: number; version: string | null; sha: string | null }
-export interface LeadtimeData { mrs: LtMr[]; recorded: number; now: number }
+export interface LeadtimeData { mrs: LtMr[]; recorded: number; now: number; /** Left out: no longer among the open ones, and nobody recorded how they ended. */ unknown?: number }
 
 /** What refreshLeadtime keeps per MR (insights/mrs.json). */
-export interface MrFacts { fetchedAt: number; openedAt: number | null; mergedAt: number | null; firstGreenAt: number | null; reviewAt: number | null; approvedAt: number | null; state: string; complete: boolean }
+export interface MrFacts { fetchedAt: number; openedAt: number | null; mergedAt: number | null; firstGreenAt: number | null; reviewAt: number | null; approvedAt: number | null; state: string; complete: boolean; /** Absent in what was cached before titles were kept. */ title?: string }
 interface MrCache { v: 1; mrs: Record<string, MrFacts> }
 
 export interface Deploy { project: string; env: 'staging' | 'production'; at: number; sha: string | null; version?: string | null }
@@ -72,6 +79,10 @@ export function leadtimeData(i: {
   fleetEvents: FleetEvent[];
   facts: Record<string, MrFacts>;
   deploys: Deploy[];
+  /** When the open merge requests were last read (absent: never). One opened before that and not among them has ended. */
+  fleetAt?: number | null;
+  /** Merge times other caches know, by link key. */
+  ended?: Map<string, number>;
 }): LeadtimeData {
   const since = i.now - i.days * DAY_MS;
   const keys = new Map<string, { project: string; iid: number; title: string }>();
@@ -83,7 +94,7 @@ export function leadtimeData(i: {
     const iid = Number(e.iid), project = typeof e.projectPath === 'string' ? e.projectPath : '';
     if (typeof e.title === 'string' && e.title && project && iid) add(project, iid, e.title);
   }
-  for (const l of i.links.owner.values()) add(l.project, l.iid, '');
+  for (const l of i.links.owner.values()) add(l.project, l.iid, i.facts[l.key]?.title ?? '');
   const evBy = new Map<string, FleetEvent[]>();
   for (const e of i.fleetEvents) if (e.mr) evBy.set(e.mr.toLowerCase(), [...(evBy.get(e.mr.toLowerCase()) ?? []), e]);
   const merged = new Map(Object.values(i.merged).map((m) => [linkKey(m.projectPath, m.iid), m] as const));
@@ -98,6 +109,7 @@ export function leadtimeData(i: {
   const origin = (u: unknown): string | null => { try { return typeof u === 'string' && u ? new URL(u).origin : null; } catch { return null; } };
   const host = [...i.fleet.map((m) => origin(m.webUrl)), ...Object.values(i.merged).map((m) => origin(m.url))].find((h) => h) ?? null;
   const out: LtMr[] = [];
+  let unknown = 0;
   for (const [key, k] of keys) {
     const evs = (evBy.get(key) ?? []).sort((a, b) => a.at - b.at);
     const f = i.facts[key];
@@ -106,9 +118,12 @@ export function leadtimeData(i: {
     const owner = i.links.owner.get(key) ?? null;
     const createdLink = owner && owner.source === 'created' ? owner.at : null;
     const opened = minOf([createdLink, evs.find((e) => e.type === 'mr-opened')?.at ?? null, f?.openedAt ?? null]);
-    const mergedAt = minOf([merged.get(key)?.mergedAt ?? null, ...evs.filter((e) => e.type === 'mr-merged').map((e) => Number(e.mergedAt) || null), f?.mergedAt ?? null]);
+    const mergedAt = minOf([merged.get(key)?.mergedAt ?? null, ...evs.filter((e) => e.type === 'mr-merged').map((e) => Number(e.mergedAt) || null), f?.mergedAt ?? null, i.ended?.get(key) ?? null]);
     if (opened === null && mergedAt === null) continue;
     const base = opened ?? mergedAt!;
+    // still "open" only if GitLab lists it, or it is newer than that list, or it was read on its own since
+    const listed = !i.fleetAt || openKeys.has(key) || base >= i.fleetAt || (f?.state === 'opened' && f.fetchedAt >= i.fleetAt - 2 * 3600_000);
+    if (mergedAt === null && !listed) { if (base >= since) unknown++; continue; }
     const green = minOf([...evs.filter((e) => e.type === 'pipeline-succeeded' && e.at >= base - 60_000).map((e) => e.at), f?.firstGreenAt ?? null].filter((t) => t === null || t >= base));
     const approvedEv = evs.find((e) => e.type === 'approval-changed' && e.approved === true)?.at ?? null;
     const review = minOf([f?.approvedAt ?? null, approvedEv, f?.reviewAt ?? null]);
@@ -136,10 +151,10 @@ export function leadtimeData(i: {
     const last = Math.max(...MS_ORDER.map((m) => at[m] ?? 0));
     if (last < since && !openKeys.has(key)) continue;
     if (last <= 0) continue;
-    out.push({ key, project: k.project, iid: k.iid, title: k.title || merged.get(key)?.title || '', session: owner?.session ?? null, at, rel: { staging: stgRel, prod: prdRel }, url: fleetBy.get(key)?.webUrl || merged.get(key)?.url || (host ? host + '/' + k.project + '/-/merge_requests/' + k.iid : null), projectUrl: host ? host + '/' + k.project : null, open: mergedAt === null, needsReview: fleetBy.get(key)?.approved === false && (fleetBy.get(key)?.approvalsRequired ?? 0) > 0 });
+    out.push({ key, project: k.project, iid: k.iid, title: k.title || merged.get(key)?.title || f?.title || '', session: owner?.session ?? null, at, rel: { staging: stgRel, prod: prdRel }, url: fleetBy.get(key)?.webUrl || merged.get(key)?.url || (host ? host + '/' + k.project + '/-/merge_requests/' + k.iid : null), projectUrl: host ? host + '/' + k.project : null, open: mergedAt === null, needsReview: fleetBy.get(key)?.approved === false && (fleetBy.get(key)?.approvalsRequired ?? 0) > 0 });
   }
   out.sort((a, b) => (b.at.opened ?? b.at.merged ?? 0) - (a.at.opened ?? a.at.merged ?? 0));
-  return { mrs: out, recorded: recordedDays(i.events), now: i.now };
+  return { mrs: out, recorded: recordedDays(i.events), now: i.now, unknown };
 }
 
 const minOf = (xs: Array<number | null>): number | null => {
@@ -177,6 +192,26 @@ export function segmentMedians(mrs: LtMr[], now: number): Array<{ ms: Exclude<Ms
   return (Object.keys(SEG_NAME) as Array<Exclude<Ms, 'start'>>).flatMap((ms) => (by.has(ms) ? [{ ms, median: median(by.get(ms)!)!, n: by.get(ms)!.length }] : []));
 }
 
+/** Start (the session's first event, else the MR's opening) to merge, or to now while open. */
+export const toMerge = (m: LtMr, now: number): number => Math.max(0, (m.at.merged ?? now) - (m.at.start ?? m.at.opened ?? m.at.merged ?? now));
+
+export interface LeadProject {
+  project: string;
+  /** Merged ones, and their median from start to merge (null under MEDIAN_MIN). */
+  merged: number;
+  median: number | null;
+  stages: Array<{ ms: Exclude<Ms, 'start'>; median: number; n: number }>;
+}
+
+/** Per project, the one with the most merged first: what the finding, the drawing and the report's footer all read. */
+export function leadSummary(mrs: LtMr[], now: number): LeadProject[] {
+  return [...new Set(mrs.map((m) => m.project))].map((project) => {
+    const mine = mrs.filter((m) => m.project === project);
+    const spans = mine.filter((m) => m.at.merged !== null && toMerge(m, now) > 0).map((m) => toMerge(m, now));
+    return { project, merged: spans.length, median: spans.length >= MEDIAN_MIN ? median(spans) : null, stages: segmentMedians(mine, now) };
+  }).sort((a, b) => b.merged - a.merged);
+}
+
 /* ---------- reader ---------- */
 
 const safe = <T>(f: () => T, d: T): T => { try { return f(); } catch { return d; } };
@@ -204,14 +239,29 @@ export function readDeploys(): Deploy[] {
   return out;
 }
 
+/** The merge times the per-branch cache recorded (state/forge), by link key. */
+export function readEnded(): Map<string, number> {
+  const out = new Map<string, number>();
+  const dir = join(stateDir(), 'forge');
+  for (const f of safe(() => readdirSync(dir), [])) {
+    const m = readJson<ForgeCache>(join(dir, f))?.merged;
+    const at = /^https?:\/\/[^/]+\/(.+?)\/-\/merge_requests\/(\d+)/.exec(m?.url ?? '');
+    if (at && typeof m?.mergedAt === 'number') out.set(linkKey(at[1], Number(at[2])), m.mergedAt);
+  }
+  return out;
+}
+
 export function readLeadtime(d: ReadDeps): LeadtimeData {
+  const fleet = safe(() => readFleetCache(), null);
   const cache = safe(() => readCache<MrCache>('mrs'), null);
   return leadtimeData({
     now: d.now,
     days: d.days,
     events: readEventsCached(),
     links: d.links,
-    fleet: safe(() => readFleetCache()?.fleet?.mrs ?? [], [] as Mr[]),
+    fleet: fleet?.fleet?.mrs ?? [],
+    fleetAt: fleet?.fleet ? fleet.fetchedAt : null,
+    ended: safe(() => readEnded(), new Map()),
     merged: safe(() => readMerged(), {}),
     fleetEvents: safe(() => readFleetEvents(), []),
     facts: cache && cache.v === 1 ? cache.mrs : {},
@@ -234,6 +284,8 @@ export function linkOf(m: LtMr): ViewLink {
  */
 function pickRow(lines: string[], draw: Array<(on: boolean) => string>, at: number[], order: LtMr[], o: ViewOpts): Pick<ViewOut, 'count' | 'selLine' | 'links'> {
   if (!order.length) return {};
+  // nobody is picked: the rows stand alone
+  if (o.sel < 0) return { count: order.length, links: order.map(linkOf) };
   const sel = Math.max(0, Math.min(order.length - 1, o.sel));
   const m = order[sel];
   lines[at[sel]] = draw[sel](true);
@@ -268,7 +320,7 @@ export function leadtimeFlow(d: LeadtimeData, o: ViewOpts): ViewOut {
   const rows = d.mrs.slice(0, ROWS_MAX);
   const segsOf = new Map(rows.map((m) => [m, segments(m, d.now)] as const));
   const maxTotal = Math.max(1, ...[...segsOf.values()].map(total));
-  const idW = 6;
+  const idW = Math.max(6, ...d.mrs.map((m) => String(m.iid).length + 2));
   const titleW = Math.max(14, Math.min(44, Math.floor(o.w * 0.24)));
   const note = o.w >= 150;
   const durW = note ? Math.min(70, Math.floor(o.w * 0.32)) : 0;
@@ -319,7 +371,7 @@ export function leadtimeFlow(d: LeadtimeData, o: ViewOpts): ViewOut {
 function medianLines(d: LeadtimeData, multi: boolean, o: ViewOpts): string[] {
   const out: string[] = [];
   for (const p of [...new Set(d.mrs.map((m) => m.project))]) {
-    const med = segmentMedians(d.mrs.filter((m) => m.project === p), d.now);
+    const med = segmentMedians(d.mrs.filter((m) => m.project === p), d.now).filter((x) => x.n >= MEDIAN_MIN);
     if (!med.length) continue;
     const who = multi ? o.c('1', shortProject(p)) + '  ' : '';
     out.push(' median  ' + who + med.map((x) => o.c(SEG_GLYPH[x.ms].code, SEG_GLYPH[x.ms].g) + ' ' + SEG_NAME[x.ms] + ' ' + fmtSpan(x.median)).join('   '));
@@ -340,7 +392,7 @@ export function leadtimeCalendar(d: LeadtimeData, o: ViewOpts): ViewOut {
   if (!d.mrs.length) return { lines: [' ' + o.c('90', notEnough(d.recorded, 'a lead-time flow') + ' · no merge request of mine in the last ' + o.days + ' days')], legend };
   // the page scrolls to follow the picked row, so it is not cut to the screen: the newest ROWS_MAX
   const rows = d.mrs.slice(0, ROWS_MAX);
-  const idW = 6;
+  const idW = Math.max(6, ...d.mrs.map((m) => String(m.iid).length + 2));
   const titleW = Math.max(14, Math.min(36, Math.floor(o.w * 0.22)));
   const relW = 11;
   const barW = Math.max(20, o.w - 1 - idW - titleW - 2 - relW - 7 - 1);
@@ -475,20 +527,24 @@ export async function refreshLeadtime(c: RefreshCtx): Promise<number> {
   const cand = new Map<string, { project: string; iid: number; at: number }>();
   for (const l of links.owner.values()) if (l.at >= since) cand.set(l.key, { project: l.project, iid: l.iid, at: l.at });
   for (const m of Object.values(merged)) if ((m.mergedAt ?? m.seenAt) >= since) cand.set(linkKey(m.projectPath, m.iid), { project: m.projectPath, iid: m.iid, at: m.mergedAt ?? m.seenAt });
-  const todo = [...cand.entries()].filter(([k]) => !facts[k]?.complete).sort((a, b) => b[1].at - a[1].at);
+  const todo = [...cand.entries()].filter(([k]) => !facts[k]?.complete || facts[k].title === undefined).sort((a, b) => b[1].at - a[1].at);
   let reads = 0;
   const left = () => c.maxReads - reads;
   const seen = new Set<string>();
   // first, one read for every MR nobody has looked at: its state alone settles the ones that never merged (a closed throwaway draft is not a lead time),
   // and the merge time fixes one the watcher never saw merge; the notes and pipelines (two reads each) come after, newest first
   for (const [key, m] of todo) {
-    if (facts[key] || left() < 1) continue;
+    if (facts[key]?.title !== undefined || left() < 1) continue;
     const mr = await glabRest('projects/' + enc(m.project) + '/merge_requests/' + m.iid, c.glab);
     reads++;
     if (mr.status !== 'ok' || !mr.body || typeof mr.body !== 'object') { if (mr.status === 'auth' || mr.status === 'rate-limited') break; continue; }
     const b = mr.body as Record<string, unknown>;
     const state = String(b.state ?? 'opened');
-    facts[key] = { fetchedAt: c.now, openedAt: ts(b.created_at), mergedAt: ts(b.merged_at), firstGreenAt: null, reviewAt: null, approvedAt: null, state, complete: state === 'closed' };
+    const title = String(b.title ?? '');
+    // cached before titles were kept: the title and the state are all it lacks
+    if (facts[key]?.complete) { facts[key] = { ...facts[key], title }; continue; }
+    const was = facts[key];
+    facts[key] = { firstGreenAt: was?.firstGreenAt ?? null, reviewAt: was?.reviewAt ?? null, approvedAt: was?.approvedAt ?? null, fetchedAt: c.now, openedAt: ts(b.created_at), mergedAt: ts(b.merged_at), state, complete: state === 'closed', title };
     seen.add(key);
   }
   for (const [key, m] of todo) {
@@ -502,7 +558,7 @@ export async function refreshLeadtime(c: RefreshCtx): Promise<number> {
       reads++;
       if (mr.status !== 'ok' || !mr.body || typeof mr.body !== 'object') { if (mr.status === 'auth' || mr.status === 'rate-limited') break; continue; }
       const b = mr.body as Record<string, unknown>;
-      f = { ...(facts[key] ?? { fetchedAt: c.now, openedAt: null, mergedAt: null, firstGreenAt: null, reviewAt: null, approvedAt: null, state: 'opened', complete: false }), fetchedAt: c.now, openedAt: ts(b.created_at), mergedAt: ts(b.merged_at), state: String(b.state ?? 'opened') };
+      f = { ...(facts[key] ?? { fetchedAt: c.now, openedAt: null, mergedAt: null, firstGreenAt: null, reviewAt: null, approvedAt: null, state: 'opened', complete: false }), fetchedAt: c.now, openedAt: ts(b.created_at), mergedAt: ts(b.merged_at), state: String(b.state ?? 'opened'), title: String(b.title ?? '') };
     }
     let notesOk = false;
     let pipesOk = false;
