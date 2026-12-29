@@ -18,6 +18,8 @@ export interface DashSettings {
   grouping: 'state' | 'project';
   /** The interface: today's tabs, or Patchbay (src/ui). Changing it takes effect at once, in the same window. */
   look: 'classic' | 'patchbay';
+  /** Patchbay leaves its ground to the terminal, so a see-through Terminal profile stays see-through. */
+  seeThrough: boolean;
   /** The tab the dashboard opens on. */
   landingTab: 'agents' | 'board' | 'gitlab' | 'day' | 'insights';
   /** The ACTIONS panel under the list (every action for the selection, clickable). */
@@ -40,6 +42,7 @@ export const DASH_DEFAULTS: DashSettings = {
   tintStrength: 0.18,
   grouping: 'state',
   look: 'classic',
+  seeThrough: false,
   landingTab: 'agents',
   actionsPanel: true,
   resumeSection: true,

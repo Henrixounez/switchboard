@@ -1,8 +1,14 @@
 import { clipW, strWidth } from '../dash/text.ts';
 import { INK } from './theme.ts';
 
-/** `true`: 24-bit colour; `16`: the terminal's own palette, for a terminal that does not say it has more. */
-export type Depth = 'true' | '16';
+/** `true`: 24-bit colour; `256`: the fixed xterm palette (Terminal.app before macOS 26); `16`: the terminal's own. */
+export type Depth = 'true' | '256' | '16';
+
+/** What the terminal says it can show. */
+export function depthOf(env: { COLORTERM?: string; TERM?: string }): Depth {
+  if (/truecolor|24bit/i.test(env.COLORTERM ?? '')) return 'true';
+  return /256color/i.test(env.TERM ?? '') ? '256' : '16';
+}
 
 interface Cell { c: string; f: string; b: string; bold: boolean }
 
@@ -25,12 +31,31 @@ function nearest16(hex: string): number {
   return best;
 }
 
-function sgr(cell: Cell, depth: Depth): string {
+const CUBE = [0, 95, 135, 175, 215, 255];
+
+/** The nearest of the colour cube (16 to 231) and the grey ramp (232 to 255); 0 to 15 change with the terminal's theme. */
+function nearest256(hex: string): number {
+  const p = rgbOf(hex);
+  const off = (q: number[]): number => q.reduce((sum, x, i) => sum + (p[i] - x) ** 2, 0);
+  const at = p.map((x) => CUBE.reduce((best, v, i) => (Math.abs(x - v) < Math.abs(x - CUBE[best]) ? i : best), 0));
+  const step = Math.max(0, Math.min(23, Math.round(((p[0] + p[1] + p[2]) / 3 - 8) / 10)));
+  const grey = 8 + 10 * step;
+  return off([grey, grey, grey]) < off(at.map((i) => CUBE[i])) ? 232 + step : 16 + 36 * at[0] + 6 * at[1] + at[2];
+}
+
+/** `through`: the ground is not painted, so the terminal's own background (and its opacity) shows. */
+function sgr(cell: Cell, depth: Depth, through: boolean): string {
   const head = '\x1b[0' + (cell.bold ? ';1' : '');
-  if (depth === 'true') return head + ';38;2;' + rgbOf(cell.f).join(';') + ';48;2;' + rgbOf(cell.b).join(';') + 'm';
+  const code = colours(cell, depth);
+  return head + ';' + code[0] + (through && cell.b === INK.bg ? '' : ';' + code[1]) + 'm';
+}
+
+function colours(cell: Cell, depth: Depth): [string, string] {
+  if (depth === 'true') return ['38;2;' + rgbOf(cell.f).join(';'), '48;2;' + rgbOf(cell.b).join(';')];
+  if (depth === '256') return ['38;5;' + nearest256(cell.f), '48;5;' + nearest256(cell.b)];
   const f = nearest16(cell.f);
   const b = nearest16(cell.b);
-  return head + ';' + (f < 8 ? 30 + f : 82 + f) + ';' + (b < 8 ? 40 + b : 92 + b) + 'm';
+  return [String(f < 8 ? 30 + f : 82 + f), String(b < 8 ? 40 + b : 92 + b)];
 }
 
 /** Pixel digits for the one big number of a screen: 3 by 5, doubled sideways, two pixel rows per line. */
@@ -156,13 +181,13 @@ export class Canvas {
   }
 
   /** One string per line, ready for diffFrame. */
-  lines(depth: Depth = 'true'): string[] {
+  lines(depth: Depth = 'true', through = false): string[] {
     return this.cells.map((row) => {
       let out = '';
       let last: Cell | null = null;
       for (const c of row) {
         if (c.c === '') continue;
-        if (!last || last.f !== c.f || last.b !== c.b || last.bold !== c.bold) out += sgr(c, depth);
+        if (!last || last.f !== c.f || last.b !== c.b || last.bold !== c.bold) out += sgr(c, depth, through);
         out += c.c;
         last = c;
       }

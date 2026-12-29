@@ -270,12 +270,12 @@ export function shellMouse(views: Views, models: Record<ViewId, unknown>, st: Sh
 
 /* ---------- drawing ---------- */
 
-export function shellDraw(views: Views, models: Record<ViewId, unknown>, st0: ShellState, bar: Bar, env: Env, w: number, h: number, depth: Depth = 'true'): Frame {
+export function shellDraw(views: Views, models: Record<ViewId, unknown>, st0: ShellState, bar: Bar, env: Env, w: number, h: number, depth: Depth = 'true', through = false): Frame {
   const cv = new Canvas(w, h);
   if (w < MIN_COLS || h < MIN_ROWS) {
     cv.text(1, 1, 'Make this window larger', INK.ink, { bold: true, max: w - 2 });
     cv.text(1, 2, 'at least ' + MIN_COLS + ' by ' + MIN_ROWS + ', it is ' + w + ' by ' + h, INK.mut, { max: w - 2 });
-    return { lines: cv.lines(depth), st: st0, hits: [] };
+    return { lines: cv.lines(depth, through), st: st0, hits: [] };
   }
   const hits: Hit[] = [];
   topBar(cv, st0.view, views, bar, hits);
@@ -286,7 +286,7 @@ export function shellDraw(views: Views, models: Record<ViewId, unknown>, st0: Sh
   const was = st.trail[st.trail.length - 1];
   bottomLine(cv, was && was.view !== st.view ? [...d.hints, ['⌫', 'back to ' + views[was.view].title] as [string, string]] : d.hints, bar, st.digits, hits);
   if (st.over) st = { ...st, over: drawOverlay(cv, st.over, views, st, models, env, hits) };
-  return { lines: cv.lines(depth), st, hits };
+  return { lines: cv.lines(depth, through), st, hits };
 }
 
 function topBar(cv: Canvas, view: ViewId, views: Views, bar: Bar, hits: Hit[]): void {

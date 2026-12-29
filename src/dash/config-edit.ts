@@ -45,6 +45,7 @@ export const SETTINGS: SettingDef[] = [
   def('dashboard.contextRedTokens', 'int', DASH_DEFAULTS.contextRedTokens, 'context size where a row turns red', { min: 1000, max: 10_000_000 }),
   def('dashboard.coldCacheMinutes', 'number', DASH_DEFAULTS.coldCacheMinutes, 'idle minutes after which the prompt cache counts as cold', { min: 0.5, max: 1440, note: 'only used when the real cache lifetime is unknown (dashboard.coldCacheUseTtl)' }),
   def('dashboard.look', 'enum', DASH_DEFAULTS.look, 'the interface: classic, or patchbay (the new one)', { options: ['classic', 'patchbay'] }),
+  def('dashboard.seeThrough', 'bool', DASH_DEFAULTS.seeThrough, 'patchbay: do not paint its background, so the Terminal profile shows (its colour and opacity)', { note: 'raised panels stay solid; for the dark green, give the profile the background colour #10211D' }),
   def('dashboard.landingTab', 'enum', DASH_DEFAULTS.landingTab, 'the tab the dashboard opens on', { options: ['agents', 'board', 'gitlab', 'day', 'insights'] }),
   def('dashboard.shippingState', 'bool', DASH_DEFAULTS.shippingState, 'a ⇡ SHIPPING group for done sessions whose MR is still in CI, review, on the train or on master', { note: 'also recorded to ships.jsonl for the Day timeline (▞) and the recap; off = such sessions stay under DONE' }),
   def('dashboard.actionsPanel', 'bool', DASH_DEFAULTS.actionsPanel, 'the ACTIONS panel under the list: every action for the selection, clickable'),

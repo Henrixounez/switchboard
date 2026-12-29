@@ -63,6 +63,8 @@ export class Patchbay {
   private src: Source | null = null;
   private reads: Reads;
   private depth: Depth;
+  /** dashboard.seeThrough */
+  seeThrough = false;
 
   constructor(reads: Reads, depth: Depth) {
     this.reads = reads;
@@ -114,7 +116,7 @@ export class Patchbay {
 
   draw(now: number, cols: number, rows: number, toast: Toast | null | undefined): string[] {
     this.wanted = null;
-    const f = shellDraw(PATCHBAY, this.modelsNow(now), this.st, this.bar(now, toast), this.env(), cols, rows, this.depth);
+    const f = shellDraw(PATCHBAY, this.modelsNow(now), this.st, this.bar(now, toast), this.env(), cols, rows, this.depth, this.seeThrough);
     this.st = f.st;
     this.hits = f.hits;
     return f.lines;

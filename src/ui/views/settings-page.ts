@@ -24,7 +24,7 @@ export const LABELS: Record<string, string> = {
   autoName: 'Name unnamed lines', autoNameHaiku: 'Let Haiku name lines on master',
   'dashboard.grouping': 'Group lines by', 'dashboard.tabTint': 'Tint Terminal tabs by state', 'dashboard.refreshMs': 'Refresh every (ms)',
   'dashboard.contextWarnTokens': 'Context warning (tokens)', 'dashboard.contextRedTokens': 'Context red (tokens)',
-  'dashboard.coldCacheMinutes': 'Cache cold after (minutes)', 'dashboard.look': 'Look of the dashboard', 'dashboard.landingTab': 'Open on tab (classic)', 'dashboard.shippingState': 'Show shipping lines',
+  'dashboard.coldCacheMinutes': 'Cache cold after (minutes)', 'dashboard.look': 'Look of the dashboard', 'dashboard.seeThrough': 'See-through background', 'dashboard.landingTab': 'Open on tab (classic)', 'dashboard.shippingState': 'Show shipping lines',
   'dashboard.actionsPanel': 'Actions panel (classic)', 'dashboard.celebrate': 'Celebrate a merge',
   'phases.enabled': 'Phase emoji', 'phases.parkedHours': 'Parked after (hours)',
   'gitlab.todos': 'GitLab todos shown', 'gitlab.snoozeMinutes': 'Snooze length (minutes)', 'gitlab.writeActions': 'GitLab changes from here',

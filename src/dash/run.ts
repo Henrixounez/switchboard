@@ -104,6 +104,7 @@ import { planIsEmpty, planTeardown, runTeardown, summarizeSteps, type TeardownPl
 import { spawnSync } from 'node:child_process';
 import { Inflight, lockOf } from './inflight.ts';
 import { Patchbay, type Keyed } from '../ui/runner.ts';
+import { depthOf } from '../ui/canvas.ts';
 import { gitlabEnabled } from '../gitlab/poller.ts';
 import { runAction } from '../project/actions.ts';
 import { channelFor, channelProven, readChannels, type ChannelInfo } from '../channel/state.ts';
@@ -760,7 +761,8 @@ export async function runDashboard(rawAdapter: TerminalAdapter, io: DashIo = { s
       timeline: () => readTimeline({ now: Date.now(), seq: col.seq, sessions: col.sessions, links: col.links }),
       insights: insightsOf,
       log: (jobId) => logReader.data(jobId),
-    }, /truecolor|24bit/i.test(process.env.COLORTERM ?? '') ? 'true' : '16');
+    }, depthOf(process.env));
+    if (patchbay) patchbay.seeThrough = dashSettings(col.cfg).seeThrough;
     ui = { ...initialUi(ui.group), known: ui.known, tab: ui.tab };
     prev = null;
   }
@@ -1143,6 +1145,7 @@ export async function runDashboard(rawAdapter: TerminalAdapter, io: DashIo = { s
         if (d.id === 'dashboard.refreshMs') startLoop();
         if (d.id === 'dashboard.grouping') ui = { ...ui, group: set.grouping };
         if (d.id === 'dashboard.look') setLook(set.look);
+        if (d.id === 'dashboard.seeThrough' && patchbay) patchbay.seeThrough = set.seeThrough;
         col.known = knownProjects(col.cfg, col.sessions.map((s) => s.cwd));
         col.defs = settingDefs(col.known);
         const name = d.label ?? d.id;

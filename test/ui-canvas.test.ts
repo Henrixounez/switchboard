@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Canvas } from '../src/ui/canvas.ts';
+import { Canvas, depthOf } from '../src/ui/canvas.ts';
 import { CORD, INK, cordOf } from '../src/ui/theme.ts';
 import { visibleWidth } from '../src/dash/text.ts';
 
@@ -47,4 +47,28 @@ test('canvas: a line with colour codes keeps its text and takes the palette', ()
 test('theme: a session keeps its colour, and none looks like a failure', () => {
   assert.equal(cordOf(1), cordOf(7));
   for (let n = 0; n < 20; n++) assert.notEqual(cordOf(n), CORD.red);
+});
+
+test('canvas: a terminal with 256 colours gets the fixed palette, and the three surfaces stay apart', () => {
+  assert.equal(depthOf({ COLORTERM: 'truecolor', TERM: 'xterm-256color' }), 'true');
+  assert.equal(depthOf({ TERM: 'xterm-256color' }), '256');
+  assert.equal(depthOf({ TERM: 'xterm' }), '16');
+  const code = (bg: string, fg: string): string => {
+    const c = new Canvas(1, 1, bg);
+    c.text(0, 0, 'x', fg);
+    return c.lines('256')[0];
+  };
+  assert.ok(code(INK.bg, CORD.sun).includes('38;5;221;48;5;234m'));
+  assert.ok(code(INK.up, CORD.coral).includes('38;5;209;48;5;235m'));
+  assert.ok(code(INK.hi, CORD.lime).includes('38;5;149;48;5;237m'));
+});
+
+test('canvas: see-through leaves the ground to the terminal and still paints the raised surfaces', () => {
+  const c = new Canvas(2, 1);
+  c.text(1, 0, 'x', INK.ink, { bg: INK.up });
+  for (const depth of ['true', '256', '16'] as const) {
+    const [ground, raised] = c.lines(depth, true)[0].split('\x1b[0;').slice(1);
+    assert.ok(!/;(48;|4[0-7]m|10[0-7]m)/.test(ground), depth + ' ' + ground);
+    assert.ok(/;(48;|4[0-7]m|10[0-7]m)/.test(raised), depth + ' ' + raised);
+  }
 });
