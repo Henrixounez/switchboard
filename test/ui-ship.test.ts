@@ -16,7 +16,7 @@ import { ciView } from '../src/gitlab/session.ts';
 import type { Job, Mr, Pipeline, Stage, TestReport, TrainCarInfo } from '../src/gitlab/types.ts';
 import { cordOf } from '../src/ui/theme.ts';
 import type { Act, Source } from '../src/ui/view.ts';
-import { runWindow, ticks } from '../src/ui/views/mr.ts';
+import { runWindow, stageKey, ticks } from '../src/ui/views/mr.ts';
 import { fitJob, ship, type ShipModel, type ShipState } from '../src/ui/views/ship.ts';
 
 const NOW = 1_795_776_400_000;
@@ -145,7 +145,7 @@ const m0 = () => ship.model(source());
 test('ship: the list says it all in a row each; moving down it changes the detail beside it, nothing to open', () => {
   const m = m0();
   const first = run(m, []);
-  for (const s of ['till-app ─', 'master', '!226', '!228', 'end to end failed', 'staging waits for you', 'web-shop ─', 'train', '3 cars', 'Reviews asked of you', 'Jobs on master', 'Known flaky test past its deadline']) assert.ok(first.text.includes(s), s + '\n' + first.text);
+  for (const s of ['till-app ─', 'master', '!226', '!228', 'end to end failed', 'staging     ‖ waits for you', 'production 2 behind staging', 'web-shop ─', 'train', '3 cars', 'Reviews asked of you', 'Jobs on master', 'Known flaky test past its deadline']) assert.ok(first.text.includes(s), s + '\n' + first.text);
   assert.equal(first.state.sel, m.mrs[0].key);
   const beside = (text: string) => text.split('\n').map((l) => l.slice(l.indexOf('│') + 1)).join('\n');
   const pipeline = beside(first.text);
@@ -191,7 +191,7 @@ test('ship: a release row stands for its pipeline: y copies the gate, its detail
   const act = ship.key(m, s, k('y'))!.act;
   assert.ok(act?.t === 'do' && act.action.t === 'copy' && /\/play$/.test(act.action.text));
   const text = run(m, [], [140, 60], s).text;
-  for (const x of ['production', 'v1.114', 'staging', 'v1.115', 'behind master', 'Closing titles', 'on staging v1.115']) assert.ok(text.includes(x), x + '\n' + text);
+  for (const x of ['Production', 'v1.114', 'Staging', 'v1.115', '2 behind', 'Closing titles', 'on staging v1.115']) assert.ok(text.includes(x), x + '\n' + text);
 });
 
 test('ship: long job names are cut in the middle, so matrix jobs stay apart', () => {
@@ -418,7 +418,7 @@ test('ship: a failed job on a rail offers the retry, after a question', () => {
   till.master!.status = 'failed';
   till.lane.master.pipelineStatus = 'failed';
   const m = ship.model(src);
-  assert.match(run(m, []).text, /checks failed on master/);
+  assert.match(run(m, []).text, /staging +✗ 1 job failed/);
   const act = press(m, 'j:' + TILL + ':unit', 'r');
   assert.ok(act?.t === 'confirm' && act.action.t === 'retry-job' && act.action.target.name === 'unit', JSON.stringify(act));
   const log = run(m, [k('v')], [140, 38], at(m, 'j:' + TILL + ':unit')).state.open;
@@ -477,8 +477,11 @@ function longPipeline() {
 test('ship: a pipeline spread over days keeps its bars apart, its ticks apart and says the outliers in words', () => {
   const m = longPipeline();
   for (const size of [[100, 30], [140, 38], [200, 55]] as Array<[number, number]>) {
-    const text = run(m, [], size, ship.open(m, ship.init(), 'master:' + TILL)).text;
-    const rows = text.split('\n');
+    // the bars of each job, with the finished stages opened
+    const from = ship.open(m, ship.init(), 'master:' + TILL);
+    const text = run(m, [], size, { ...from, open: { ...from.open!, toggled: m.details['master:' + TILL].blocks.map(stageKey) } }).text;
+    // a wide window has the log beside the jobs: only the jobs are read
+    const rows = text.split('\n').map((l) => l.split('│')[0].trimEnd());
     const axis = rows.find((r) => /\bJobs +0 /.test(r))!;
     const labels = axis.slice(axis.lastIndexOf('Jobs') + 4).trim().split(/ {2,}/);
     assert.equal(labels.pop(), 'minutes', axis);
@@ -618,4 +621,94 @@ test('ship: each project has its block, its release first, then its merge reques
   assert.ok(at(/^ +till-app ─/) < at(/!224/) && at(/!228/) < at(/^ +web-shop ─/) && at(/^ +web-shop ─/) < at(/!880/), wide.join('\n'));
   assert.match(wide[at(/!224/)], /build ✓ +test ✓ +end to end ✓/);
   assert.match(run(m, [], [100, 30]).text, /✓ 3\/3/, 'no room for names: how many stages passed');
+});
+
+/** The till released: its tag pipeline is deploying, the branch's own has finished. */
+function releasing(running: Job['status'] = 'running') {
+  const src = source();
+  const till = src.gl!.lanes![TILL];
+  till.master!.status = 'success';
+  till.lane.master.pipelineStatus = 'success';
+  till.master!.jobs = [job('unit', 'test', 'success'), job('types', 'test', 'success'), job('api', 'deploy', 'success'), job('web', 'deploy', 'success')];
+  till.tag = { ...till.master!, id: 6000, ref: 'v1.115', status: 'running', jobs: [job('package:api', 'package', 'success'), job('package:web', 'package', 'success'), job('deploy:api', 'deploy', running), job('deploy:web', 'deploy', 'created')] };
+  return src;
+}
+const column = (text: string) => text.split('\n').map((l) => l.slice(l.indexOf('│') + 1)).join('\n');
+
+test('ship: a release reads as staging then production, each with its stages, what runs and its commits', () => {
+  const m = ship.model(releasing());
+  const text = column(run(m, [], [200, 55], at(m, 'rail:' + TILL)).text);
+  const order = [/Staging +v1\.115/, /✓ test +✓ deploy/, /not on staging yet/, /Receipt logo size/, /Production +v1\.114/, /✓ package +◐ deploy 0\/2/, /◐ +deploy:api/, /on staging, not in production/, /Stop reporting resize noise/, /\n +in production/, /Tax rounding notes/];
+  const found = order.map((r) => text.search(r));
+  assert.ok(found.every((x, i) => x >= 0 && (i === 0 || x > found[i - 1])), found.join(' ') + '\n' + text);
+  // → on production's line opens the pipeline on what is running there
+  const open = run(m, [{ t: 'right' }], [200, 55], at(m, 'p:' + TILL + ':production'));
+  assert.equal(open.state.open?.job, 'job:deploy:api@6000');
+});
+
+test('ship: a finished stage is one line until opened, and never folds the job under the cursor', () => {
+  const m = ship.model(releasing());
+  const from = run(m, [{ t: 'right' }], [200, 55], at(m, 'p:' + TILL + ':production')).state;
+  const text = (st: ShipState, of: ShipModel = m) => ship.draw(of, st, 200, 55).cv.plain().join('\n');
+  assert.match(text(from), /staging and checks, master[^]*✓ 2 jobs[^]*production, v1\.115[^]*deploy:api/);
+  assert.ok(!/ unit | package:web /.test(text(from)), text(from));
+  const first = { ...from, open: { ...from.open!, job: stageKey(m.details['master:' + TILL].blocks[0]) } };
+  const opened = ship.key(m, first, { t: 'enter' })!.state;
+  assert.match(text(opened), / unit /);
+  assert.ok(!/ unit /.test(text(ship.key(m, opened, { t: 'enter' })!.state)));
+  // the deploy it was watching finishes: it stays on screen, under the cursor
+  const later = releasing('success');
+  later.gl!.lanes![TILL].tag!.jobs![3].status = 'success';
+  const after = ship.model(later);
+  const drawn = ship.draw(after, from, 200, 55);
+  assert.equal(drawn.state.open?.job, 'job:deploy:api@6000');
+  assert.match(drawn.cv.plain().join('\n'), / deploy:api /);
+});
+
+test('ship: the log keeps its place whether the job has one or not, beside the jobs when the window is wide', () => {
+  const m: ShipModel = { ...ship.model(releasing()), log: () => ({ lines: ['only line of the log'], totalBytes: 1, truncated: false, fetchedAt: NOW, error: null, loading: false }) };
+  for (const size of [[140, 38], [200, 55]] as Array<[number, number]>) {
+    const on = run(m, [{ t: 'right' }], size, at(m, 'p:' + TILL + ':production')).state;
+    const place = (job: string) => ship.draw(m, { ...on, open: { ...on.open!, job } }, ...size).hits.find((h) => h.id === 'log');
+    const [running, waiting] = [place('job:deploy:api@6000'), place('job:deploy:web@6000')];
+    assert.deepEqual(waiting, running, size.join('x'));
+    assert.equal(running!.x > 0, size[0] >= 170);
+  }
+});
+
+test('ship: a production gate on the branch pipeline waits under production, whatever its name', () => {
+  // the web-shop gates production by hand on master, like a project whose job is called "release"
+  RELEASE_PROFILES[WEB] = { staging: { kind: 'deployments', environment: 'staging' }, production: { kind: 'deployments', environment: 'prod' }, defaultBranch: 'master', productionGate: 'release', productionGateOn: 'master', candidate: 'staging' };
+  try {
+    const src = source();
+    const web = src.gl!.lanes![WEB];
+    web.master!.status = 'success';
+    web.lane.master.pipelineStatus = 'success';
+    web.master!.jobs = [job('unit', 'test', 'success'), job('release', 'release', 'manual')];
+    web.lane.notOnStaging = [];
+    web.lane.candidate = { tag: null, sha: sha(3), notOnProduction: web.rail!.slice(2, 4), known: true, gate: null };
+    const m = ship.model(src);
+    const rail = m.rails.find((r) => r.project === WEB)!;
+    assert.equal(rail.say, 'production waits for you');
+    assert.deepEqual(rail.tracks.map((t) => t.state.text), ['✓ up to date', '‖ waits for you, 2 behind']);
+    assert.ok(m.items['g:' + WEB + ':production'].copy && !m.items['g:' + WEB + ':staging']);
+  } finally {
+    delete RELEASE_PROFILES[WEB];
+  }
+});
+
+test('ship: production behind staging with no release tag yet is not called up to date', () => {
+  const m = ship.model(source());
+  const till = m.rails.find((r) => r.project === TILL)!;
+  assert.equal(till.tracks[1].state.text, '2 behind staging');
+});
+
+test('ship: a stage that finishes under the cursor keeps its shard line', () => {
+  const src = releasing();
+  const till = src.gl!.lanes![TILL];
+  till.tag!.jobs = [job('package', 'package', 'success'), job('e2e 1/2', 'deploy', 'running'), job('e2e 2/2', 'deploy', 'success')];
+  const from = run(ship.model(src), [{ t: 'right' }], [200, 55], at(ship.model(src), 'p:' + TILL + ':production')).state;
+  const on = { ...from, open: { ...from.open!, job: 'shard:e2e@6000' } };
+  till.tag!.jobs[1].status = 'success';
+  assert.equal(ship.draw(ship.model(src), on, 200, 55).state.open?.job, 'shard:e2e@6000');
 });

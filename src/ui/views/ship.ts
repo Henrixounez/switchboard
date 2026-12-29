@@ -7,8 +7,9 @@ import { visibleWidth } from '../../dash/text.ts';
 import { pipelineAge, sortMrs, type GlMr, type GlTabData } from '../../dash/gltab.ts';
 import { gridColumns, gridRows } from '../../dash/jobgrid.ts';
 import type { Key } from '../../dash/keys.ts';
-import { chainEta, laneRows, type LaneView } from '../../dash/lane.ts';
+import { chainEta, type LaneView } from '../../dash/lane.ts';
 import { readyToBoard, trainViewOf } from '../../dash/trainview.ts';
+import { releaseProfile } from '../../gitlab/release.ts';
 import { readableTitle } from '../../gitlab/release-read.ts';
 import { isBotAuthor } from '../../gitlab/rules.ts';
 import { fmtDuration, isActive, median, blockerText } from '../../gitlab/session.ts';
@@ -21,7 +22,7 @@ import type { Act, Command, Drawn, Hit, Source, Step, View } from '../view.ts';
 import {
   carId, clean, clock, colorOf, cursorOf, detailHints, detailKey, details, drawDetail, fitTitle, flash, glyphOf, jumpAct, lines, mrCommands, mrInfo,
   openDetail, ownerColor, pinAct, plain, retryAct, sameProject, searchLog, shortName, toggleLog, urlAct, writeAct,
-  jobsOfRows, type Detail, type DetailState, type MrInfo, type Owner, type Retry,
+  isBroken, isGate, isRunning, jobsOfRows, masterDetail, stageKey, stageState, type Detail, type DetailState, type JobItem, type MrInfo, type Owner, type Retry, type StageBlock,
 } from './mr.ts';
 
 /** `MIN` runs before "time left" is said, as everywhere else. */
@@ -43,9 +44,16 @@ interface Item {
   retry?: Retry;
 }
 
+interface Cell { text: string; color: string }
+/** Staging or production: where it stands and what it is doing. */
+interface Track { name: 'staging' | 'production'; at: string; state: Cell }
 interface RailLine {
-  key: string;
-  kind: 'gate' | 'commit' | 'job' | 'master';
+  /** Null: only read. */
+  key: string | null;
+  kind: 'track' | 'steps' | 'label' | 'gate' | 'commit' | 'job' | 'master';
+  track?: Track;
+  /** The stages of a pipeline, in its order. */
+  steps?: Cell[];
   status: CiStatus | null;
   id: string;
   title: string;
@@ -53,10 +61,9 @@ interface RailLine {
   mark: 'staging' | 'production' | 'both' | null;
   markText: string;
 }
-interface Rail { project: string; say: string; color: string; lines: RailLine[]; foot: string[]; /** Merges staging does not have yet; null: not known. */ ahead: number | null; staging: string; production: string }
+interface Rail { project: string; say: string; color: string; lines: RailLine[]; foot: string[]; /** Empty for a project without a release profile. */ tracks: Track[] }
 interface Car { key: string; iid: number; title: string; owner: string; fill: string; lands: string; share: number | null; warn: string | null; behind: number }
 interface Train { project: string; cars: Car[]; idle: string; jam: { key: string | null; text: string } | null; ready: string }
-interface Cell { text: string; color: string }
 interface MrRow {
   key: string;
   project: string;
@@ -161,45 +168,96 @@ function gateWords(v: LaneView | undefined, line: GlTabData['lines'][number] | u
   return lime('checks passed');
 }
 
+const line = (kind: RailLine['kind'], o: Partial<RailLine> = {}): RailLine => ({ key: null, kind, status: null, id: '', title: '', age: '', mark: null, markText: '', ...o });
+
+/** A stage in a few characters: its mark, its name, and how far it got. */
+function step(b: StageBlock): Cell {
+  const { status, done, total } = stageState(jobsOfRows([b]));
+  const name = b.name.slice(b.name.indexOf(' · ') < 0 ? 0 : b.name.indexOf(' · ') + 3);
+  const tail = status === 'running' ? ' ' + done + '/' + total : status === 'created' ? ' ' + total : '';
+  return { text: glyphOf(status) + ' ' + name + tail, color: status === 'success' || status === 'created' || status === 'skipped' ? INK.mut : colorOf(status) };
+}
+
+/** Jobs listed under a track before the rest is counted. */
+const NOW_MAX = 6;
+/** Commits of what production already runs. */
+const LIVE = 3;
+
 function laneRail(project: string, v: LaneView, d: GlTabData, now: number, items: Record<string, Item>): Rail {
   const L = v.lane;
   const out: RailLine[] = [];
   const foot: string[] = [];
   const waiting = new Set<'staging' | 'production'>();
   const item = (key: string, it: Partial<Item> & { label: string }) => { items[key] = { key, project, url: null, open: 'master:' + project, owner: null, mr: null, ...it }; return key; };
-  const rows = laneRows(v, now);
-  for (const r of rows) {
-    if (!r.key?.startsWith('gate:') || !r.copy || !r.job) continue;
-    const side = r.key === 'gate:staging' ? 'staging' : 'production';
-    // a gate with nothing behind it is not waiting for anyone
-    if (side === 'staging' ? L.notOnStagingKnown && !L.notOnStaging.length : L.candidate?.known && !L.candidate.notOnProduction.length) continue;
-    waiting.add(side);
-    const key = item('g:' + project + ':' + side, { label: r.job.name, url: r.url ?? null, copy: r.copy, job: 'job:' + r.job.name });
-    out.push({ key, kind: 'gate', status: 'manual', id: '', title: r.job.name + ' waits for you, y copies the play command', age: '', mark: null, markText: '' });
-  }
+  const dt = masterDetail(project, d, now);
 
   const rail = v.rail ?? [];
   const at = (sha: string | null) => (sha ? rail.findIndex((c) => c.sha === sha) : -1);
   const sIdx = at(L.staging.sha);
   const pIdx = at(L.production.sha);
-  const shown = Math.min(rail.length, Math.max(7, sIdx + 1, pIdx + 1));
   const version = (p: { sha: string | null; tag?: string }) => p.tag ?? (p.sha ? sha8(p.sha) : '');
-  const failed = rows.filter((r) => r.job && r.tone === 'bad' && !r.key?.startsWith('gate:'));
-  const failedLines = () => {
-    const seen = new Set<string>();
-    for (const r of failed) {
-      const name = r.job!.name;
-      if (seen.has(name)) continue;
-      seen.add(name);
-      if (seen.size > 4) continue;
-      const tagged = r.key!.endsWith('@chain-tag') && v.tag ? '@' + v.tag.id : '';
-      const key = item('j:' + project + ':' + name, { label: 'job ' + name, url: r.url ?? null, job: 'job:' + name + tagged, ...(r.retry ? { retry: r.retry } : {}) });
-      out.push({ key, kind: 'job', status: 'failed', id: '', title: name + ' failed', age: '', mark: null, markText: '' });
-    }
-    if (seen.size > 4) foot.push((seen.size - 4) + ' more failed jobs, → shows them all');
+  const [sv, pv] = [version(L.staging), version(L.production)];
+  // a gate with nothing behind it is not waiting for anyone
+  const open = {
+    staging: !(L.notOnStagingKnown && !L.notOnStaging.length),
+    production: !!L.candidate && !(L.candidate.known && !L.candidate.notOnProduction.length),
   };
 
-  for (let i = 0; i < shown; i++) {
+  // which job gates which side is the profile's to say: a production gate may sit on the branch's own pipeline
+  const profile = releaseProfile(project);
+  const gatesOf = (side: 'staging' | 'production'): JobItem[] => {
+    const name = side === 'staging' ? profile?.stagingGate : profile?.productionGate;
+    const onTag = side === 'production' && profile?.productionGateOn === 'tag';
+    return open[side] ? jobsOfRows(dt.blocks.filter((b) => !!b.pipe === onTag)).filter((j) => j.name === name && isGate(j)) : [];
+  };
+  // production can trail staging before any release tag names what would ship
+  const trails = L.staging.sha === L.production.sha ? 0 : sIdx >= 0 && pIdx > sIdx ? pIdx - sIdx : L.candidate ? null : 0;
+
+  const track = (side: 'staging' | 'production'): void => {
+    // the tag pipeline is what goes to production, the branch's own is what goes to staging
+    const blocks = dt.blocks.filter((b) => !!b.pipe === (side === 'production'));
+    const jobs = jobsOfRows(blocks);
+    const gates = gatesOf(side);
+    const broken = jobs.filter(isBroken);
+    const running = jobs.filter(isRunning);
+    if (gates.length) waiting.add(side);
+    const chain = L.chainInFlight.filter((j) => (j.pipeline === 'tag') === (side === 'production'));
+    const eta = chain.length ? chainEta(chain) : null;
+    const rest = eta ? ', ' + left(eta) : '';
+    const behind = side === 'staging' ? (L.notOnStagingKnown ? L.notOnStaging.length : null) : L.candidate?.known ? L.candidate.notOnProduction.length : trails;
+    const known = side === 'staging' ? L.staging.sha : L.production.sha;
+    const state: Cell = L.failedRelease?.pipeline === (side === 'staging' ? 'master' : 'tag') ? { text: '✗ release failed', color: CORD.red }
+      : broken.length ? { text: '✗ ' + broken.length + (broken.length === 1 ? ' job' : ' jobs') + ' failed', color: CORD.red }
+      : gates.length ? { text: '‖ waits for you' + (behind ? ', ' + behind + ' behind' : ''), color: CORD.sun }
+      : chain.length ? { text: '◐ deploying' + rest, color: CORD.sky }
+      : running.length ? { text: '◐ ' + (side === 'staging' ? 'checks running' : 'deploying'), color: CORD.sky }
+      : !known || behind === null ? { text: 'not read yet', color: CORD.sand }
+      : behind ? { text: behind + ' behind ' + (side === 'staging' ? 'master' : 'staging'), color: INK.mut }
+      : { text: '✓ up to date', color: INK.mut };
+    const since = side === 'staging' ? L.staging.at : L.production.at;
+    const t: Track = { name: side, at: [side === 'staging' ? sv : pv, since !== undefined ? formatAge(Math.max(0, now - since)) + ' ago' : ''].filter(Boolean).join('  '), state };
+    // with nothing to look at, → lands on the first stage of this pipeline
+    const head = jobsOfRows(blocks.slice(0, 1));
+    const stage = head.length > 1 ? stageKey(blocks[0]) : head[0]?.key;
+    const first = gates[0] ?? broken[0] ?? running[0];
+    const url = (side === 'staging' ? v.master?.webUrl : v.tag?.webUrl) ?? null;
+    const key = item('p:' + project + ':' + side, { label: 'the ' + side + ' pipeline', url, job: first?.key ?? stage, ...(gates[0]?.copy ? { copy: gates[0].copy } : {}), ...(blocks.length ? {} : { open: null }) });
+    out.push(line('track', { key, track: t }));
+    if (blocks.length) out.push(line('steps', { id: side === 'staging' ? 'master' : v.tag?.ref ?? 'tag', steps: blocks.map(step) }));
+
+    for (const j of gates) {
+      const g = item('g:' + project + ':' + side, { label: j.name, url: j.url, job: j.key, ...(j.copy ? { copy: j.copy } : {}) });
+      out.push(line('gate', { key: g, status: 'manual', title: j.name + ' waits for you, y copies the play command' }));
+    }
+    const busy = [...broken, ...running];
+    for (const j of busy.slice(0, NOW_MAX)) {
+      const k = item('j:' + project + ':' + j.key.slice(4), { label: 'job ' + j.name, url: j.url, job: j.key, ...(j.retry ? { retry: j.retry } : {}) });
+      out.push(line('job', { key: k, status: j.status, title: j.name + (j.status === 'failed' ? ' failed' : ''), age: [j.secs !== null && j.status !== 'failed' ? fmtDuration(j.secs) : '', j.status === 'failed' ? '' : j.note].filter(Boolean).join('  ') }));
+    }
+    if (busy.length > NOW_MAX) out.push(line('label', { title: (busy.length - NOW_MAX) + ' more, → on ' + side + ' shows them all' }));
+  };
+
+  const commit = (i: number): void => {
     const c = rail[i];
     const run = (v.runs ?? []).filter((r) => r.sha === c.sha).sort((a, b) => b.id - a.id)[0];
     const listed = (v.pipelines ?? []).filter((p) => p.sha === c.sha).sort((a, b) => b.id - a.id)[0];
@@ -210,39 +268,52 @@ function laneRail(project: string, v: LaneView, d: GlTabData, now: number, items
     const bang = c.mrIid !== undefined ? '!' + c.mrIid : sha8(c.sha);
     const url = v.base ? (c.mrIid !== undefined ? v.base + '/-/merge_requests/' + c.mrIid : v.base + '/-/commit/' + c.sha) : null;
     const mark = i === sIdx && i === pIdx ? 'both' : i === sIdx ? 'staging' : i === pIdx ? 'production' : null;
-    const [sv, pv] = [version(L.staging), version(L.production)];
     const markText = mark === 'both' ? (sv === pv ? 'staging, prod ' + pv : 'staging ' + sv + ', prod ' + pv) : mark === 'staging' ? 'staging ' + sv : mark === 'production' ? 'prod ' + pv : '';
     const key = item('c:' + project + ':' + c.sha, { label: bang, url, owner: owner ? { id: owner.id, number: owner.number } : null });
-    out.push({ key, kind: 'commit', status, id: bang, title: clean(readableTitle(c.title)), age: c.at !== null ? formatAge(Math.max(0, now - c.at)) : '', mark, markText });
-    if (i === 0) failedLines();
-  }
+    out.push(line('commit', { key, status, id: bang, title: clean(readableTitle(c.title)), age: c.at !== null ? formatAge(Math.max(0, now - c.at)) : '', mark, markText }));
+  };
+  const group = (title: string, from: number, to: number): number => {
+    if (to <= from) return 0;
+    out.push(line('label', { title }));
+    for (let i = from; i < to; i++) commit(i);
+    return to - from;
+  };
+
+  // where each commit is: still to reach staging, on staging only, or in production
+  const staged = sIdx < 0 ? rail.length : sIdx;
+  const lived = pIdx < 0 ? rail.length : Math.max(pIdx, staged);
+  track('staging');
+  group(L.staging.sha ? 'not on staging yet' : 'on master, newest first', 0, staged);
+  track('production');
+  group(L.production.sha ? 'on staging, not in production' : 'on staging', staged, lived);
+  const shown = lived + group('in production', lived, Math.min(rail.length, lived + LIVE));
+
   if (!rail.length) {
     const key = item('m:' + project, { label: shortName(project) + ' master', url: v.master?.webUrl ?? null });
-    out.push({ key, kind: 'master', status: L.master.pipelineStatus, id: '', title: 'master ' + (L.master.sha ? sha8(L.master.sha) : 'not read yet'), age: v.master?.createdAt ? formatAge(Math.max(0, now - v.master.createdAt)) : '', mark: null, markText: '' });
-    failedLines();
+    out.push(line('master', { key, status: L.master.pipelineStatus, title: 'master ' + (L.master.sha ? sha8(L.master.sha) : 'not read yet'), age: v.master?.createdAt ? formatAge(Math.max(0, now - v.master.createdAt)) : '' }));
   }
   if (rail.length > shown) foot.push((rail.length - shown) + ' older on master');
   // a position that is not among the commits shown still has to be said
-  if (sIdx < 0 || sIdx >= shown) foot.push(L.staging.sha ? 'staging at ' + version(L.staging) : 'staging not read yet');
-  if (pIdx < 0 || pIdx >= shown) foot.push(L.production.sha ? 'production at ' + version(L.production) : 'production not read yet');
+  if (sIdx < 0 || sIdx >= shown) foot.push(L.staging.sha ? 'staging at ' + sv : 'staging not read yet');
+  if (pIdx < 0 || pIdx >= shown) foot.push(L.production.sha ? 'production at ' + pv : 'production not read yet');
   for (const e of L.errors.slice(0, 1)) foot.push(clean(e));
   if (L.stale) foot.push('master moved since this was read');
-  const line = d.lines.find((l) => l.ref?.kind === 'master' && sameProject(l.ref.id, project));
-  return { project, ...gateWords(v, line, waiting, now), lines: out, foot, ahead: sIdx >= 0 ? sIdx : null, staging: version(L.staging), production: version(L.production) };
+  const master = d.lines.find((l) => l.ref?.kind === 'master' && sameProject(l.ref.id, project));
+  return { project, ...gateWords(v, master, waiting, now), lines: out, foot, tracks: out.flatMap((l) => (l.track ? [l.track] : [])) };
 }
 
 /** A pinned project without a release profile: its default branch in one line, its gates and deploys. */
 function plainRail(project: string, d: GlTabData, now: number, items: Record<string, Item>): Rail {
-  const line = d.lines.find((l) => l.ref?.kind === 'master' && sameProject(l.ref.id, project));
+  const found = d.lines.find((l) => l.ref?.kind === 'master' && sameProject(l.ref.id, project));
   const key = 'm:' + project;
-  items[key] = { key, project, label: shortName(project) + ' master', url: line?.url ?? null, open: 'master:' + project, owner: null, mr: null };
-  const m = line?.master;
-  const out: RailLine[] = [{
-    key, kind: 'master', status: (m?.head as CiStatus | undefined) ?? null, id: '',
-    title: m ? m.ref + ' ' + m.glyphs + '  newest first' : 'default branch not read yet', age: m?.at ? formatAge(Math.max(0, now - m.at)) : '', mark: null, markText: '',
-  }];
+  items[key] = { key, project, label: shortName(project) + ' master', url: found?.url ?? null, open: 'master:' + project, owner: null, mr: null };
+  const m = found?.master;
+  const out: RailLine[] = [line('master', {
+    key, status: (m?.head as CiStatus | undefined) ?? null,
+    title: m ? m.ref + ' ' + m.glyphs + '  newest first' : 'default branch not read yet', age: m?.at ? formatAge(Math.max(0, now - m.at)) : '',
+  })];
   const foot = d.lines.filter((l) => l.detailOnly && l.project && sameProject(l.project, project)).map((l) => plain(clean(l.text)));
-  return { project, ...gateWords(undefined, line, new Set(), now), lines: out, foot, ahead: null, staging: '', production: '' };
+  return { project, ...gateWords(undefined, found, new Set(), now), lines: out, foot, tracks: [] };
 }
 
 /* ---------- trains ---------- */
@@ -460,11 +531,12 @@ function model(src: Source): ShipModel {
   for (const p of groups) {
     const r = rails.find((x) => sameProject(x.project, p));
     if (r) {
-      const own = r.lines.map((l) => items[l.key]);
-      const gate = r.lines[0]?.kind === 'gate' ? own[0] : undefined;
+      const kids = r.lines.flatMap((l) => (l.key ? [l.key] : []));
+      const own = kids.map((k) => items[k]);
+      const gate = r.lines.flatMap((l) => (l.kind === 'gate' && l.key ? [items[l.key]] : []))[0];
       // the head stands for the pipeline: its gate, its failure, its log
       items['rail:' + r.project] = { key: 'rail:' + r.project, project: r.project, label: shortName(r.project) + ' master', url: gate?.url ?? d.lines.find((l) => l.ref?.kind === 'master' && sameProject(l.ref.id, r.project))?.url ?? null, open: 'master:' + r.project, owner: null, mr: null, copy: gate?.copy, retry: own.find((x) => x?.retry)?.retry };
-      heads.push({ key: 'rail:' + r.project, kids: r.lines.map((l) => l.key) });
+      heads.push({ key: 'rail:' + r.project, kids });
     }
     for (const o of others) if (sameProject(o.project, p)) heads.push({ key: o.key, kids: [] });
     for (const m of mrs) if (sameProject(m.project, p)) heads.push({ key: m.key, kids: [] });
@@ -557,11 +629,13 @@ function listRows(m: ShipModel, w: number): Row[] {
     const mrs = m.mrs.filter((r) => sameProject(r.project, p));
     const rows: Row[] = [];
     if (rail) {
-      rows.push({
-        key: 'rail:' + rail.project,
-        segs: [{ text: '', color: INK.mut, w: 2 }, { text: 'master', color: INK.ink, w: 8 }, ...(rail.ahead && w >= 24 + rail.say.length ? [{ text: rail.ahead + ' to ship', color: INK.mut }] : [])],
-        right: [{ text: rail.say, color: quiet(rail.color) }],
-      });
+      const [staging, production] = rail.tracks;
+      const said = (t: Track): Seg[] => [{ text: t.name, color: INK.ink, w: 12 }, { text: t.state.text, color: quiet(t.state.color) }];
+      // both at a glance: following a release is reading these two lines
+      rows.push(staging && production
+        // the second line has no column widths: its space is said in the state
+        ? { key: 'rail:' + rail.project, indent: 2, segs: [{ text: '', color: INK.mut, w: 2 }, ...said(staging)], tall: [{ text: 'production', color: INK.ink }, { text: '  ' + production.state.text, color: quiet(production.state.color) }] }
+        : { key: 'rail:' + rail.project, segs: [{ text: '', color: INK.mut, w: 2 }, { text: 'master', color: INK.ink, w: 8 }], right: [{ text: rail.say, color: quiet(rail.color) }] });
     }
     for (const o of m.others) if (sameProject(o.project, p)) rows.push({ key: o.key, segs: [{ text: '', color: INK.mut, w: 2 }, { text: 'master', color: INK.ink, w: 8 }], right: [{ text: o.text, color: quiet(o.color) }] });
     rows.push(...mrTable(mrs, w));
@@ -589,16 +663,38 @@ function listRows(m: ShipModel, w: number): Row[] {
 
 interface Pane { title: string; sub: Cell; rows: Row[] }
 
-function railPane(r: Rail, train: Train | undefined): Pane {
-  const rows: Row[] = [];
-  if (r.production) rows.push({ key: null, segs: [{ text: 'production', color: INK.mut, w: 13 }, { text: r.production, color: INK.ink }] });
-  if (r.staging) rows.push({ key: null, segs: [{ text: 'staging', color: INK.mut, w: 13 }, { text: r.staging, color: INK.ink, w: r.staging.length + 3 }, ...(r.ahead ? [{ text: r.ahead + (r.ahead === 1 ? ' merge' : ' merges') + ' behind master', color: INK.mut }] : [])] });
-  const idW = Math.max(4, ...r.lines.map((l) => l.id.length)) + 2;
-  for (const l of r.lines) {
-    const color = l.kind === 'gate' ? CORD.sun : l.kind === 'job' ? CORD.red : INK.ink;
-    const glyph: Seg = { text: glyphOf(l.status), w: 3, color: l.status === 'success' ? INK.mut : colorOf(l.status) };
-    rows.push({ key: l.key, segs: [glyph, ...(l.id ? [{ text: l.id, color: INK.mut, w: idW }] : []), { text: l.kind === 'commit' ? title(l.title) : l.title, color }], right: l.markText ? [{ text: 'on ' + l.markText.replace(/^staging, prod /, 'staging and production '), color: CORD.sky }] : [{ text: l.age, color: INK.dim }] });
+/** The stages of a pipeline side by side, on as many lines as they need. */
+function stepRows(label: string, steps: Cell[], w: number): Row[] {
+  const lead = 2 + Math.min(12, Math.max(8, label.length + 2));
+  const rows: Seg[][] = [[]];
+  let used = lead;
+  for (const c of steps) {
+    const size = visibleWidth(c.text) + 3;
+    if (used + size > w && rows[rows.length - 1].length) { rows.push([]); used = lead; }
+    rows[rows.length - 1].push({ ...c, w: size });
+    used += size;
   }
+  return rows.map((segs, i): Row => ({ key: null, segs: [{ text: '', color: INK.mut, w: 2 }, { text: i ? '' : label, color: INK.dim, w: lead - 2 }, ...segs] }));
+}
+
+function railPane(r: Rail, train: Train | undefined, w: number): Pane {
+  const rows: Row[] = [];
+  const idW = Math.max(4, ...r.lines.map((l) => (l.kind === 'commit' ? l.id.length : 0))) + 2;
+  for (const l of r.lines) {
+    const pad: Seg = { text: '', color: INK.mut, w: 2 };
+    if (l.track) {
+      if (rows.length) rows.push(row());
+      const name = l.track.name === 'staging' ? 'Staging' : 'Production';
+      rows.push({ key: l.key, bold: true, segs: [{ text: name, color: INK.ink, w: 12 }, { text: l.track.at, color: INK.mut }], right: [{ text: l.track.state.text, color: l.track.state.color }] });
+    } else if (l.steps) rows.push(...stepRows(l.id, l.steps, w));
+    else if (l.kind === 'label') rows.push({ key: null, segs: [pad, { text: l.title, color: INK.dim }] });
+    else {
+      const color = l.kind === 'gate' ? CORD.sun : l.status === 'failed' && l.kind === 'job' ? CORD.red : INK.ink;
+      const glyph: Seg = { text: glyphOf(l.status), w: 3, color: l.status === 'success' ? INK.mut : colorOf(l.status) };
+      rows.push({ key: l.key, segs: [pad, glyph, ...(l.id ? [{ text: l.id, color: INK.mut, w: idW }] : []), { text: l.kind === 'commit' ? title(l.title) : l.title, color }], right: l.markText ? [{ text: 'on ' + l.markText.replace(/^staging, prod /, 'staging and production '), color: CORD.sky }] : [{ text: l.age, color: INK.dim }] });
+    }
+  }
+  if (r.foot.length) rows.push(row());
   rows.push(...r.foot.map((f) => row(f, INK.dim)));
   if (train && !train.cars.length) rows.push(row('merge train empty' + (train.idle ? ', ' + train.idle : ''), INK.dim));
   return { title: shortName(r.project), sub: { text: r.say, color: quiet(r.color) }, rows };
@@ -652,16 +748,13 @@ function gridPane(m: ShipModel, w: number): Pane {
 function paneOf(m: ShipModel, head: string, w: number): Pane | null {
   const project = m.items[head]?.project ?? '';
   const train = m.trains.find((t) => t.project === project);
-  if (head.startsWith('rail:')) return railPane(m.rails.find((r) => r.project === project)!, train);
+  if (head.startsWith('rail:')) return railPane(m.rails.find((r) => r.project === project)!, train, w);
   if (head.startsWith('train:')) return trainPane(train!);
   if (head === 'reviews') return reviewsPane(m);
   if (head === 'grid') return gridPane(m, w);
   const o = m.others.find((x) => x.key === head);
   return o ? { title: shortName(o.project), sub: { text: o.text, color: quiet(o.color) }, rows: [] } : null;
 }
-
-/** The width under which a pipeline shows no bars beside the list. */
-const BARS = 84;
 
 const headOf = (m: ShipModel, sel: string | null): Head | null => m.heads.find((h) => h.key === sel || h.kids.includes(sel ?? '')) ?? null;
 
@@ -703,8 +796,8 @@ function draw(m: ShipModel, s0: ShipState, w: number, h: number): Drawn<ShipStat
   const parts = split(w, Math.min(112, w - 140));
   const { two, list, detail } = parts;
   const dt = s0.open ? m.details[s0.open.id] : undefined;
-  // a pipeline opened from the list stays beside it, unless the window leaves its bars no room
-  if (dt && !(two && detail.w >= BARS)) {
+  // an opened pipeline takes the window: its jobs, and its log beside or under them
+  if (dt) {
     const r = drawDetail(dt, s0.open!, w, h, { auto: s0.auto, log: m.log });
     return { cv: r.cv, state: { ...s0, open: r.state }, hits: r.hits, hints: detailHints(dt, r.state, s0.auto) };
   }
@@ -715,42 +808,37 @@ function draw(m: ShipModel, s0: ShipState, w: number, h: number): Drawn<ShipStat
   const bands = m.bands.slice(0, m.bands.length > 2 ? 1 : 2);
   if (m.bands.length > 2) bands.push({ text: 'and ' + (m.bands.length - 1) + ' more warnings', color: CORD.sun });
   const hits: Hit[] = [];
-  const beside = (d: Detail, st: DetailState, y: number, aside: boolean): DetailState => {
-    const r = drawDetail(d, st, detail.w + 3, h - y, { auto: s.auto, log: m.log, aside });
+  const beside = (d: Detail, y: number): void => {
+    const r = drawDetail(d, openDetail(d.id), detail.w + 3, h - y, { auto: s.auto, log: m.log, aside: true });
     cv.blit(detail.x - 2, y, r.cv);
     for (const x of r.hits) hits.push({ ...x, x: x.x + detail.x - 2, y: x.y + y });
-    return r.state;
   };
   if (two || !inside) {
     // the warnings stand under the list, on its side
     const low = bands.length ? bands.length + 1 : 0;
     bands.forEach((b, i) => cv.text(list.x, h - bands.length + i, '! ' + b.text, b.text.startsWith('GitLab') ? b.color : INK.dim, { max: list.w }));
-    hits.push(...drawRows(cv, listRows(m, list.w), { ...list, y: 0, h: h - low }, head?.key ?? null, !inside && !dt));
+    hits.push(...drawRows(cv, listRows(m, list.w), { ...list, y: 0, h: h - low }, head?.key ?? null, !inside));
   }
-  let open = s.open;
-  let hints = hintsFor(m, s);
-  if (dt) {
-    open = beside(dt, s.open!, 0, false);
-    hints = detailHints(dt, open, s.auto);
-  } else if (head && (two || inside)) {
+  if (head && (two || inside)) {
     const own = m.items[head.key]?.open;
     const whole = own ? m.details[own] : undefined;
-    if (whole?.mr) beside(whole, openDetail(whole.id), 0, true);
+    if (whole?.mr) beside(whole, 0);
     else {
       const pane = paneOf(m, head.key, detail.w);
       if (pane) {
         cv.text(cv.text(detail.x, 0, fitTitle(pane.title, detail.w), INK.ink, { bold: true, max: detail.w }) + 2, 0, pane.sub.text, pane.sub.color, { max: Math.max(0, detail.w - visibleWidth(pane.title) - 2) });
         // the pipeline of the branch goes under what it releases, in what is left
         const used = pane.rows.length + 1;
-        const room = two && whole && h - used - 1 >= 8;
+        // a release says itself in two blocks; only a branch without one needs its pipeline under it
+        const room = two && whole && !m.rails.some((r) => r.tracks.length && sameProject(r.project, m.items[head.key].project ?? '')) && h - used - 1 >= 8;
         hits.push(...drawRows(cv, pane.rows, { ...detail, y: 1, h: room ? used - 1 : h - 1 }, inside ? s.sel : null, true));
         // what the release already says above is not said again
-        if (room) beside({ ...whole, notes: [], side: '' }, openDetail(whole.id), used + 1, true);
+        if (room) beside({ ...whole!, notes: [], side: '' }, used + 1);
       }
     }
   }
   divide(cv, parts, 0, h);
-  return { cv, state: open === s.open ? s : { ...s, open }, hits, hints };
+  return { cv, state: s, hits, hints: hintsFor(m, s) };
 }
 
 /* ---------- keys ---------- */
@@ -906,8 +994,6 @@ function click(m: ShipModel, s0: ShipState, id: string): Step<ShipState> | null 
     const ls = lines(dt, s0.open);
     const cur = cursorOf(ls, s0.open);
     if (id === 'log') return s0.open.log?.focus ? null : openKey(m, s0, { t: 'char', ch: 'v' });
-    // the list stays in reach beside it
-    if (m.items[id]) return { state: settle(m, { ...s0, open: null, sel: id }) };
     if (!ls.some((l) => l.key === id)) return null;
     if (cur?.key === id) return openKey(m, s0, { t: 'right' });
     return { state: { ...s0, open: { ...s0.open, job: id, log: null } } };

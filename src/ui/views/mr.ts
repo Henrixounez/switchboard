@@ -86,7 +86,8 @@ export interface JobItem {
   cases: Array<{ name: string; classname: string | null }>;
 }
 
-export interface ShardItem { key: string; name: string; total: number; members: JobItem[] }
+/** `stage`: not the parts of one job but a whole stage with nothing to look at, said in one line. */
+export interface ShardItem { key: string; name: string; total: number; members: JobItem[]; stage?: boolean }
 export type JobRowItem = JobItem | ShardItem;
 /** `pipe`: a second pipeline shown with the first (a release tag) keeps its own clock. */
 export interface StageBlock { name: string; rows: JobRowItem[]; pipe?: string }
@@ -405,7 +406,58 @@ export interface DetailState {
 export const openDetail = (id: string): DetailState => ({ id, job: null, toggled: [], off: 0, log: null, closed: null, view: 10 });
 
 const failedIn = (r: ShardItem): boolean => r.members.some((j) => j.status === 'failed' && !j.allowFail);
-const isOpenShard = (r: ShardItem, s: DetailState): boolean => !s.toggled.includes(r.key);
+/** The parts of a job show until folded; a folded stage stays shut until opened. */
+const isOpenShard = (r: ShardItem, s: DetailState): boolean => (r.stage ? s.toggled.includes(r.key) : !s.toggled.includes(r.key));
+
+/* ---------- stages with nothing to look at ---------- */
+
+const RUNNING = new Set<CiStatus>(['running', 'pending', 'canceling']);
+const DONE = new Set<CiStatus>(['success', 'failed', 'canceled']);
+const NOT_YET = new Set<CiStatus>(['created', 'waiting_for_resource', 'preparing', 'scheduled']);
+
+export const isRunning = (j: JobItem): boolean => RUNNING.has(j.status);
+export const isBroken = (j: JobItem): boolean => j.status === 'failed' && !j.allowFail;
+export const isGate = (j: JobItem): boolean => j.status === 'manual' && !!j.copy;
+
+export interface StageState { status: CiStatus; done: number; total: number }
+
+/** Where a stage stands. Skipped jobs and manual ones that gate nothing are not counted: nobody waits for them. */
+export function stageState(jobs: JobItem[]): StageState {
+  const counted = jobs.filter((j) => j.status !== 'skipped' && (j.status !== 'manual' || isGate(j)));
+  const done = counted.filter((j) => DONE.has(j.status)).length;
+  const status: CiStatus = counted.some(isBroken) ? 'failed'
+    : counted.some(isRunning) ? 'running'
+    : counted.some(isGate) ? 'manual'
+    : !counted.length ? 'skipped'
+    : done === counted.length ? (counted.some((j) => j.status === 'canceled') ? 'canceled' : 'success')
+    : done ? 'running' : 'created';
+  return { status, done, total: counted.length };
+}
+
+export const stageKey = (b: StageBlock): string => 'stage:' + b.name + (b.pipe ?? '');
+
+/** On the pipeline of a branch, a stage that is over or not started is one line: what runs, fails or waits for you stays in view. */
+function folds(dt: Detail, b: StageBlock): JobItem[] | null {
+  if (!dt.id.startsWith('master:')) return null;
+  const jobs = jobsOfRows([b]);
+  if (jobs.length < 2) return null;
+  const at = stageState(jobs).status;
+  return at === 'failed' || at === 'running' || at === 'manual' ? null : jobs;
+}
+
+function stageSummary(jobs: JobItem[]): string {
+  const n = (of: (j: JobItem) => boolean) => jobs.filter(of).length;
+  const allowed = n((j) => j.status === 'failed');
+  const waiting = n((j) => NOT_YET.has(j.status));
+  const manual = n((j) => j.status === 'manual');
+  return [jobs.length + ' jobs', waiting ? (waiting === jobs.length ? 'waiting' : waiting + ' waiting') : '', allowed ? allowed + ' ✗ allowed' : '', manual ? manual + ' manual' : ''].filter(Boolean).join(', ');
+}
+
+/** The cursor's job is never folded away: a stage that finishes under it stays open. */
+export function reveal(dt: Detail, s: DetailState): DetailState {
+  const b = s.job ? dt.blocks.find((x) => { const jobs = folds(dt, x); return !!jobs && (jobs.some((j) => j.key === s.job) || x.rows.some((r) => r.key === s.job)); }) : undefined;
+  return b && !s.toggled.includes(stageKey(b)) ? { ...s, toggled: [...s.toggled, stageKey(b)] } : s;
+}
 
 /** The keys of the groups drawn unfolded. */
 export const openShards = (dt: Detail, s: DetailState): string[] => dt.blocks.flatMap((b) => b.rows.flatMap((r) => (isShard(r) && isOpenShard(r, s) ? [r.key] : [])));
@@ -427,6 +479,12 @@ export function lines(dt: Detail, s: DetailState): Line[] {
   for (const b of dt.blocks) {
     let head = true;
     const push = (l: Omit<Line, 'stage' | 'head' | 'pipe'>) => { out.push({ stage: b.name, pipe: b.pipe ?? '', head, ...l }); head = false; };
+    const over = folds(dt, b);
+    if (over) {
+      const group: ShardItem = { key: stageKey(b), name: stageSummary(over), total: over.length, members: over, stage: true };
+      push({ key: group.key, job: null, shard: group, parent: null });
+      if (!isOpenShard(group, s)) continue;
+    }
     for (const r of b.rows) {
       if (!isShard(r)) { push({ key: r.key, job: r, shard: null, parent: null }); continue; }
       push({ key: r.key, job: null, shard: r, parent: null });
@@ -488,7 +546,8 @@ function paneOf(j: JobItem, st: LogState, data: LogData | null, view: number): L
 }
 
 /** The search typed at the shell's prompt, applied to the log under the cursor: the view moves to the first match below it. */
-export function searchLog(dt: Detail, s: DetailState, q: string, get: Source['log']): DetailState {
+export function searchLog(dt: Detail, s0: DetailState, q: string, get: Source['log']): DetailState {
+  const s = reveal(dt, s0);
   const j = cursorOf(lines(dt, s), s)?.job;
   if (!j?.log) return s;
   const data = get(j.log);
@@ -502,7 +561,8 @@ export function searchLog(dt: Detail, s: DetailState, q: string, get: Source['lo
 }
 
 /** v: the log takes the keys; again, it closes. */
-export function toggleLog(dt: Detail, s: DetailState, auto: boolean): { state: DetailState; act?: Act } {
+export function toggleLog(dt: Detail, s0: DetailState, auto: boolean): { state: DetailState; act?: Act } {
+  const s = reveal(dt, s0);
   const cur = cursorOf(lines(dt, s), s);
   if (cur?.shard) return { state: s, act: flash('open the shard (→) and pick one of its jobs') };
   const j = cur?.job;
@@ -518,7 +578,8 @@ const LOG_KEYS = new Set<Key['t']>(['up', 'down', 'left', 'pgup', 'pgdn', 'esc',
 
 export interface DetailStep { state: DetailState; act?: Act; close?: boolean; auto?: boolean }
 
-export function detailKey(dt: Detail, s0: DetailState, k: Key, o: { auto: boolean; writes: boolean; log: Source['log'] }): DetailStep | null {
+export function detailKey(dt: Detail, s1: DetailState, k: Key, o: { auto: boolean; writes: boolean; log: Source['log'] }): DetailStep | null {
+  const s0 = reveal(dt, s1);
   const ls = lines(dt, s0);
   const cur = cursorOf(ls, s0);
   const s = { ...s0, job: cur?.key ?? null };
@@ -593,7 +654,7 @@ export function detailHints(dt: Detail, s: DetailState, auto: boolean): Array<[s
   const st = s.log?.key === j?.key ? s.log : null;
   if (st?.focus) return [['↑↓', 'scroll'], ['←', 'back to the jobs'], ['/', 'search'], ['f', st.follow ? 'stop following' : 'follow'], ...(st.search ? [['n', 'next match'] as [string, string]] : []), ['o', 'open the job']];
   const out: Array<[string, string]> = [['←', 'back'], ['↑↓', 'jobs']];
-  if (cur?.shard) out.push(['enter', isOpenShard(cur.shard, s) ? 'fold the shards' : 'open the shards']);
+  if (cur?.shard) out.push(['enter', (isOpenShard(cur.shard, s) ? 'fold the ' : 'open the ') + (cur.shard.stage ? 'stage' : 'shards')]);
   if (j?.retry) out.push(['r', 'retry']);
   if (j?.log && shownLog(cur, s, auto)) out.push(['v', 'read the log'], ['/', 'search']);
   else if (j?.log) out.push(['v', 'log']);
@@ -663,9 +724,19 @@ function shardState(r: ShardItem): CiStatus {
   return 'pending';
 }
 
-export function drawDetail(dt0: Detail, s0: DetailState, w: number, h: number, o: { auto: boolean; log: Source['log']; /** Shown beside the list, the keys elsewhere. */ aside?: boolean }): { cv: Canvas; state: DetailState; hits: Hit[] } {
-  const cv = new Canvas(w, h);
+/** From this width an opened thing has its log in a column of its own, at full height. */
+const SIDE = 170;
+
+/**
+ * The log never moves what is above it: beside the jobs in a wide window, else in the same place at the bottom, kept there
+ * whether or not the job under the cursor has one.
+ */
+export function drawDetail(dt0: Detail, s1: DetailState, full: number, h: number, o: { auto: boolean; log: Source['log']; /** Shown beside the list, the keys elsewhere. */ aside?: boolean }): { cv: Canvas; state: DetailState; hits: Hit[] } {
+  const cv = new Canvas(full, h);
   const hits: Hit[] = [];
+  const side = !o.aside && full >= SIDE;
+  const w = side ? Math.min(112, Math.max(86, Math.floor(full * 0.45))) : full;
+  const s0 = reveal(dt0, s1);
   // beside the sentence when both fit, else on a line of its own: neither is cut
   const apart = !!dt0.side && strWidth(dt0.sub) + strWidth(dt0.side) + 5 > w;
   const dt: Detail = apart ? { ...dt0, side: '', notes: [{ text: dt0.side }, ...dt0.notes] } : dt0;
@@ -699,18 +770,27 @@ export function drawDetail(dt0: Detail, s0: DetailState, w: number, h: number, o
     return { cv, state: s, hits };
   }
 
-  const logMin = shown ? Math.min(Math.max(6, Math.floor(avail * (st!.focus ? 0.7 : 0.4))), avail - 3) : 0;
-  const room = Math.max(1, avail - (shown ? logMin + 1 : 0));
-  const rows = ls;
+  // the list beside keeps its log only where there is one; an opened thing keeps the room for it
+  const under = !side && (!!shown || !o.aside);
+  const logH = under ? Math.max(2, Math.min(Math.max(8, Math.floor((h - 3) * 0.4)), avail - 4)) : 0;
+  const room = Math.max(1, avail - (under ? logH + 1 : 0));
+  // a release tag's jobs follow the branch's own: a line says where one pipeline ends and the next starts
+  const two = dt.id.startsWith('master:') && ls.some((l) => l.pipe);
+  const tag = dt.blocks.find((b) => b.pipe)?.name.split(' · ')[0] ?? '';
+  const rows: Array<Line | string> = two
+    ? ls.flatMap((l, i): Array<Line | string> => (i === 0 || l.pipe !== ls[i - 1].pipe ? [l.pipe ? 'production, ' + tag : 'staging and checks, ' + dt.title.split(' ').slice(1).join(' '), { ...l, head: true }] : [l]))
+    : ls;
   const listH = Math.min(rows.length, room);
-  const at = rows.findIndex((l) => l.key === s.job);
+  const at = rows.findIndex((l) => typeof l !== 'string' && l.key === s.job);
   let off = Math.max(0, Math.min(s.off, rows.length - listH));
   if (at < off) off = at;
   if (at >= off + listH) off = at - listH + 1;
+  // the first job of a pipeline keeps its title in sight
+  if (at === off && listH > 1 && typeof rows[at - 1] === 'string') off -= 1;
   off = Math.max(0, off);
 
   const stageW = w >= 120 ? 14 : 12;
-  const nameW = Math.max(10, Math.min(30, Math.floor(w * 0.28), Math.max(...ls.map((l) => (l.shard?.name ?? l.job!.name).length + (l.parent ? 4 : 2)))));
+  const nameW = Math.max(10, Math.min(32, Math.floor(w * 0.28), Math.max(...ls.map((l) => (l.shard?.name ?? l.job!.name).length + (l.parent ? 4 : 2)))));
   const xName = 2 + stageW;
   const xTime = xName + nameW + 2;
   const xBar = xTime + 10;
@@ -735,10 +815,26 @@ export function drawDetail(dt0: Detail, s0: DetailState, w: number, h: number, o
   for (let i = 0; i < listH; i++) {
     const l = rows[off + i];
     const y = top + 1 + i;
+    if (typeof l === 'string') { cv.text(2, y, l, INK.ink, { bold: true, max: w - 3 }); continue; }
     const on = l.key === s.job;
     if (on && !o.aside) { cv.fill(0, y, w, 1, INK.hi); cv.text(0, y, '▌', st?.focus ? INK.dim : INK.ink); }
     hits.push({ x: 0, y, w, h: 1, id: l.key });
-    if (l.head || i === 0) cv.text(2, y, l.stage, INK.mut, { max: stageW - 1 });
+    if (l.head || i === 0) cv.text(2, y, two && l.pipe ? l.stage.slice(tag.length + 3) : l.stage, INK.mut, { max: stageW - 1 });
+    if (l.shard?.stage) {
+      const state = stageState(l.shard.members).status;
+      const ran = l.shard.members.filter((j) => j.start !== null && j.secs !== null);
+      const from = Math.min(...ran.map((j) => j.start!));
+      const stop = Math.max(...ran.map((j) => j.start! + j.secs! * 1000));
+      cv.text(xName, y, glyphOf(state) + ' ' + l.shard.name, INK.mut, { bold: on && !o.aside, max: nameW });
+      if (ran.length) cv.text(xTime, y, fmtDuration((stop - from) / 1000), INK.mut, { max: 9 });
+      const run = windows.get(l.pipe);
+      if (bars && run && ran.length && from <= run.end && stop >= run.t0) {
+        const x = Math.min(barW - 1, Math.max(0, Math.round(((from - run.t0) / 1000 / span) * barW)));
+        const cells = Math.max(1, Math.min(Math.round(((stop - from) / 1000 / span) * barW), barW - x));
+        cv.text(xBar + x, y, '▁'.repeat(cells), INK.mut);
+      }
+      continue;
+    }
     if (l.shard) {
       const state = shardState(l.shard);
       const fin = l.shard.members.filter((j) => ['success', 'failed', 'canceled'].includes(j.status)).length;
@@ -780,19 +876,37 @@ export function drawDetail(dt0: Detail, s0: DetailState, w: number, h: number, o
   }
   if (off > 0) cv.right(w - 1, top + 1, '↑ ' + off + ' above', INK.dim);
   const below = rows.length - off - listH;
-  let y = top + 1 + listH;
-  if (below) cv.right(w - 1, y, '↓ ' + below + ' below', INK.dim);
-  y += 1;
+  if (below) cv.right(w - 1, top + 1 + listH, '↓ ' + below + ' below', INK.dim);
 
   let view = s.view;
-  if (shown) {
-    const logH = Math.max(2, h - y);
+  if (side) {
+    const x = w + 1;
+    for (let i = 0; i < h; i++) cv.text(w, i, '│', INK.line);
+    view = Math.max(1, h - 2);
+    const pane = new Canvas(full - x, h, INK.up);
+    if (shown) drawLog(pane, 0, h, shown, st!, o.log(shown.log!), view);
+    else pane.text(3, 0, noLog(cur), INK.mut, { max: pane.w - 4 });
+    cv.blit(x, 0, pane);
+    hits.push({ x, y: 0, w: full - x, h, id: 'log' });
+  } else if (under) {
+    const y = h - logH;
     view = Math.max(1, logH - 2);
-    drawLog(cv, y, logH, shown, st!, o.log(shown.log!), view);
+    if (shown) drawLog(cv, y, logH, shown, st!, o.log(shown.log!), view);
+    else {
+      cv.fill(0, y, w, logH, INK.up);
+      cv.text(3, y, noLog(cur), INK.mut, { max: w - 4 });
+    }
     hits.push({ x: 0, y, w, h: logH, id: 'log' });
-    y += logH;
   }
   return { cv, state: { ...s, off, view }, hits };
+}
+
+/** What the log's place says when nothing is in it. */
+function noLog(cur: Line | null): string {
+  if (cur?.shard) return 'Pick one job to read its log.';
+  const j = cur?.job;
+  if (!j) return 'No log here.';
+  return j.log && HAS_LOG.has(j.status) ? 'v reads the log of ' + j.name : 'No log for ' + j.name + ' yet.';
 }
 
 function drawLog(cv: Canvas, y0: number, h: number, j: JobItem, st: LogState, data: LogData | null, view: number): void {
