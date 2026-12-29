@@ -741,11 +741,18 @@ export async function runDashboard(rawAdapter: TerminalAdapter, io: DashIo = { s
   let logRest: Rest = { key: null, since: 0 };
   let logWake: ReturnType<typeof setTimeout> | null = null;
 
+  /** Jobs whose closed log already asked for a pipeline poll. */
+  const polledFor = new Set<number>();
   /** Reads the open log pane's job in the background (see LogReader); never awaited by a draw. */
   function pumpLog(): void {
     const lg = patchbay ? patchbay.wanted : ui.tab === 'gitlab' ? ui.glLog ?? null : null;
     if (!lg) { logReader.release(); return; }
     logReader.pump(lg, logJobRunning(col.glTab, lg) || logJobWaiting(col.glTab, lg));
+    // the log closed before the pipeline said so: the watcher reads it now, for the other jobs too
+    if (logReader.ended(lg.jobId) && logJobRunning(col.glTab, lg) && !polledFor.has(lg.jobId)) {
+      polledFor.add(lg.jobId);
+      try { writeKick(Date.now()); } catch { /* the next poll catches up */ }
+    }
   }
 
   /** The new look (dashboard.look): it draws and takes the keys instead of the code below; everything it shows and does is read and performed here. */
@@ -770,7 +777,7 @@ export async function runDashboard(rawAdapter: TerminalAdapter, io: DashIo = { s
   let snap: ListSnapshot | null = null;
   /** What the frame shows and what keys act on; `snap` (the last drawn order) keeps a frozen list frozen. */
   /** The GitLab tab's data as drawn: with the test counts read from the logs the log pane has loaded. */
-  const glShown = () => (col.glTab ? { ...col.glTab, testProgress: (id: number) => furthest(logReader.progress(id), counter.progress(id)) } : null);
+  const glShown = () => (col.glTab ? { ...col.glTab, testProgress: (id: number) => furthest(logReader.progress(id), counter.progress(id)), logEnd: (id: number) => logReader.ended(id) } : null);
   /** The Day tab's recap: read at most every 30 s while the tab is shown (it sums the day's transcripts), and afresh for y. */
   let recapCache: { at: number; value: Recap | null } = { at: 0, value: null };
   const recapNow = (force = false): Recap | null => {

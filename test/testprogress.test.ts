@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { CAISSE, NOW, caisseGl, glData, traceLines } from './glgraph-fixture.ts';
 import { graphBlocks, progressCell } from '../src/dash/glgraph.ts';
-import { LogReader, type LogJob } from '../src/dash/logauto.ts';
+import { LogReader, logEnding, type LogJob } from '../src/dash/logauto.ts';
 import { furthest, parseTestProgress, testProgressText } from '../src/dash/testprogress.ts';
 import { fetchTraceFollow, type TraceFollowResult } from '../src/gitlab/trace-follow.ts';
 
@@ -169,4 +169,12 @@ test('parse: vitest in lanes counts finished files against the files planned for
   const first = [PLAN, laneLine('shard 1', '✓', 'src/c.e2e.spec.ts'), laneLine('serial', '↓', 'src/stripe/stripe.e2e.spec.ts', '4 tests | 4 skipped'), '[serial]  Test Files  1 passed | 1 skipped (2)'];
   assert.deepEqual(parseTestProgress(first), { done: 2, total: 148, failed: 0, unit: 'files' });
   assert.equal(testProgressText({ done: 120, total: 161, failed: 1, unit: 'files' }), '120/161 files ✘1');
+});
+
+test('a log ends the job only when the closing line of the runner is the last thing in it', () => {
+  assert.equal(logEnding(['x', '\x1b[32;1mJob succeeded\x1b[0;m', '']), 'success');
+  assert.equal(logEnding(['\x1b[31;1mERROR: Job failed: command terminated with exit code 1\x1b[0;m']), 'failed');
+  assert.equal(logEnding(['Job succeeded', 'Running 3 tests']), null);
+  assert.equal(logEnding(['  ✓ 1 e2e/a.spec.ts › Job succeeded']), null);
+  assert.equal(logEnding([]), null);
 });

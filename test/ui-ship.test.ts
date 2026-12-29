@@ -725,3 +725,12 @@ test('ship: a running job says its count and the time left beside its bar, the l
     assert.match(row, /▆ +~4m left +164\/293/, size.join('x') + '\n' + text);
   }
 });
+
+test('ship: a job whose log is closed is shown ended before the pipeline poll says so', () => {
+  const src = source();
+  const m231 = src.gl!.mrs.find((m) => m.mr.iid === 231)!;
+  src.gl!.logEnd = () => ({ status: 'success', at: NOW });
+  const m = ship.model(src);
+  const text = run(m, [], [140, 38], ship.open(m, ship.init(), 'mr:' + m231.mr.key)).text;
+  assert.match(text, /✓ unit +10m/, text);
+});

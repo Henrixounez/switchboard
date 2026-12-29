@@ -124,9 +124,12 @@ interface JobCtx {
   urls?: Job[] | null;
 }
 
-function jobItem(j: Job, c: JobCtx): JobItem {
+function jobItem(job: Job, c: JobCtx): JobItem {
   const runs = c.d.history.jobs[c.projectPath];
-  const id = j.id ?? c.ids.get(j.name) ?? null;
+  const id = job.id ?? c.ids.get(job.name) ?? null;
+  // the log is read every few seconds, the pipeline every half minute: a closed log settles the job now
+  const end = job.status === 'running' && id !== null ? c.d.logEnd?.(id) : null;
+  const j: Job = end ? { ...job, status: end.status, finishedAt: end.at, duration: null } : job;
   const read = id !== null ? c.d.testProgress?.(id) : null;
   // a count short of its total on a passed job is one read before it ended: not said
   const tp = read && !(j.status === 'success' && read.done < read.total) ? read : null;

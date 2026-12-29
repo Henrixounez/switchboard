@@ -1,12 +1,26 @@
 import type { TraceFollowResult } from '../gitlab/trace-follow.ts';
 import { treeCursor, type DashCtx, type UiState } from './keys.ts';
 import { LOG_FOLLOW_MS, type LogData } from './logpane.ts';
+import { stripSgr } from './text.ts';
 import { parseTestProgress, type TestProgress } from './testprogress.ts';
 
 /**
  * Auto-show of the job-log pane and the reads behind it, free of I/O and of timers: the caller passes the clock and the
  * fetch, and draws again when told. The dashboard (run.ts) owns the real clock, the real fetchTraceFollow and one timer.
  */
+
+/** How a job's log says it ended. */
+export interface LogEnd { status: 'success' | 'failed'; at: number }
+
+/** The runner's closing line, only when it is the last thing in the log: "Job succeeded", "ERROR: Job failed: ...". */
+export function logEnding(lines: readonly string[]): LogEnd['status'] | null {
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const s = stripSgr(lines[i]).trim();
+    if (!s) continue;
+    return s === 'Job succeeded' ? 'success' : /^ERROR: Job failed\b/.test(s) ? 'failed' : null;
+  }
+  return null;
+}
 
 /** The cursor has to rest this long on a job before its log opens by itself: scrolling through jobs fetches nothing. */
 export const AUTO_REST_MS = 600;
@@ -88,6 +102,13 @@ export class LogReader {
     if (e.data.tests) return e.data.tests;
     if (!e.tp || e.tp.lines !== e.data.lines) e.tp = { lines: e.data.lines, value: parseTestProgress(e.data.lines) };
     return e.tp.value;
+  }
+
+  /** The end of a job whose cached log is closed, with when that was read; null while it runs or was never read. */
+  ended(jobId: number): LogEnd | null {
+    const d = this.cache.get(jobId)?.data;
+    const status = d && d.fetchedAt !== null ? logEnding(d.lines) : null;
+    return status ? { status, at: d!.fetchedAt! } : null;
   }
 
   get size(): number { return this.cache.size; }

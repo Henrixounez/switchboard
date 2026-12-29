@@ -69,6 +69,8 @@ export interface GlTabData {
   lanes?: Record<string, LaneView>;
   /** Test-count progress of a job whose log is loaded (the log pane's cache), shown in its cell instead of the time-based %. */
   testProgress?: (jobId: number) => TestProgress | null;
+  /** A job whose loaded log is closed, ahead of the slower pipeline poll. */
+  logEnd?: (jobId: number) => import('./logauto.ts').LogEnd | null;
   /** Every active merge-train car per project (fleet.trains): the train diagram in an MR's detail. */
   trains?: Record<string, TrainCarInfo[]>;
   /** The job history grid's inputs per project (H on a default-branch line). */
