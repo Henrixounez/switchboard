@@ -55,7 +55,7 @@ import { readReleaseState } from '../gitlab/release-watch.ts';
 import { laneJobStatus, laneViews } from './lane.ts';
 import { laneGraphKey } from './lanegraph.ts';
 import { keepShipping, shipOf, type Ship } from './ship.ts';
-import { parseTestProgress } from './testprogress.ts';
+import { furthest, parseTestProgress } from './testprogress.ts';
 import { readTimeline } from './timeline-read.ts';
 import { readRecap } from './recap-read.ts';
 import { INDEX_EVERY_MS, spawnIndexer } from '../insights/burn-index.ts';
@@ -770,7 +770,7 @@ export async function runDashboard(rawAdapter: TerminalAdapter, io: DashIo = { s
   let snap: ListSnapshot | null = null;
   /** What the frame shows and what keys act on; `snap` (the last drawn order) keeps a frozen list frozen. */
   /** The GitLab tab's data as drawn: with the test counts read from the logs the log pane has loaded. */
-  const glShown = () => (col.glTab ? { ...col.glTab, testProgress: (id: number) => logReader.progress(id) ?? counter.progress(id) } : null);
+  const glShown = () => (col.glTab ? { ...col.glTab, testProgress: (id: number) => furthest(logReader.progress(id), counter.progress(id)) } : null);
   /** The Day tab's recap: read at most every 30 s while the tab is shown (it sums the day's transcripts), and afresh for y. */
   let recapCache: { at: number; value: Recap | null } = { at: 0, value: null };
   const recapNow = (force = false): Recap | null => {

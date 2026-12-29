@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { CAISSE, NOW, caisseGl, glData, traceLines } from './glgraph-fixture.ts';
 import { graphBlocks, progressCell } from '../src/dash/glgraph.ts';
 import { LogReader, type LogJob } from '../src/dash/logauto.ts';
-import { parseTestProgress, testProgressText } from '../src/dash/testprogress.ts';
-import type { TraceFollowResult } from '../src/gitlab/trace-follow.ts';
+import { furthest, parseTestProgress, testProgressText } from '../src/dash/testprogress.ts';
+import { fetchTraceFollow, type TraceFollowResult } from '../src/gitlab/trace-follow.ts';
 
 // Test-count progress read from a job log (Playwright's list reporter, vitest's summary) and shown in the job's cell. The lines are
 // the real e2e log tail of fixtures/gitlab/trace-tail.real.txt (132 printed before 131, ✘ 164 and its retry 181), with the
@@ -134,4 +134,27 @@ test('parse: a test that failed then passed on its retry (flaky, the job is gree
   assert.equal(parseTestProgress([HEADER, FAIL_164, retryPass])!.failed, 0, 'the retry passed');
   assert.equal(parseTestProgress([HEADER, FAIL_164, FAIL_RETRY_181, retryPass.replace('retry #1', 'retry #2')])!.failed, 0, 'passed on the second retry');
   assert.equal(parseTestProgress([HEADER, FAIL_164, retryPass, result(130).replace(/ (\d+) e2e/, ' 99 e2e').replace('✓', '✘')])!.failed, 1, 'another test that stays red still counts');
+});
+
+test('a long running log: the count is read over the whole log, whose header the kept tail no longer holds', async () => {
+  const filler = Array.from({ length: 2000 }, (_, i) => 'CPU_SAMPLE ' + i + ' ' + 'x'.repeat(100));
+  const raw = [HEADER, ...filler, result(130), result(131)].join('\n');
+  const deps = { run: async () => ({ code: 0, stdout: 'HTTP/2.0 200 OK\n\n' + raw, stderr: '' }), now: () => 9e12, bin: 'glab' };
+  const read = await fetchTraceFollow('a/b', 424242, deps as never, { maxLines: 1000 });
+  assert.equal(parseTestProgress(read.value!.lines), null, 'the tail alone has no total');
+  assert.deepEqual(read.value!.tests, { done: 131, total: 231, failed: 0 });
+  const { r, calls } = reader();
+  r.pump(job(7), true);
+  calls[0]({ throttled: false, retryInMs: 0, result: read.result, value: read.value });
+  await tick();
+  assert.deepEqual(r.progress(7), { done: 131, total: 231, failed: 0 });
+});
+
+test('furthest: of two reads of one job the one further along wins', () => {
+  const a = { done: 122, total: 292, failed: 0 };
+  const b = { done: 200, total: 292, failed: 1 };
+  assert.equal(furthest(a, b), b);
+  assert.equal(furthest(b, a), b);
+  assert.equal(furthest(null, a), a);
+  assert.equal(furthest(a, null), a);
 });

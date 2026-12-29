@@ -5,7 +5,7 @@
  */
 import { pinId } from '../../dash/config-edit.ts';
 import { ccSplit } from '../../dash/glrow.ts';
-import { childStages, collapseShards, jobDelta, jobRefs, jobSeconds, queueNote, shardOf, traceWindow, triageVerdict, TRACE_FAILURE, TRACE_MARKER, type GlMr, type GlTabData } from '../../dash/gltab.ts';
+import { childStages, collapseShards, jobDelta, jobMedian, jobRefs, jobSeconds, queueNote, shardOf, traceWindow, triageVerdict, TRACE_FAILURE, TRACE_MARKER, type GlMr, type GlTabData } from '../../dash/gltab.ts';
 import type { Key } from '../../dash/keys.ts';
 import { playCommand, type LaneView } from '../../dash/lane.ts';
 import { logMatches, logTop, normSgr, reduceLog, type LogData, type LogKey, type LogPane } from '../../dash/logpane.ts';
@@ -127,8 +127,13 @@ interface JobCtx {
 function jobItem(j: Job, c: JobCtx): JobItem {
   const runs = c.d.history.jobs[c.projectPath];
   const id = j.id ?? c.ids.get(j.name) ?? null;
-  const tp = id !== null ? c.d.testProgress?.(id) : null;
-  const note = [jobDelta(j, runs, c.now), queueNote(j, c.medQ), tp ? testProgressText(tp) : null, j.allowFailure && j.status === 'failed' ? 'allowed to fail' : null].filter(Boolean).join('  ');
+  const read = id !== null ? c.d.testProgress?.(id) : null;
+  // a count short of its total on a passed job is one read before it ended: not said
+  const tp = read && !(j.status === 'success' && read.done < read.total) ? read : null;
+  const usual = j.status === 'running' ? jobMedian(j.name, runs) : null;
+  const ran = usual !== null ? jobSeconds(j, c.now) : null;
+  const toGo = usual !== null && ran !== null && ran < usual ? '~' + fmtDuration(usual - ran) + ' left' : null;
+  const note = [toGo ?? jobDelta(j, runs, c.now), queueNote(j, c.medQ), tp ? testProgressText(tp) : null, j.allowFailure && j.status === 'failed' ? 'allowed to fail' : null].filter(Boolean).join('  ');
   return {
     key: 'job:' + j.name + c.sfx, name: clean(j.name), status: j.status, allowFail: j.allowFailure,
     secs: j.status === 'manual' || j.status === 'skipped' ? null : jobSeconds(j, c.now), start: j.startedAt,
@@ -715,6 +720,9 @@ export function ticks(mins: number, cells: number): { unit: string; marks: Array
 
 /* ---------- drawing ---------- */
 
+/** Columns kept right of the longest bar for what a job says after it ("~12m left  261/293") while one runs: a running job's bar is the longest one. */
+const NOTE_W = 24;
+
 const barColor = (j: JobItem): string => (j.status === 'failed' ? (j.allowFail ? CORD.sun : CORD.red) : j.status === 'running' ? CORD.sky : CORD.lime);
 
 function shardState(r: ShardItem): CiStatus {
@@ -803,7 +811,7 @@ export function drawDetail(dt0: Detail, s1: DetailState, full: number, h: number
   const bars = w >= 84 && windows.size > 0;
   const span = Math.max(1, ...[...windows.values()].map((r) => (r.end - r.t0) / 1000));
   // past 130 columns longer bars say nothing more
-  const barW = Math.max(10, Math.min(130, w - xBar - 2));
+  const barW = Math.max(10, Math.min(130, w - xBar - 2 - (dt.blocks.some((b) => jobsOfRows([b]).some(isRunning)) ? NOTE_W : 0)));
 
   cv.text(2, top, dt.mr || dt.id.startsWith('car:') ? 'Pipeline' : 'Jobs', INK.mut);
   if (bars && barW > 24) {

@@ -1,3 +1,4 @@
+import { parseTestProgress, type TestProgress } from '../dash/testprogress.ts';
 import { glabRest, type ApiResult, type GlabDeps } from './glab.ts';
 import { redactSecrets } from './parse.ts';
 import { sanitize } from './sanitize.ts';
@@ -41,6 +42,8 @@ export interface TraceFollow {
   changed: boolean;
   /** Lines before these were left out (more than maxLines, or only the end of a long log was read). */
   truncated: boolean;
+  /** The test count read over the WHOLE log, when the answer was the whole log: its header sits near the start, outside the lines kept. */
+  tests?: TestProgress | null;
 }
 
 export interface TraceFollowResult {
@@ -115,6 +118,7 @@ export async function fetchTraceFollow(
   let text = typeof result.body === 'string' ? result.body : result.body == null ? '' : JSON.stringify(result.body);
   const range = result.httpStatus === 206 ? contentRange(result.headers['content-range']) : null;
   const totalBytes = range ? range.total : Buffer.byteLength(text);
+  const tests = range ? null : parseTestProgress(followLines(text, Number.MAX_SAFE_INTEGER, false).lines);
   // a whole log (a running job ignores Range) can be tens of MB: only its end is worth cleaning
   let cut = (range?.start ?? 0) > 0;
   if (text.length > tail) {
@@ -122,5 +126,5 @@ export async function fetchTraceFollow(
     cut = true;
   }
   const { lines, truncated } = followLines(text, maxLines, cut);
-  return done({ lines, totalBytes, changed: opts.sinceBytes === undefined || opts.sinceBytes !== totalBytes, truncated });
+  return done({ lines, totalBytes, changed: opts.sinceBytes === undefined || opts.sinceBytes !== totalBytes, truncated, ...(tests ? { tests } : {}) });
 }

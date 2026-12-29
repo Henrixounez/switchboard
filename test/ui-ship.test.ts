@@ -712,3 +712,16 @@ test('ship: a stage that finishes under the cursor keeps its shard line', () => 
   till.tag!.jobs[1].status = 'success';
   assert.equal(ship.draw(ship.model(src), on, 200, 55).state.open?.job, 'shard:e2e@6000');
 });
+
+test('ship: a running job says its count and the time left beside its bar, the longest one of the pipeline', () => {
+  const src = source();
+  const m231 = src.gl!.mrs.find((m) => m.mr.iid === 231)!;
+  src.gl!.history.jobs[m231.mr.projectPath] = Array.from({ length: 6 }, () => ({ name: 'unit', status: 'success', duration: 14 * 60 })) as never;
+  src.gl!.testProgress = () => ({ done: 164, total: 293, failed: 0 });
+  const m = ship.model(src);
+  for (const size of [[100, 30], [140, 38], [200, 55]] as Array<[number, number]>) {
+    const text = run(m, [], size, ship.open(m, ship.init(), 'mr:' + m231.mr.key)).text;
+    const row = text.split('\n').find((l) => / unit /.test(l) && l.includes('▆'))!;
+    assert.match(row, /▆ +~4m left +164\/293/, size.join('x') + '\n' + text);
+  }
+});

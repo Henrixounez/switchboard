@@ -72,6 +72,11 @@ export function parseTestProgress(lines: readonly string[]): TestProgress | null
   return vt && vt.total > 0 && vt.done <= vt.total ? vt : null;
 }
 
+/** Two reads of one job's count: the one further along (the log pane's may be old once the cursor has left the job). */
+export function furthest(a: TestProgress | null, b: TestProgress | null): TestProgress | null {
+  return a && b ? (b.done > a.done ? b : a) : a ?? b;
+}
+
 /** "94/231", or "94/231 ✘2" once something failed. */
 export function testProgressText(p: TestProgress): string {
   return p.done + '/' + p.total + (p.failed ? ' ✘' + p.failed : '');

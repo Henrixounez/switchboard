@@ -85,6 +85,7 @@ export class LogReader {
   progress(jobId: number): TestProgress | null {
     const e = this.cache.get(jobId);
     if (!e) return null;
+    if (e.data.tests) return e.data.tests;
     if (!e.tp || e.tp.lines !== e.data.lines) e.tp = { lines: e.data.lines, value: parseTestProgress(e.data.lines) };
     return e.tp.value;
   }
@@ -132,7 +133,7 @@ export class LogReader {
       if (r.throttled) { entry.sentAt = this.deps.now() - LOG_FOLLOW_MS + r.retryInMs; return; }
       const at = this.deps.now();
       if (!r.value) entry.data = { ...entry.data, loading: false, fetchedAt: at, error: 'log read failed' + (r.result?.httpStatus ? ' (HTTP ' + r.result.httpStatus + ')' : '') };
-      else if (r.value.changed || since === undefined) entry.data = { lines: r.value.lines, totalBytes: r.value.totalBytes, truncated: r.value.truncated, fetchedAt: at, error: null, loading: false };
+      else if (r.value.changed || since === undefined) entry.data = { lines: r.value.lines, totalBytes: r.value.totalBytes, truncated: r.value.truncated, tests: r.value.tests, fetchedAt: at, error: null, loading: false };
       else entry.data = { ...entry.data, fetchedAt: at, error: null, loading: false };
       this.deps.changed();
     }, (err: Error) => {

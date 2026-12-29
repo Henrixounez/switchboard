@@ -42,6 +42,8 @@ export interface LogData {
   fetchedAt: number | null;
   error: string | null;
   loading: boolean;
+  /** The test count of the whole log (TraceFollow.tests): the lines kept no longer hold the header of a long one. */
+  tests?: import('./testprogress.ts').TestProgress | null;
 }
 
 /** A key as the pane sees it: the caller maps its own key events onto these. */
