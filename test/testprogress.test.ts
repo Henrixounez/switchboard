@@ -158,3 +158,15 @@ test('furthest: of two reads of one job the one further along wins', () => {
   assert.equal(furthest(null, a), a);
   assert.equal(furthest(a, null), a);
 });
+
+const PLAN = '[lanes] 310 discovered, 309 selected: 2 lane(s) [146 files/299 s, 161 files/299 s], serial 2 (52 without a timing, weighted 0.8 s)';
+const laneLine = (lane: string, mark: string, file: string, inside = '55 tests') => '[' + lane + '] \x1b[32m ' + mark + '\x1b[39m ' + file + ' \x1b[2m(' + inside + ')\x1b[22m 753ms';
+
+test('parse: vitest in lanes counts finished files against the files planned for this job, the serial ones with the first lane', () => {
+  assert.equal(parseTestProgress([PLAN]), null, 'which lane this job runs is not known yet');
+  const second = [PLAN, laneLine('shard 2', '✓', 'src/a.e2e.spec.ts'), laneLine('shard 2', '✓', 'src/a.e2e.spec.ts'), '[shard 2]    ✓ E2E, a suite (55)', '[shard 2]  ❯ src/a.e2e.spec.ts:12:3', laneLine('shard 2', '❯', 'src/b.e2e.spec.ts', '5 tests | 1 failed')];
+  assert.deepEqual(parseTestProgress(second), { done: 2, total: 161, failed: 1, unit: 'files' });
+  const first = [PLAN, laneLine('shard 1', '✓', 'src/c.e2e.spec.ts'), laneLine('serial', '↓', 'src/stripe/stripe.e2e.spec.ts', '4 tests | 4 skipped'), '[serial]  Test Files  1 passed | 1 skipped (2)'];
+  assert.deepEqual(parseTestProgress(first), { done: 2, total: 148, failed: 0, unit: 'files' });
+  assert.equal(testProgressText({ done: 120, total: 161, failed: 1, unit: 'files' }), '120/161 files ✘1');
+});

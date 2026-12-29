@@ -720,8 +720,11 @@ export function ticks(mins: number, cells: number): { unit: string; marks: Array
 
 /* ---------- drawing ---------- */
 
-/** Columns kept right of the longest bar for what a job says after it ("~12m left  261/293") while one runs: a running job's bar is the longest one. */
-const NOTE_W = 24;
+/** Columns kept right of the bars for what a running job says after its own ("~12m left  261/293"): its bar is the longest one. */
+function noteRoom(dt: Detail): number {
+  const said = dt.blocks.flatMap((b) => jobsOfRows([b])).filter(isRunning).map((j) => j.note.length);
+  return said.length ? Math.min(32, Math.max(8, ...said)) + 2 : 0;
+}
 
 const barColor = (j: JobItem): string => (j.status === 'failed' ? (j.allowFail ? CORD.sun : CORD.red) : j.status === 'running' ? CORD.sky : CORD.lime);
 
@@ -811,7 +814,7 @@ export function drawDetail(dt0: Detail, s1: DetailState, full: number, h: number
   const bars = w >= 84 && windows.size > 0;
   const span = Math.max(1, ...[...windows.values()].map((r) => (r.end - r.t0) / 1000));
   // past 130 columns longer bars say nothing more
-  const barW = Math.max(10, Math.min(130, w - xBar - 2 - (dt.blocks.some((b) => jobsOfRows([b]).some(isRunning)) ? NOTE_W : 0)));
+  const barW = Math.max(10, Math.min(130, w - xBar - 2 - noteRoom(dt)));
 
   cv.text(2, top, dt.mr || dt.id.startsWith('car:') ? 'Pipeline' : 'Jobs', INK.mut);
   if (bars && barW > 24) {
