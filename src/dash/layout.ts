@@ -1,6 +1,6 @@
 import type { QuotaView } from './data.ts';
 import type { Projection } from '../cost/quota.ts';
-import { cloudMark, detailOf, detailWithCi, displayTitle, formatAge, listGlyph } from '../render.ts';
+import { detailOf, detailWithCi, displayTitle, formatAge, listGlyph, rowIcon } from '../render.ts';
 import { stripLeadingEmoji } from '../phase.ts';
 import type { UiState, DashCtx } from './keys.ts';
 import { filterMenu, filterPhases, itemKeys, menuEntries, toCtx } from './keys.ts';
@@ -286,7 +286,7 @@ export function rowCols(rows: DashRow[], now?: number): RowCols {
   for (const r of rows) {
     cols.numW = Math.max(cols.numW, String(r.s.number).length);
     cols.glyphW = Math.max(cols.glyphW, Math.min(2, strWidth(rowGlyph(r))));
-    cols.phaseW = Math.max(cols.phaseW, Math.min(2, strWidth(narrowEmoji(r.s.phase?.emoji ?? ''))));
+    cols.phaseW = Math.max(cols.phaseW, Math.min(2, strWidth(narrowEmoji(rowIcon(r.s)))));
     cols.ageW = Math.max(cols.ageW, visibleWidth(ageCell(r, plainPaint, { now })));
     if ((r.ci ? r.ci.view.tone : r.pr ? r.pr.tone : null) || r.links?.length) cols.mr = true;
     cols.mrW = Math.max(cols.mrW ?? 1, visibleWidth(mrCell(r, plainPaint, false)));
@@ -344,7 +344,7 @@ export function glyphCell(g: string): string {
 
 /** The list's title: the session's name without its leading emoji (the phase emoji has its own cell in the row). */
 export function listTitle(r: DashRow): string {
-  return (r.pinned ? '★ ' : '') + (channelLive(r) ? CHANNEL_MARK + ' ' : '') + cloudMark(r.s) + stripLeadingEmoji(r.s.title);
+  return (r.pinned ? '★ ' : '') + (channelLive(r) ? CHANNEL_MARK + ' ' : '') + stripLeadingEmoji(r.s.title);
 }
 
 /**
@@ -362,7 +362,7 @@ export function rowLine(r: DashRow, selected: boolean, width: number, c: Paint, 
   const num = String(s.number).padStart(k.numW);
   const glyph = c(GLYPH_CODE[rowState(r)] ?? '', cell(rowGlyph(r), k.glyphW));
   // the lifecycle phase emoji, measured into its cell (no cell at all when phases are off)
-  const phase = k.phaseW ? cell(s.phase?.emoji ?? '', k.phaseW) + ' ' : '';
+  const phase = k.phaseW ? cell(rowIcon(s), k.phaseW) + ' ' : '';
   const right = ' ' + padW(ageCell(r, c, o), k.ageW, true) + (k.mr ? ' ' + padW(mrCell(r, c, !!o.stale), k.mrW ?? 1) : '') + (k.track ? ' ' + trackCell(r, c, !!o.stale) : '') + (k.cost ? ' ' + padW(r.costUsd != null ? c('90', fmtUsd(r.costUsd)) : '', k.costW ?? 0, true) : '') + ' ';
   const fixed = 3 + k.numW + 1 + k.glyphW + 1 + (k.phaseW ? k.phaseW + 1 : 0) + visibleWidth(right);
   const room = Math.max(4, width - fixed);

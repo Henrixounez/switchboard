@@ -22,7 +22,7 @@ import { median } from '../../gitlab/session.ts';
 import type { Mr } from '../../gitlab/types.ts';
 import type { Recap } from '../../dash/recap.ts';
 import { cleanNext, type ResumeEntry } from '../../history/resume.ts';
-import { cloudMark, formatAge, formatDuration } from '../../render.ts';
+import { formatAge, formatDuration, rowIcon } from '../../render.ts';
 import type { ChannelPending } from '../../channel/state.ts';
 import { sanitize } from '../../gitlab/sanitize.ts';
 import { Canvas } from '../canvas.ts';
@@ -272,10 +272,10 @@ function sessionLine(r: DashRow, src: Source, fleet: Map<string, GlMr>): LineInf
   const cord: Cord = link
     ? cordOfMr(link, ship, raw, { now: src.now, etaAt: r.etaAt, history: raw ? src.gl?.history.pipelines[raw.projectPath] : undefined, red: mr?.red })
     : { at: 0, end: s.state === 'idle' ? '○' : s.state === 'failed' || s.state === 'stuck' ? '✗' : s.state === 'needs-you' ? '‖' : '●', note: '', bad: s.state === 'failed' || s.state === 'stuck', dashed: s.state === 'idle', tone: null };
-  const emoji = s.phase?.emoji ?? '';
+  const emoji = rowIcon(s);
   return {
     id: s.id, kind: 'session', n: s.number, emoji,
-    title: cloudMark(s) + one(emoji && s.title.startsWith(emoji) ? s.title.slice(emoji.length) : s.title),
+    title: one(emoji && s.title.startsWith(emoji) ? s.title.slice(emoji.length) : s.title),
     project: r.groupLabel, worktree: r.info?.worktree ?? null, branch: r.info?.branch ? one(r.info.branch) : null, state, stateWord: state, sub: subOf(r, request, src.now),
     doing: s.state === 'working' ? one(s.reason?.kind === 'background' ? s.reason.detail : s.summary) : '',
     cost: r.costUsd, ctxPct: r.ctxPct, ctxTokens: r.ctxTokens, coldInMs: r.coldInMs ?? null, coldMin: r.coldMin,

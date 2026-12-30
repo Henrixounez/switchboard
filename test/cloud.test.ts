@@ -6,6 +6,7 @@ import { PassThrough } from 'node:stream';
 import { abortCloud, CLOUD_ARGS, cloudFile, readCloud, refreshCloud, runCloudList, STALE_MS } from '../src/cloud/feed.ts';
 import { cloudMr, parseCloudList, type CloudEntry } from '../src/cloud/sessions.ts';
 import { cloudConfig, DEFAULT_CONFIG, resolveConfig } from '../src/config.ts';
+import { configFile } from '../src/paths.ts';
 import { Collector, runDashboard, type DashIo } from '../src/dash/run.ts';
 import { layoutItems } from '../src/dash/view.ts';
 import { stripSgr } from '../src/dash/text.ts';
@@ -217,6 +218,12 @@ function screen(run: NonNullable<DashIo['cloud']>) {
 test('dashboard: its loop fetches, the row shows with the cloud mark', async () => {
   const t = screen(async () => ({ ok: true, sessions: entries(row('session_A1', { title: 'Refund in the cloud' })), truncated: false }));
   try { await t.until(/☁ Refund in the cloud/); } finally { await t.quit(); }
+});
+
+test('dashboard, patchbay: the cloud mark sits in the icon column, not in front of the name', async () => {
+  writeFileSync(configFile(), JSON.stringify({ dashboard: { look: 'patchbay' } }));
+  const t = screen(async () => ({ ok: true, sessions: entries(row('session_A1', { title: '👷 Refund in the cloud' })), truncated: false }));
+  try { await t.until(/☁ {2}👷 Refund in the cloud/); } finally { await t.quit(); }
 });
 
 test('dashboard: a refusal shows as unavailable', async () => {

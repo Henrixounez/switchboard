@@ -57,7 +57,7 @@ our handlers. `--settings <path>` targets another file (use it to rehearse on a 
 
 ## Cloud sessions
 
-Claude cloud sessions (claude.ai/code) show beside the local ones with a ☁ in front of their name: state, age, and Enter / `sb <n>` / `sb next` open their page. While `sb dash` runs it asks a headless `claude` for the list every `cloud.pollSeconds` (60) and writes `<state>/cloud.json`; every other command reads that file only, and drops rows older than 10 minutes. A session gets its merge request when its branch (not a trunk) is the source of exactly one open MR. They cannot be renamed or torn down from `sb`. The request is internal to the CLI and refused to programs started inside a Claude Code session: a failure shows as `cloud list unavailable: <reason>`. `cloud.enabled: false` turns it off.
+Claude cloud sessions (claude.ai/code) show beside the local ones with a ☁ in their icon column: state, age, and Enter / `sb <n>` / `sb next` open their page. While `sb dash` runs it asks a headless `claude` for the list every `cloud.pollSeconds` (60) and writes `<state>/cloud.json`; every other command reads that file only, and drops rows older than 10 minutes. A session gets its merge request when its branch (not a trunk) is the source of exactly one open MR. They cannot be renamed or torn down from `sb`. The request is internal to the CLI and refused to programs started inside a Claude Code session: a failure shows as `cloud list unavailable: <reason>`. `cloud.enabled: false` turns it off.
 
 ## Dashboard, cost and menu bar
 

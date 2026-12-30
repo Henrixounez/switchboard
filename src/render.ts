@@ -36,6 +36,9 @@ export function listGlyph(s: Pick<Session, 'state'>): string {
 /** In front of a cloud session's name in every row. */
 export const cloudMark = (s: Pick<Session, 'cloud'>): string => (s.cloud ? '☁ ' : '');
 
+/** A row's icon column: the cloud mark, else the lifecycle phase emoji. In the name it would push that row's name out of line. */
+export const rowIcon = (s: Pick<Session, 'cloud' | 'phase'>): string => (s.cloud ? '☁' : s.phase?.emoji ?? '');
+
 /** The name to show in a row: the phase emoji (or the cloud mark) in front of the name without its own leading emoji. */
 export function displayTitle(s: Pick<Session, 'title' | 'phase' | 'cloud'>): string {
   return s.phase ? s.phase.emoji + ' ' + stripLeadingEmoji(s.title) : cloudMark(s) + s.title;
