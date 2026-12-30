@@ -1072,3 +1072,14 @@ test('cloud sessions: after the local ones under their own heading, the phase fr
   press(r, { t: 'down' });
   assert.notEqual(r.s.sel, order && order[0], 'the arrows walk the list');
 });
+
+test('a cloud session says nothing of a tab, a cost or a context', () => {
+  const w = busy();
+  w.rows = [row(session(1, 'Polish plurals', 'needs-you', { pid: null, tty: null, cwd: '', reason: { kind: 'question', detail: 'Which plural?' }, cloud: { url: 'u', branch: null, repo: null, phase: null } }))];
+  const r = start(w, 200, 55);
+  press(r, { t: 'right' });
+  const out = text(r);
+  assert.match(out, /Answer in the Claude app/);
+  assert.equal(command(r, 'focus').label, 'Open in the Claude app');
+  assert.doesNotMatch(out, /its tab|cost not read|context not read/);
+});

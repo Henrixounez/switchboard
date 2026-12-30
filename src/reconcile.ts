@@ -285,7 +285,8 @@ export function orderSessions(sessions: Session[]): Session[] {
   const sorted = [...sessions].sort((a, b) => {
     const pa = PRIORITY[a.state] * 2 + (a.state === 'done' && !a.unseen ? 1 : 0);
     const pb = PRIORITY[b.state] * 2 + (b.state === 'done' && !b.unseen ? 1 : 0);
-    return pa - pb || a.since - b.since || (a.id < b.id ? -1 : 1);
+    // cloud ones after every local one, as the board lists them: the numbers run down the screen
+    return (a.cloud ? 1 : 0) - (b.cloud ? 1 : 0) || pa - pb || a.since - b.since || (a.id < b.id ? -1 : 1);
   });
   return sorted.map((s, i) => ({ ...s, number: i + 1 }));
 }

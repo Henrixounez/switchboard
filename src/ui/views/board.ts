@@ -295,7 +295,7 @@ function sessionLine(r: DashRow, src: Source, fleet: Map<string, GlMr>): LineInf
     next: cleanNext(r.info?.handoff?.nextStep), phase: s.phase?.id ?? null, unseen: s.unseen, pinned: r.pinned, archived: r.archived,
     channel: channelLive(r), channelUnproven: !!r.channel && !channelLive(r), shares: r.info?.collision?.sharedFiles.length ? r.info.collision.otherSessionIds.length : 0, request,
     wants: s.state === 'needs-you' && !request
-      ? { what: 'It ' + askWords(s.reason?.kind, s.reason?.tool), text: sanitize(s.reason?.detail ?? '') || 'Read it in its tab.' }
+      ? { what: 'It ' + askWords(s.reason?.kind, s.reason?.tool), text: sanitize(s.reason?.detail ?? '') || (s.cloud ? 'Read it in the Claude app.' : 'Read it in its tab.') }
       : null,
     cord, mr, mrs,
   };
@@ -1095,7 +1095,7 @@ function draw(m: BoardModel, s0: BoardState, w: number, h: number): Drawn<BoardS
 function openHints(t: Target, s: BoardState, shown: string | null): Array<[string, string]> {
   if (s.menu) return [['↑↓', 'choose'], ['enter', 'run it'], ['←', 'close']];
   const out: Array<[string, string]> = shown ? [['a', 'allow'], ['d', 'deny']] : [];
-  const does = t.kind === 'resume' ? 'reopen it' : t.line.kind === 'session' ? 'go to its tab' : t.line.mr?.url ? 'open in GitLab' : '';
+  const does = t.kind === 'resume' ? 'reopen it' : t.line.kind === 'session' ? (t.line.cloud ? 'open in Claude' : 'go to its tab') : t.line.mr?.url ? 'open in GitLab' : '';
   if (does) out.push(['enter', does]);
   out.push([';', 'actions'], ['←', 'back']);
   if (t.kind === 'resume' || t.line.kind === 'session') out.push(['↑↓', 'scroll']);
@@ -1121,7 +1121,7 @@ function listHints(m: BoardModel, s: BoardState, p: Page, shown: string | null):
   else if (t?.kind === 'resume') out.push(['enter', 'reopen it'], ['→', 'read it'], ['x', t.entry.dismissed ? 'bring it back' : 'dismiss']);
   else if (t?.kind === 'line' && t.line.kind === 'session') {
     if (shown) out.push(['a', 'allow'], ['d', 'deny']);
-    out.push(['enter', 'go to its tab'], ['→', 'read it'], ...(t.line.channel ? [['r', 'write to it'] as [string, string]] : []));
+    out.push(['enter', t.line.cloud ? 'open in Claude' : 'go to its tab'], ['→', 'read it'], ...(t.line.channel ? [['r', 'write to it'] as [string, string]] : []));
   } else if (t) out.push(['→', call?.type === 'red' ? 'see the log' : 'open it'], ['o', 'open in GitLab']);
   out.push(...back, ['↑↓', 'move']);
   if (s.filter) out.push(['esc', 'clear filter']);

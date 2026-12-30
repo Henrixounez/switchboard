@@ -227,7 +227,7 @@ export function lineCommands(t: Target, phases: PhaseChoice[], writes: boolean):
   const l = t.line;
   const session = l.kind === 'session';
   const sessionOnly = 'no session owns this merge request';
-  if (session) add('focus', 'Go to its tab', run({ t: 'focus', id: l.id }), 'enter');
+  if (session) add('focus', l.cloud ? 'Open in the Claude app' : 'Go to its tab', run({ t: 'focus', id: l.id }), 'enter');
   else no('focus', 'Go to its tab', sessionOnly);
   if (session) {
     add('rename', 'Rename it', renameAsk(l.id, l.title), 'n');
@@ -421,9 +421,9 @@ function facts(t: Target, now: number): Seg[][] {
   else if (l.doing && !(l.background && /background/i.test(l.doing))) add(l.doing);
   if (l.phase) add(l.phase);
   add(l.project + (l.worktree && l.worktree !== l.project ? ', worktree ' + l.worktree : ''));
-  add(l.cost !== null ? money(l.cost) : 'cost not read yet');
+  if (!l.cloud) add(l.cost !== null ? money(l.cost) : 'cost not read yet');
   const tokens = l.ctxTokens !== null ? Math.round(l.ctxTokens / 1000) + 'k tokens' : '';
-  add(l.ctxPct !== null ? 'context ' + Math.round(l.ctxPct) + '%' + (tokens ? ', ' + tokens : '') : 'context ' + (tokens || 'not read yet'), l.ctxPct !== null ? ctxColor(l.ctxPct) : INK.mut);
+  if (!l.cloud) add(l.ctxPct !== null ? 'context ' + Math.round(l.ctxPct) + '%' + (tokens ? ', ' + tokens : '') : 'context ' + (tokens || 'not read yet'), l.ctxPct !== null ? ctxColor(l.ctxPct) : INK.mut);
   const main = l.mr;
   for (const mr of [...(main ? [main] : []), ...l.mrs.filter((x) => x.key !== main?.key)]) {
     const note = mr === main ? l.cord.note || mr.state : mr.red ? 'checks failed' : mr.state;
@@ -624,7 +624,7 @@ export function drawDetail(cv: Canvas, i: OpenInput): OpenDrawn {
       if (req && req.complete && l.channel && !cut) {
         shown = req.id;
         cv.text(x, y++, 'a allow · d deny · r write to it', INK.ink, { bold: true, max: w });
-      } else cv.text(x, y++, (req && !req.complete ? 'Not the whole call. ' : '') + 'Answer in its tab (enter).', INK.mut, { max: w });
+      } else cv.text(x, y++, (req && !req.complete ? 'Not the whole call. ' : '') + (l.cloud ? 'Answer in the Claude app (enter).' : 'Answer in its tab (enter).'), INK.mut, { max: w });
       y++;
     }
     const red = l.mrs.find((m) => m.red)?.red;

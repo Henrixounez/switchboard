@@ -17,7 +17,7 @@ import { readLinks } from '../src/gitlab/links.ts';
 import { ciEntries } from '../src/gitlab/rows.ts';
 import type { Mr } from '../src/gitlab/types.ts';
 import { gitInfo } from '../src/project/git.ts';
-import { nextTarget, reconcile, type Snapshot } from '../src/reconcile.ts';
+import { nextTarget, orderSessions, reconcile, type Snapshot } from '../src/reconcile.ts';
 import { renameSession, suggestForSession } from '../src/rename-run.ts';
 import { formatList } from '../src/render.ts';
 import { runTeardownCli } from '../src/teardown/cli.ts';
@@ -267,4 +267,9 @@ test('next: a local session comes first, however long a cloud one has waited', (
   const s = (id: string, cloud: boolean, since: number) => ({ id, state: 'needs-you' as const, since, unseen: false, tab: null, ...(cloud ? { cloud: { url: 'u', branch: null, repo: null } } : {}) }) as unknown as Parameters<typeof nextTarget>[0][number];
   assert.equal(nextTarget([s('cloud', true, 1), s('local', false, 2)])?.id, 'local');
   assert.equal(nextTarget([s('cloud', true, 1)])?.id, 'cloud');
+});
+
+test('order: cloud rows are numbered after every local one, even a waiting one', () => {
+  const s = (id: string, state: string, cloud: boolean) => ({ id, state, since: 1, unseen: false, ...(cloud ? { cloud: { url: 'u', branch: null, repo: null } } : {}) }) as unknown as Parameters<typeof orderSessions>[0][number];
+  assert.deepEqual(orderSessions([s('c', 'needs-you', true), s('l', 'idle', false)]).map((x) => [x.id, x.number]), [['l', 1], ['c', 2]]);
 });
