@@ -4,11 +4,14 @@ import { setSessionPhase } from '../phase-cli.ts';
 import { renameEnded, renameSession, suggestForSession } from '../rename-run.ts';
 import { ttyOf } from '../proc.ts';
 import { focusSession } from '../focus.ts';
+import { alertCloud } from '../cloud/alerts.ts';
+import { namedMrs } from '../cloud/sessions.ts';
 import { abortCloud, refreshCloud, type CloudRunner } from '../cloud/feed.ts';
 import { CostIndex } from '../cost/index.ts';
 import { sharedCostIndex } from '../insights/cost.ts';
 import { readAgents, takeSnapshot } from '../gather.ts';
 import { chooseBackend } from '../notify/backend.ts';
+import { smartQuiet } from '../notify/smart-quiet.ts';
 import { blockedWarning } from '../notify/health.ts';
 import { sweepSeen } from '../notify/watch.ts';
 import { isArchived, isPinned, setArchived, setDismissed, setPinned } from '../prefs.ts';
@@ -49,7 +52,7 @@ import { glPeek, type GlPeek } from './glpeek.ts';
 import { ENTER_ALL, LEAVE_ALL, diffFrame } from './screen.ts';
 import { dashSettings } from './settings.ts';
 import { configPathLabel, findSetting, fmtSetting, REMOVE, SETTINGS, settingDefs, settingValues, writeConfigValue, type KnownProject, type SettingDef } from './config-edit.ts';
-import { appendLinks, foldLinks, joinBranch, linkKey, manualLink, readLinks, rowLinks, type LinkIndex, type LinkRecord, type RowLink } from '../gitlab/links.ts';
+import { appendLinks, foldLinks, joinBranch, joinNamed, linkKey, manualLink, readLinks, rowLinks, type LinkIndex, type LinkRecord, type RowLink } from '../gitlab/links.ts';
 import { sessionGit } from '../gitlab/rows.ts';
 import { readMerged } from '../gitlab/lot3-cache.ts';
 import { readReleaseState } from '../gitlab/release-watch.ts';
@@ -290,15 +293,19 @@ export class Collector {
   joinLinks(now: number): void {
     try {
       const recs = readLinks();
-      let idx = foldLinks(recs);
+      const fleet = readFleetCache()?.fleet?.mrs ?? [];
+      // every open MR that names a cloud session is that session's, whatever branch the service reports; before the branch match, which is weaker
+      const named = this.sessions.filter((s) => s.cloud).flatMap((s) => namedMrs(s.id, fleet).map((m) => ({ session: s.id, project: m.projectPath, iid: m.iid })));
+      const said = joinNamed(recs, named, now);
+      let idx = foldLinks([...recs, ...said]);
       const j = joinBranch(idx, [...this.ci].map(([session, e]) => ({ session, project: e.mr.projectPath, iid: e.mr.iid })), now, new Set(this.sessions.map((s) => s.id)));
       for (const sid of j.drop) this.ci.delete(sid);
-      if (j.add.length) {
-        try { appendLinks(j.add); } catch { /* read-only state dir: the live match still shows */ }
-        idx = foldLinks([...recs, ...j.add]);
+      const add = [...said, ...j.add];
+      if (add.length) {
+        try { appendLinks(add); } catch { /* read-only state dir: the live match still shows */ }
+        idx = foldLinks([...recs, ...add]);
       }
       this.links = idx;
-      const fleet = readFleetCache()?.fleet?.mrs ?? [];
       const merged = readMerged();
       this.rowLinks = new Map();
       for (const s of this.sessions) {
@@ -1487,7 +1494,7 @@ export async function runDashboard(rawAdapter: TerminalAdapter, io: DashIo = { s
       try { touchDashAlive(t); } catch { /* no state dir */ }
       if (!io.quietly) kickIndex(t);
       // beside the screen: the answer lands in cloud.json and a later tick shows it
-      if (!io.quietly || io.cloud) void refreshCloud(col.cfg, { run: io.cloud });
+      if (!io.quietly || io.cloud) void refreshCloud(col.cfg, { run: io.cloud, changed: (prev, next) => { void alertCloud(prev, next, { cfg: col.cfg, backend: chooseBackend(col.cfg.notifications.backend, col.cfg.notifications.icons !== false), quiet: readRuntime().quiet || smartQuiet(col.cfg) !== null }).catch(() => {}); } });
       if (!io.quietly && t - watcherAt > 30_000 && gitlabEnabled(col.cfg.gitlab)) {
         watcherAt = t;
         ensureWatcher();

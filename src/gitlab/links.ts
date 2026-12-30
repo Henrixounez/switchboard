@@ -199,6 +199,12 @@ export function joinBranch(idx: LinkIndex, branch: Array<{ session: string; proj
   return { drop, add };
 }
 
+/** Pure: "created" records for the merge requests that name a session in their description, once each: a link the user removed stays removed. */
+export function joinNamed(recs: LinkRecord[], named: Array<{ session: string; project: string; iid: number }>, now: number): LinkRecord[] {
+  const known = new Set(recs.map((r) => pairKey(r.session, linkKey(r.project, r.iid))));
+  return named.filter((n) => !known.has(pairKey(n.session, linkKey(n.project, n.iid)))).map((n) => ({ ...n, source: 'created' as const, at: now }));
+}
+
 /**
  * Pure: the record a "link / unlink MR !…" prompt writes, or why it writes none. "!231" alone is looked up among the open and
  * merged MRs the watcher knows (the session's own project first); "group/project!231" is taken as typed. An unlink names one

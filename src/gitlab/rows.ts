@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { cloudMr } from '../cloud/sessions.ts';
+import { cloudMr, namedMrs } from '../cloud/sessions.ts';
 import type { Config } from '../config.ts';
 import type { Session } from '../state/model.ts';
 import { readGitFs, readHeadSha, type GitFs } from '../project/gitfs.ts';
@@ -70,15 +70,15 @@ function masterJobsOf(ctx: CiContext, mr: Mr): string[] | null {
 }
 
 /** A cloud session has no checkout: its repository and branch stand in for one, once they name a single open MR. */
-function cloudGit(c: NonNullable<Session['cloud']>, fleet: Fleet): SessionGit | null {
-  const mr = cloudMr(c, fleet.mrs);
+function cloudGit(id: string, c: NonNullable<Session['cloud']>, fleet: Fleet): SessionGit | null {
+  const mr = namedMrs(id, fleet.mrs)[0] ?? cloudMr(c, fleet.mrs);
   return mr ? { projectPath: mr.projectPath, branch: mr.sourceBranch, headSha: mr.diffHeadSha, mainRoot: null } : null;
 }
 
 /** The CI view of one session, or null when its branch has no open MR in the fleet cache. */
 export function ciEntryFor(s: { id: string; cwd: string; cloud?: Session['cloud'] }, ctx: CiContext, deps: { git?: SessionGit | null; pushedAt?: number | null } = {}): CiEntry | null {
   if (!ctx.fleet) return null;
-  const git = deps.git !== undefined ? deps.git : s.cloud ? cloudGit(s.cloud, ctx.fleet) : sessionGit(s.cwd);
+  const git = deps.git !== undefined ? deps.git : s.cloud ? cloudGit(s.id, s.cloud, ctx.fleet) : sessionGit(s.cwd);
   const mr = mrFor(ctx.fleet, git?.projectPath ?? null, git?.branch ?? null);
   if (!mr || !git) return null;
   const pid = mr.pipeline?.id ?? null;

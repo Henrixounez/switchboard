@@ -89,7 +89,7 @@ export function readCloud(cfg: Config, now: number): { sessions: CloudEntry[]; n
 let running: { done: Promise<void>; abort: AbortController } | null = null;
 
 /** The dashboard's loop: one fetch at a time, every pollSeconds, written to cloud.json. null when nothing is due; never rejects. */
-export function refreshCloud(cfg: Config, deps: { run?: CloudRunner; now?: () => number } = {}): Promise<void> | null {
+export function refreshCloud(cfg: Config, deps: { run?: CloudRunner; now?: () => number; /** Two answers in a row, both read: what the alerts compare. */ changed?: (prev: CloudEntry[], next: CloudEntry[]) => void } = {}): Promise<void> | null {
   const c = cloudConfig(cfg);
   if (!c.enabled || running || (!deps.run && muted())) return null;
   const now = deps.now ?? Date.now;
@@ -109,6 +109,8 @@ export function refreshCloud(cfg: Config, deps: { run?: CloudRunner; now?: () =>
         : { attemptedAt: at, fetchedAt: prev?.fetchedAt ?? null, error: r.reason, truncated: prev?.truncated ?? false, sessions: prev?.sessions ?? [] };
       // titles and summaries may hold secrets: readable by you alone
       writeJsonAtomic(cloudFile(), next, 0o600);
+      // after a long silence there is nothing to compare with: everything would be news at once
+      if (r.ok && prev && prev.fetchedAt !== null && at - prev.fetchedAt < STALE_MS) deps.changed?.(prev.sessions, r.sessions);
     })
     .catch(() => { /* a full disk must not stop the dashboard */ })
     .finally(() => { running = null; });

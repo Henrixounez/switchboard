@@ -150,6 +150,8 @@ export interface Mr {
   sourceBranch: string;
   targetBranch: string;
   diffHeadSha: string;
+  /** The Claude cloud session the description names on a "Session cloud: <url>" line, as session_…. */
+  cloudSession?: string | null;
   /** detailedMergeStatus lowercased ("mergeable", "unchecked", "conflict", ...); "unknown" when absent. */
   mergeStatus: string;
   conflicts: boolean;

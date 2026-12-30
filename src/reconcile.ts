@@ -171,7 +171,7 @@ function shortProject(cwd: string): string {
 }
 
 /** A cloud session's row. The service's own words decide the state: a silent one is never 'stuck' or 'ended'. */
-function cloudSession(c: CloudEntry, now: number, cfg: Config): Session {
+export function cloudSession(c: CloudEntry, now: number, cfg: Config): Session {
   const asks = c.worker === 'requires_action' || (c.worker !== 'running' && ['need_input', 'blocked', 'waiting'].includes(c.category ?? ''));
   const state: SessionState = asks ? 'needs-you' : c.worker === 'running' ? 'working' : c.category === 'failed' ? 'failed' : c.category === 'review_ready' || c.category === 'completed' ? 'done' : 'idle';
   const why = c.needs || c.detail;

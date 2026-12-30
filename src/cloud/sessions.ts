@@ -63,6 +63,12 @@ export function parseCloudList(r: any): CloudResult {
   return { ok: true, sessions: r.sessions.map(entryOf).filter((x: CloudEntry | null): x is CloudEntry => x !== null), truncated: r.truncated === true };
 }
 
+/** The open merge requests whose description names this session, most recently updated first: surer than any branch. */
+export function namedMrs(id: string, mrs: readonly Mr[]): Mr[] {
+  const name = id.replace(/^cse_/, 'session_');
+  return mrs.filter((m) => m.cloudSession === name).sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
+}
+
 /** Branches that many sessions start from: sitting on one says nothing about which merge request is theirs. */
 const TRUNKS = new Set(['master', 'main', 'develop', 'dev', 'trunk', 'staging', 'production']);
 

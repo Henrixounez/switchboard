@@ -102,6 +102,7 @@ function gqlMr(v: unknown): Mr | null {
     title: str(m.title),
     webUrl: str(m.webUrl),
     draft: bool(m.draft),
+    cloudSession: namedSession(str(m.description)),
     sourceBranch: str(m.sourceBranch),
     targetBranch: str(m.targetBranch),
     diffHeadSha: str(m.diffHeadSha),
@@ -118,6 +119,11 @@ function gqlMr(v: unknown): Mr | null {
     labels: names(m.labels, 'title'),
     pipeline: gqlPipeline(m.headPipeline, originOf(str(m.webUrl))),
   };
+}
+
+/** Only the line its creator writes: a url quoted in the text ("follow-up of …") names nothing. The description is not kept. */
+export function namedSession(description: string): string | null {
+  return /^Session cloud ?: https:\/\/claude\.ai\/code\/(session_[A-Za-z0-9]+)\s*$/m.exec(description)?.[1] ?? null;
 }
 
 /** The fleet GraphQL answer -> Fleet; null when it carries no currentUser or any errors[] (a half answer is never trusted: a missing MR would read as merged). */

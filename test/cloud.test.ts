@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { PassThrough } from 'node:stream';
+import { alertCloud } from '../src/cloud/alerts.ts';
 import { abortCloud, CLOUD_ARGS, cloudFile, readCloud, refreshCloud, runCloudList, STALE_MS } from '../src/cloud/feed.ts';
 import { cloudMr, parseCloudList, type CloudEntry } from '../src/cloud/sessions.ts';
 import { cloudConfig, DEFAULT_CONFIG, resolveConfig } from '../src/config.ts';
@@ -12,7 +13,9 @@ import { diffFrame, fitTerminal } from '../src/dash/screen.ts';
 import { layoutItems } from '../src/dash/view.ts';
 import { stripSgr } from '../src/dash/text.ts';
 import { focusSession } from '../src/focus.ts';
+import { FLEET_QUERY } from '../src/gitlab/api.ts';
 import { writeFleetCache } from '../src/gitlab/cache.ts';
+import { namedSession, parseFleet } from '../src/gitlab/parse.ts';
 import { readLinks } from '../src/gitlab/links.ts';
 import { ciEntries } from '../src/gitlab/rows.ts';
 import type { Mr } from '../src/gitlab/types.ts';
@@ -272,4 +275,47 @@ test('next: a local session comes first, however long a cloud one has waited', (
 test('order: cloud rows are numbered after every local one, even a waiting one', () => {
   const s = (id: string, state: string, cloud: boolean) => ({ id, state, since: 1, unseen: false, ...(cloud ? { cloud: { url: 'u', branch: null, repo: null } } : {}) }) as unknown as Parameters<typeof orderSessions>[0][number];
   assert.deepEqual(orderSessions([s('c', 'needs-you', true), s('l', 'idle', false)]).map((x) => [x.id, x.number]), [['l', 1], ['c', 2]]);
+});
+
+test('mr: the line its creator writes names the session, a url quoted in the text does not', () => {
+  assert.equal(namedSession('## Contexte\n\nSession cloud : https://claude.ai/code/session_A1\n'), 'session_A1');
+  assert.equal(namedSession('Session cloud: https://claude.ai/code/session_A1'), 'session_A1');
+  assert.equal(namedSession('follow-up of https://claude.ai/code/session_A1 (see there)'), null);
+  assert.equal(parseFleet({ data: { currentUser: { username: 'u', authoredMergeRequests: { nodes: [{ iid: '7', project: { fullPath: 'g/p' }, description: 'Session cloud : https://claude.ai/code/session_A1' }] } } } }, NOW)?.mrs[0]?.cloudSession, 'session_A1');
+  assert.match(FLEET_QUERY, /iid title description /);
+});
+
+test('mr: every open one that names the session is linked in the ledger, without a branch, once', async () => {
+  cacheCloud([...entries(row('cse_A1', { current_branch: null, branch: null, repository: undefined }))]);
+  fleetOf([mr(1, { cloudSession: 'session_A1' }), mr(2, { sourceBranch: 'follow-up', cloudSession: 'session_A1' }), mr(3, { sourceBranch: 'other', cloudSession: 'session_ZZ' })]);
+  const col = new Collector();
+  await col.refresh(adapter, { tint: false, sweep: false, writeList: false });
+  await col.refresh(adapter, { tint: false, sweep: false, writeList: false });
+  assert.deepEqual(col.rowLinks.get('cse_A1')?.map((l) => l.iid).sort(), [1, 2]);
+  assert.deepEqual(readLinks().map((l) => [l.iid, l.source]).sort(), [[1, 'created'], [2, 'created']]);
+});
+
+test('alerts: what now waits, finished or failed speaks once; what went back to work loses its banner', async () => {
+  const posted: Array<[string, string]> = [], removed: string[] = [];
+  const backend = { name: 'x', post: async () => ({}), remove: async (g: string) => { removed.push(g); } } as never;
+  const run = (prev: CloudEntry[], next: CloudEntry[], quiet = false) => alertCloud(prev, next, { cfg: DEFAULT_CONFIG, backend, quiet, now: NOW, post: async (o) => { posted.push([o.kind, o.group]); } });
+  const at_ = (id: string, o: Record<string, unknown> = {}) => entries(row(id, o))[0];
+  const working = { worker_status: 'running' };
+  await run([at_('session_A', working), at_('session_B', working)], [at_('session_A', { unread: true }), at_('session_B', { worker_status: 'requires_action' })]);
+  assert.deepEqual(posted, [['done', 'session_A'], ['needs-you', 'session_B']]);
+  posted.length = 0;
+  // the same states again, one already read on claude.ai, a new finished one: nothing
+  await run([at_('session_A', { unread: true }), at_('session_C', working)], [at_('session_A', { unread: true }), at_('session_C'), at_('session_D', { unread: true })]);
+  assert.deepEqual([posted, removed], [[], []]);
+  await run([at_('session_B', { worker_status: 'requires_action' })], [at_('session_B', working), at_('session_E', { worker_status: 'requires_action' })]);
+  assert.deepEqual([removed, posted], [['session_B'], [['needs-you', 'session_E']]]);
+});
+
+test('alerts: compared only with an answer read a moment ago', async () => {
+  const seen: number[] = [];
+  const ask = (now: number) => refreshCloud(DEFAULT_CONFIG, { run: async () => ({ ok: true, sessions: entries(row('session_A1')), truncated: false }), now: () => now, changed: () => { seen.push(now - NOW); } });
+  await ask(NOW);
+  await ask(NOW + 61_000);
+  await ask(NOW + 61_000 + STALE_MS + 1000);
+  assert.deepEqual(seen, [61_000]);
 });
