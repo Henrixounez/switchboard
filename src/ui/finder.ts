@@ -35,7 +35,7 @@ const SYNONYMS: Partial<Record<Command['cmd'], string>> = {
   caffeinate: 'awake coffee caffeinate sleep don not ne pas dormir veille', services: 'logs server api dev serveur demarrer arreter', log: 'logs trace journal', 'log:auto': 'logs trace',
   slackstatus: 'statut humeur', quiet: 'silence mute do not disturb notifications ne pas deranger', inbox: 'notifications messages unread boite reception',
   settings: 'preferences options config reglages parametres', teardown: 'delete remove worktree supprimer nettoyer', tidy: 'clean close tabs nettoyer fermer onglets',
-  resume: 'reopen reprendre rouvrir', 'resume-all': 'reopen reprendre rouvrir', rename: 'renommer nom', open: 'ouvrir', update: 'upgrade version mise a jour', 'retry-job': 'relancer rerun',
+  resume: 'reopen reprendre rouvrir', 'resume-all': 'reopen reprendre rouvrir', rename: 'renommer nom', suggest: 'haiku rename renommer nom name', open: 'ouvrir', update: 'upgrade version mise a jour', 'retry-job': 'relancer rerun',
 };
 
 /** The list shown when nothing is typed, each command with its heading. `here`: how many leading commands are the current view's. */

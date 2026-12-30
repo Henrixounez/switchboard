@@ -339,7 +339,7 @@ export function retryAct(retry: Retry | undefined, writes: boolean): Act {
 }
 
 /** The GitLab writes: refused with the reason while the switch is off, a question or a list otherwise. */
-export function writeAct(cmd: 'write:draft' | 'write:reviewer' | 'write:label-add' | 'write:label-remove' | 'write:resolve', mr: MrInfo, writes: boolean): Act {
+export function writeAct(cmd: 'write:draft' | 'write:reviewer' | 'write:label-add' | 'write:label-remove' | 'write:resolve', mr: Pick<MrInfo, 'id' | 'iid' | 'unresolved'>, writes: boolean): Act {
   if (!writes) return flash(plain(WRITES_OFF));
   const id = mr.id;
   if (cmd === 'write:draft') return { t: 'do', action: { t: 'write', id, kind: 'draft', arg: null } };

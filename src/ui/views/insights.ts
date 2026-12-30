@@ -1107,8 +1107,8 @@ function commands(m: InsightsModel, s: InsightsState): Command[] {
     for (const [what, k, copy] of [['mr', 'o', 'y'], ['release', 'r', 'Y']] as const) {
       const l = links?.[what];
       if (!l) continue;
-      out.push({ cmd: 'open', label: 'Open ' + (what === 'mr' ? '' : 'release ') + l.label + ' in GitLab', key: k, words: 'ouvrir', act: gl('open', l, what) });
-      out.push({ cmd: 'copy-url', label: 'Copy the link of ' + l.label, key: copy, words: 'copier lien', act: gl('copy-url', l, what) });
+      out.push({ cmd: 'open', label: 'Open ' + (what === 'mr' ? '' : 'release ') + l.label + ' in GitLab', key: k, words: 'ouvrir', onSelection: true, act: gl('open', l, what) });
+      out.push({ cmd: 'copy-url', label: 'Copy the link of ' + l.label, key: copy, words: 'copier lien', onSelection: true, act: gl('copy-url', l, what) });
     }
   }
   return out;

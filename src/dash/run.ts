@@ -1135,8 +1135,8 @@ export async function runDashboard(rawAdapter: TerminalAdapter, io: DashIo = { s
         .catch((err: Error) => ({ code: 1, name: null as string | null, message: 'could not ask haiku: ' + err.message }))
         .then((r) => {
           if (finished) return;
-          if (patchbay && r.name) patchbay.suggest(a.id, r.name);
-          else ui = patchbay ? { ...ui, flash: r.message } : applySuggestion(ui, a.id, r.name, r.message);
+          if (patchbay) patchbay.suggest(a.id, r.name, r.message);
+          else ui = applySuggestion(ui, a.id, r.name, r.message);
           draw();
         });
     } else if (a.t === 'setting') {

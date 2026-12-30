@@ -92,6 +92,8 @@ export interface BoardModel {
   releases: Release[];
   status: StatusInfo;
   phases: PhaseChoice[];
+  /** gitlab.writeActions: whether the merge request edits can run. */
+  writes: boolean;
   peek: Source['peek'];
 }
 
@@ -185,6 +187,7 @@ function mrView(link: RowLink, gl: GlMr | null, own: { id: string; ci: CiEntry |
     ciId: mine ? own!.id : gl?.ci ? 'mr:' + gl.mr.key : null,
     snoozed: !!ci?.snoozed,
     retryAllowed: !!ci?.view.red?.retryCmd,
+    unresolved: mr?.discussions.unresolved ?? 0,
     red: redView(ci, gl, mr),
     jobs: mr ? jobsOf(mr, gl) : [],
     progress: jobProgress(mr?.pipeline),
@@ -326,7 +329,7 @@ function orphanLines(src: Source, rows: DashRow[]): LineInfo[] {
       const cord: Cord = failed ? { at: 4, end: '✗', note: 'staging failed', bad: true, dashed: false, tone: 'bad' }
         : gate ? { at: 4, end: '‖', note: 'waits for you', bad: false, dashed: false, tone: 'wait' }
         : { at: 3, end: '●', note: 'merged, not on staging', bad: false, dashed: false, tone: null };
-      const view: MrView = { key: m.key, iid: m.iid, title: one(m.title), url: m.url, state: 'merged', open: false, project, ciId: null, snoozed: false, retryAllowed: false, red: null, jobs: [], progress: null };
+      const view: MrView = { key: m.key, iid: m.iid, title: one(m.title), url: m.url, state: 'merged', open: false, project, ciId: null, snoozed: false, retryAllowed: false, unresolved: 0, red: null, jobs: [], progress: null };
       out.push(mrLine('mr:' + m.key, view, cord, endedOn(e.endedAt, now)));
     }
   }
@@ -507,6 +510,7 @@ function model(src: Source): BoardModel {
     releases: Object.values(src.gl?.lanes ?? {}).map((v) => release(v)),
     status: statusInfo(src, rows, recap),
     phases: phaseChoices({ ...DEFAULT_PHASES.emoji, ...src.cfg.phases?.emoji }),
+    writes: src.cfg.gitlab?.writeActions === true,
     peek: (id) => src.peek(id),
   };
 }
@@ -1046,7 +1050,7 @@ function draw(m: BoardModel, s0: BoardState, w: number, h: number): Drawn<BoardS
   const target = opened ?? (at && (sp.two || inside) ? targetOf(m, at.key) : null);
   if (target) {
     const state = opened ? { action: s.action, scroll: s.scroll, menu: s.menu } : { action: 0, scroll: 0, menu: false };
-    const actions = opened && s.menu ? actionItems(target, m.phases, sessionsOf(m)) : [];
+    const actions = opened && s.menu ? actionItems(target, m.phases, sessionsOf(m), m.writes) : [];
     const d = drawDetail(cv, { now: m.now, target, peek: m.peek(target.kind === 'line' ? target.line.id : target.entry.id), actions, state, box });
     hits.push(...d.hits);
     shown = d.shown;
@@ -1167,7 +1171,7 @@ function goIn(m: BoardModel, s: BoardState, p: Page, id: string | null): Step<Bo
 function enter(m: BoardModel, s: BoardState, p: Page, id: string | null): Step<BoardState> {
   const t = targetOf(m, id);
   if (t?.kind === 'line' && t.line.kind === 'session') return { state: s, act: { t: 'do', action: { t: 'focus', id: t.line.id } } };
-  if (t?.kind === 'resume') return { state: s, act: lineCommands(t, m.phases).find((c) => c.cmd === 'resume')!.act };
+  if (t?.kind === 'resume') return { state: s, act: lineCommands(t, m.phases, m.writes).find((c) => c.cmd === 'resume')!.act };
   return goIn(m, s, p, id);
 }
 
@@ -1176,7 +1180,7 @@ function runKey(m: BoardModel, s: BoardState, ch: string, t: Target | null): Ste
   if (!cmd) return null;
   if (cmd === 'group') return { state: openId(m, s, 'cmd:group') };
   if (!t) return flash(s, 'select a line first');
-  const found = lineCommands(t, m.phases).find((c) => c.cmd === cmd);
+  const found = lineCommands(t, m.phases, m.writes).find((c) => c.cmd === cmd);
   if (found) return step(m, s, found.act);
   return flash(s, cmd === 'resume' || cmd === 'dismiss' ? ch + ' works on a session to resume' : ch + ': not on a session to resume');
 }
@@ -1203,13 +1207,13 @@ const SCROLL = 3;
 
 function openKey(m: BoardModel, s: BoardState, k: Key, t: Target): Step<BoardState> | null {
   const back: Step<BoardState> = { state: s.menu ? { ...s, menu: false } : { ...s, open: null, scroll: 0, shown: null } };
-  const actions = actionItems(t, m.phases, sessionsOf(m));
+  const actions = actionItems(t, m.phases, sessionsOf(m), m.writes);
   const move = (d: number): Step<BoardState> => ({ state: s.menu ? { ...s, action: Math.max(0, Math.min(actions.length - 1, s.action + d)) } : { ...s, scroll: Math.max(0, s.scroll - d * SCROLL) } });
   const run = (a: Act): Step<BoardState> => step(m, { ...s, menu: false }, a);
   const enterKey = (): Step<BoardState> => {
     if (s.menu) return actions[s.action] ? run(actions[s.action].act) : { state: s };
     const primary = t.kind === 'resume' ? 'resume' : t.line.kind === 'session' ? 'focus' : 'open';
-    const found = lineCommands(t, m.phases).find((c) => c.cmd === primary && c.ok) ?? actions[0];
+    const found = lineCommands(t, m.phases, m.writes).find((c) => c.cmd === primary && c.ok) ?? actions[0];
     return found ? run(found.act) : { state: s };
   };
   switch (k.t) {
@@ -1291,7 +1295,7 @@ function click(m: BoardModel, s: BoardState, id: string): Step<BoardState> | nul
   if (id.startsWith('act:')) {
     const t = s.open ? openTarget(m, s.open) : null;
     const i = Number(id.slice(4));
-    const a = t ? actionItems(t, m.phases, sessionsOf(m))[i] : undefined;
+    const a = t ? actionItems(t, m.phases, sessionsOf(m), m.writes)[i] : undefined;
     if (!a) return null;
     return i === s.action ? step(m, { ...s, menu: false }, a.act) : { state: { ...s, action: i } };
   }
@@ -1330,19 +1334,20 @@ const ALL: Array<[Cmd, string]> = [
   ['archive', 'Archive or unarchive'], ['link-mr', 'Link a merge request'], ['unlink-mr', 'Unlink a merge request'], ['jump', 'Show the merge request in Ship'],
   ['ci:brief', 'Copy the failure brief'], ['ci:comments', 'Copy the review comments'], ['ci:classifier', 'Copy the ci-failures command'],
   ['ci:retry', 'Copy the retry command'], ['ci:merge', 'Copy the merge command'], ['snooze:time', 'Snooze its alerts'], ['snooze:change', 'Snooze until it changes'],
+  ['write:draft', 'Toggle draft'], ['write:reviewer', 'Add a reviewer'], ['write:label-add', 'Add a label'], ['write:label-remove', 'Remove a label'], ['write:resolve', 'Resolve a thread'],
   ['open', 'Open in GitLab'], ['copy-url', 'Copy the link'], ['resume', 'Reopen a session'], ['dismiss', 'Dismiss a session to resume'],
 ];
 const KEY_OF = Object.fromEntries(Object.entries(KEYS).map(([k, c]) => [c, k]));
 
 function commands(m: BoardModel, s: BoardState): Command[] {
   const t = s.open ? openTarget(m, s.open) : targetOf(m, settle(page(m, s), s).sel);
-  const mine = t ? lineCommands(t, m.phases) : [];
+  const mine = t ? lineCommands(t, m.phases, m.writes) : [];
   const out: Command[] = ALL.map(([cmd, label]) => {
     const c = mine.find((x) => x.cmd === cmd);
     const key = c?.key ?? KEY_OF[cmd];
     const why = cmd === 'resume' || cmd === 'dismiss' ? 'select a session to resume' : t?.kind === 'resume' ? 'not on a session to resume: reopen it first' : 'select a line first';
     const act: Act = c?.act ?? { t: 'flash', text: why };
-    return { cmd, label: c?.ok ? c.label : label, act, ...(key ? { key } : {}) };
+    return { cmd, label: c?.ok ? c.label : label, act, onSelection: true, ...(key ? { key } : {}) };
   });
   const to = (open: string): Act => ({ t: 'go', view: 'board', open });
   out.push(

@@ -828,7 +828,7 @@ function commands(m: DayModel, s: DayState): Command[] {
   const link = linkOf(m, settle(m, s).sel);
   return [
     { cmd: 'copy-recap', label: 'Copy the day for stand-up', key: 'y', act: COPY },
-    ...(link ? [{ cmd: 'open', label: 'Open ' + link.label + ' in GitLab', key: 'o', act: urlAct('open', link.url, link.label) } satisfies Command] : []),
+    ...(link ? [{ cmd: 'open', label: 'Open ' + link.label + ' in GitLab', key: 'o', onSelection: true, act: urlAct('open', link.url, link.label) } satisfies Command] : []),
     ...m.items.map((i): Command => ({
       cmd: 'open', label: (i.ref.startsWith('!') ? i.ref + ' ' : '') + i.title + ', ' + WHEN[i.group], quiet: true, words: i.words,
       act: { t: 'go', view: 'day', open: i.key },

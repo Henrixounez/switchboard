@@ -1067,17 +1067,21 @@ function commands(m: ShipModel, s0: ShipState): Command[] {
     ...m.people.map((r): Command => ({ cmd: 'open', label: r.iid + ' ' + r.title, quiet: true, words: 'review relecture ' + r.author, act: { t: 'go', view: 'ship', open: r.key } })),
     ...m.rails.map((r): Command => ({ cmd: 'open', label: 'Release of ' + shortName(r.project) + ': ' + r.say, quiet: true, words: 'deploy staging production livraison mise en prod', act: { t: 'go', view: 'ship', open: 'rail:' + r.project } })),
   ];
-  return [
-    ...find,
+  // these act on the line under the cursor: the shell offers them on Ship only
+  const picked: Command[] = [
     { cmd: 'focus', label: owner ? 'Go to the tab of line ' + owner.number : 'Open ' + what + ' (no session owns it)', ...(owner ? { key: String(owner.number) } : {}), act: owner ? { t: 'do', action: { t: 'focus', id: owner.id } } : urlAct('open', url, what) },
     ...(mr ? mrCommands(mr, m.writes) : []),
     { cmd: 'open', label: 'Open ' + what + ' in GitLab', key: 'o', act: urlAct('open', url, what) },
     { cmd: 'copy-url', label: copy ? 'Copy ' + copy.label : 'Copy the link of ' + what, key: 'y', act: copy ? { t: 'do', action: { t: 'copy', text: copy.text, label: copy.label } } : urlAct('copy-url', url, what) },
     { cmd: 'log', label: 'Read the job log', key: 'v', act: (dt ? toggleLog(dt, s0.open!, s.auto) : readLog(m, s, it)).act ?? { t: 'go', view: 'ship', open: 'log:' + (s.sel ?? '') } },
-    { cmd: 'log:auto', label: 'Open the log by itself: ' + (s.auto ? 'on, turn off' : 'off, turn on'), key: 'V', act: { t: 'go', view: 'ship', open: 'log:auto' } },
     { cmd: 'jump', label: owner ? 'Jump to line ' + owner.number + ' on Board' : 'Jump to the owning line', key: 'm', act: jumpAct(owner, label) },
     { cmd: 'retry-job', label: 'Retry the failed job (asks first)' + (m.writes ? '' : ' (gitlab.writeActions off)'), key: 'r', act: retryAct(dt ? job?.retry : it?.retry, m.writes) },
     { cmd: 'pin-project', label: project ? (m.pinned.includes(project.toLowerCase()) ? 'Unpin ' : 'Pin ') + shortName(project) : 'Pin or unpin a project', key: 'P', act: pinFor(m, project) },
+  ];
+  return [
+    ...find,
+    ...picked.map((c): Command => ({ ...c, onSelection: true })),
+    { cmd: 'log:auto', label: 'Open the log by itself: ' + (s.auto ? 'on, turn off' : 'off, turn on'), key: 'V', act: { t: 'go', view: 'ship', open: 'log:auto' } },
     { cmd: 'job-grid', label: 'Job history of the default branch', key: 'H', act: grid ? { t: 'go', view: 'ship', open: 'grid:' + grid } : flash('no default-branch pipeline read yet') },
     { cmd: 'train', label: project ? 'Merge train of ' + shortName(project) : 'Merge train', key: 'w', act: trainAct(m, project, mr) },
   ];

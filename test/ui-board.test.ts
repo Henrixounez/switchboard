@@ -14,7 +14,7 @@ import type { Recap } from '../src/dash/recap.ts';
 import { Collector } from '../src/dash/run.ts';
 import { DASH_DEFAULTS } from '../src/dash/settings.ts';
 import { shipOf } from '../src/dash/ship.ts';
-import { visibleWidth } from '../src/dash/text.ts';
+import { stripSgr, visibleWidth } from '../src/dash/text.ts';
 import { buildRow, type DashRow } from '../src/dash/view.ts';
 import { linkKey, rowLinks } from '../src/gitlab/links.ts';
 import type { CiEntry } from '../src/gitlab/rows.ts';
@@ -22,6 +22,7 @@ import type { SectionLine } from '../src/gitlab/lot3.ts';
 import type { CiStatus, Job, Mr, Pipeline } from '../src/gitlab/types.ts';
 import type { ResumeEntry, ResumeMr } from '../src/history/resume.ts';
 import type { Session } from '../src/state/model.ts';
+import { Patchbay } from '../src/ui/runner.ts';
 import { board, calls, cordOfMr, requestView, seen, type BoardModel, type BoardState } from '../src/ui/views/board.ts';
 import { hardWrap } from '../src/ui/views/line.ts';
 import type { Act, Source } from '../src/ui/view.ts';
@@ -506,7 +507,8 @@ test('keys ask for the existing actions', () => {
 
 test('every command of the Board is in ctrl+k, and one that cannot run says why', () => {
   const wanted = ['focus', 'phase', 'rename', 'suggest', 'pin', 'archive', 'show-archived', 'group', 'resume', 'resume-all', 'dismiss', 'show-dismissed', 'link-mr', 'unlink-mr', 'jump',
-    'ci:brief', 'ci:comments', 'ci:classifier', 'ci:retry', 'ci:merge', 'snooze:time', 'snooze:change', 'open', 'copy-url'];
+    'ci:brief', 'ci:comments', 'ci:classifier', 'ci:retry', 'ci:merge', 'snooze:time', 'snooze:change', 'open', 'copy-url',
+    'write:draft', 'write:reviewer', 'write:label-add', 'write:label-remove', 'write:resolve'];
   for (const world of [busy(), morningWorld(), { rows: [], gl: null, resume: [] }]) {
     const r = start(world);
     assert.deepEqual(wanted.filter((c) => !board.commands(r.m, r.s).some((x) => x.cmd === c)), []);
@@ -514,7 +516,8 @@ test('every command of the Board is in ctrl+k, and one that cannot run says why'
   const r = start(busy());
   select(r, 'id-2');
   assert.deepEqual(action(command(r, 'archive').act), { t: 'archive', id: 'id-2' });
-  assert.deepEqual(action(command(r, 'suggest').act), { t: 'suggest-name', id: 'id-2' });
+  const suggest = command(r, 'suggest').act as Extract<Act, { t: 'ask' }>;
+  assert.deepEqual([suggest.session, suggest.asking], ['id-2', true]);
   const link = command(r, 'link-mr').act as Extract<Act, { t: 'ask' }>;
   assert.deepEqual(action(link.then('!240')), { t: 'mr-link', id: 'id-2', text: '!240', off: false });
   const unlink = command(r, 'unlink-mr').act as Extract<Act, { t: 'ask' }>;
@@ -970,4 +973,78 @@ test('a merge request with no session loses its conventional prefix only when th
   assert.match(long, /rounding of daily/);
   assert.doesNotMatch(long, /fix\(accounting\)/);
   assert.match(titled('fix(tax): rates'), /fix\(tax\): rates/);
+});
+
+// ---------- the whole look: ctrl+k and the rename line, as the runner drives them ----------
+
+/** Patchbay over one world, with one line of the Board open. */
+function look(id: string, writes = true) {
+  const world = busy();
+  // as the collector joins them: a session carries the pipeline entry of its merge request, which the edits act on
+  world.rows = world.rows.map((x) => (x.s.id === 'id-2' ? { ...x, ci: redEntry(payments) } : x));
+  const src = source(world);
+  src.col.cfg = { ...DEFAULT_CONFIG, gitlab: { ...DEFAULT_CONFIG.gitlab!, writeActions: writes } };
+  const p = new Patchbay({ col: src.col, ctx: () => src.ctx, gl: () => src.gl, peek: src.peek, recap: src.recap, timeline: src.timeline, insights: src.insights, log: () => null }, 'true');
+  const shown = (): string => p.draw(NOW, 140, 38, null).map(stripSgr).join('\n');
+  shown();
+  p.st = { ...p.st, states: { ...p.st.states, board: board.open(board.model({ ...src, cfg: src.col.cfg }), p.st.states.board as BoardState, id) } };
+  shown();
+  const hit = (...keys: Array<Key | string>) => keys.flatMap((k) => {
+    const { actions } = p.key(typeof k === 'string' ? { t: 'char', ch: k } : k, NOW, null);
+    shown();
+    return actions;
+  });
+  return { p, shown, hit };
+}
+const tab: Key = { t: 'tab' };
+
+test('a merge request edit from the Board goes to the line under the cursor, not to what Ship has selected', () => {
+  assert.deepEqual(look('id-2').hit('?', ...'toggle draft', enter), [{ t: 'write', id: 'id-2', kind: 'draft', arg: null }]);
+  const orphan = 'mr:' + APP + '!226';
+  assert.deepEqual(look(orphan).hit('?', ...'toggle draft', enter), [{ t: 'write', id: orphan, kind: 'draft', arg: null }]);
+  const off = look('id-2', false);
+  assert.deepEqual(off.hit('?', ...'toggle draft', enter), []);
+  assert.match(off.shown(), /writeActions/);
+});
+
+test('what acts on a selection is offered only on the view that shows it', () => {
+  const l = look('id-2');
+  l.hit(tab, '?', ...'rename');
+  assert.match(l.shown(), /Nothing matches "rename"/);
+});
+
+test('tab in the rename line asks Haiku, says it is waiting, and never renames by itself', () => {
+  const l = look('id-2');
+  assert.deepEqual(l.hit('n', tab), [{ t: 'suggest-name', id: 'id-2' }]);
+  assert.match(l.shown(), /asking Haiku/);
+  assert.deepEqual(l.hit(enter), [], 'nothing to send yet');
+  l.p.suggest('id-3', 'another session', '');
+  assert.match(l.shown(), /asking Haiku/);
+  l.p.suggest('id-2', 'payment basket', 'haiku suggests: payment basket');
+  assert.match(l.shown(), /payment basket/);
+  assert.deepEqual(l.hit(enter), [{ t: 'rename', id: 'id-2', name: 'payment basket' }]);
+});
+
+test('a name typed while Haiku thinks stays, a failure shows in the line, a closed line stays closed', () => {
+  const typed = look('id-2');
+  typed.hit('n', tab, 'x');
+  typed.p.suggest('id-2', 'payment basket', '');
+  assert.deepEqual(typed.hit(enter), [{ t: 'rename', id: 'id-2', name: 'x' }]);
+  const failed = look('id-2');
+  failed.hit('n', tab);
+  failed.p.suggest('id-2', null, 'haiku produced no usable name');
+  assert.match(failed.shown(), /haiku produced no usable name/);
+  const closed = look('id-2');
+  closed.hit('n', tab, esc);
+  closed.p.suggest('id-2', 'payment basket', '');
+  assert.doesNotMatch(closed.shown(), /payment basket/);
+});
+
+test('ctrl+k finds the suggestion by "haiku" and by "rename", and opens the waiting line', () => {
+  const l = look('id-2');
+  assert.deepEqual(l.hit('?', ...'haiku', enter), [{ t: 'suggest-name', id: 'id-2' }]);
+  assert.match(l.shown(), /asking Haiku/);
+  const other = look('id-2');
+  other.hit('?', ...'rename');
+  assert.match(other.shown(), /Suggest a name \(Haiku\)/);
 });

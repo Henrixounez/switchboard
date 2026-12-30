@@ -15,6 +15,7 @@ import type { Canvas } from '../canvas.ts';
 import { drawRows, type Row, type Seg } from '../list.ts';
 import { CORD, INK, gaugeColor } from '../theme.ts';
 import type { Act, Hit } from '../view.ts';
+import { writeAct } from './mr.ts';
 
 export type Glyph = '●' | '◐' | '✗' | '‖' | '○';
 
@@ -56,6 +57,7 @@ export interface MrView {
   ciId: string | null;
   snoozed: boolean;
   retryAllowed: boolean;
+  unresolved: number;
   red: RedView | null;
   /** The pipeline's jobs, as far as they are read. */
   jobs: JobBar[];
@@ -177,6 +179,16 @@ export interface LineCommand {
 const run = (action: NonNullable<Action>): Act => ({ t: 'do', action });
 const say = (text: string): Act => ({ t: 'flash', text });
 const goBoard = (open: string): Act => ({ t: 'go', view: 'board', open });
+const renameAsk = (id: string, title: string, asking = false): Act => ({ t: 'ask', label: 'rename', value: renamePrefill(title), session: id, asking, then: (v) => (v ? run({ t: 'rename', id, name: v }) : null) });
+
+const bangOf = (iid: number | null): string => (iid === null ? 'the merge request' : '!' + iid);
+const WRITE_LABEL = [
+  ['write:draft', (iid: number | null) => 'Toggle draft of ' + bangOf(iid)],
+  ['write:reviewer', (iid: number | null) => 'Add a reviewer to ' + bangOf(iid)],
+  ['write:label-add', (iid: number | null) => 'Add a label to ' + bangOf(iid)],
+  ['write:label-remove', (iid: number | null) => 'Remove a label from ' + bangOf(iid)],
+  ['write:resolve', (iid: number | null) => 'Resolve a thread of ' + bangOf(iid)],
+] as const;
 
 export const CI_LABEL = {
   'ci:brief': 'Copy the failure brief',
@@ -187,7 +199,7 @@ export const CI_LABEL = {
 } as const;
 
 /** Every command for one line, in the action list's order. Always the same set, so ctrl+k can say why one is not available. */
-export function lineCommands(t: Target, phases: PhaseChoice[]): LineCommand[] {
+export function lineCommands(t: Target, phases: PhaseChoice[], writes: boolean): LineCommand[] {
   const out: LineCommand[] = [];
   const add = (cmd: Cmd, label: string, act: Act, key?: string, ok = true) => out.push({ cmd, label, act, ok, ...(key ? { key } : {}) });
   const no = (cmd: Cmd, label: string, why: string, key?: string) => add(cmd, label, say(why), key, false);
@@ -196,8 +208,8 @@ export function lineCommands(t: Target, phases: PhaseChoice[]): LineCommand[] {
     const e = t.entry;
     add('resume', 'Reopen it', { t: 'confirm', text: 'Reopen "' + e.title + '"? claude --resume in a new Terminal tab, in ' + e.folder, action: { t: 'resume', ids: [e.id] } }, 'R');
     add('dismiss', e.dismissed ? 'Bring it back' : 'Dismiss it', run({ t: 'dismiss', id: e.id, on: !e.dismissed }), 'x');
-    add('rename', 'Rename it', { t: 'ask', label: 'rename', value: renamePrefill(e.title), then: (v) => (v ? run({ t: 'rename', id: e.id, name: v }) : null) }, 'n');
-    add('suggest', 'Suggest a name', run({ t: 'suggest-name', id: e.id }));
+    add('rename', 'Rename it', renameAsk(e.id, e.title), 'n');
+    add('suggest', 'Suggest a name (Haiku)', renameAsk(e.id, e.title, true));
     if (e.mr) {
       const url = e.mr.url;
       if (url) {
@@ -215,8 +227,8 @@ export function lineCommands(t: Target, phases: PhaseChoice[]): LineCommand[] {
   if (session) add('focus', 'Go to its tab', run({ t: 'focus', id: l.id }), 'enter');
   else no('focus', 'Go to its tab', sessionOnly);
   if (session) {
-    add('rename', 'Rename it', { t: 'ask', label: 'rename', value: renamePrefill(l.title), then: (v) => (v ? run({ t: 'rename', id: l.id, name: v }) : null) }, 'n');
-    add('suggest', 'Suggest a name', run({ t: 'suggest-name', id: l.id }));
+    add('rename', 'Rename it', renameAsk(l.id, l.title), 'n');
+    add('suggest', 'Suggest a name (Haiku)', renameAsk(l.id, l.title, true));
     add('phase', 'Set the phase', { t: 'pick', title: 'Phase of ' + l.title, options: phases.map((p) => ({ label: p.emoji + ' ' + p.label, act: run({ t: 'phase', id: l.id, arg: p.arg }) })) }, 'e');
     add('pin', l.pinned ? 'Unpin' : 'Pin to the top', run({ t: 'pin', id: l.id }), 'p');
     add('archive', l.archived ? 'Unarchive' : 'Archive', run({ t: 'archive', id: l.id }));
@@ -252,6 +264,16 @@ export function lineCommands(t: Target, phases: PhaseChoice[]): LineCommand[] {
     no('snooze:time', 'Snooze its alerts', why, 'z');
     no('snooze:change', 'Snooze until it changes', why, 'Z');
   }
+  if (mr && mr.ciId) {
+    const ref = { id: mr.ciId, iid: mr.iid, unresolved: mr.unresolved };
+    for (const [cmd, label] of WRITE_LABEL) {
+      const act = writeAct(cmd, ref, writes);
+      add(cmd, label(mr.iid), act, undefined, act.t !== 'flash');
+    }
+  } else {
+    const why = mr ? 'no pipeline data for !' + mr.iid + ' yet' : noMr;
+    for (const [cmd, label] of WRITE_LABEL) no(cmd, label(null), why);
+  }
   if (mr?.url) {
     add('open', 'Open !' + mr.iid + ' in GitLab', run({ t: 'gl-link', kind: 'open', url: mr.url, label: '!' + mr.iid }), 'o');
     add('copy-url', 'Copy the link of !' + mr.iid, run({ t: 'gl-link', kind: 'copy-url', url: mr.url, label: '!' + mr.iid }), 'y');
@@ -283,8 +305,8 @@ export function sendAct(l: LineInfo, sessions: LineInfo[]): Act {
 }
 
 /** The opened line's action list: what can be done, in order. */
-export function actionItems(t: Target, phases: PhaseChoice[], sessions: LineInfo[]): ActionItem[] {
-  const cmds = lineCommands(t, phases).filter((c) => c.ok);
+export function actionItems(t: Target, phases: PhaseChoice[], sessions: LineInfo[], writes: boolean): ActionItem[] {
+  const cmds = lineCommands(t, phases, writes).filter((c) => c.ok);
   const items: ActionItem[] = cmds.map((c) => ({ label: c.label, act: c.act, ...(c.key ? { key: c.key } : {}) }));
   if (t.kind === 'line') {
     const l = t.line;

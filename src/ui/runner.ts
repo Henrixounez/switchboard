@@ -79,9 +79,11 @@ export class Patchbay {
   /** A question the runner prepared (a teardown plan, the idle tabs found). */
   ask(text: string, action: NonNullable<Action>): void { this.st = { ...this.st, over: { t: 'confirm', text, action } }; }
 
-  /** Haiku's name for a session: offered in a line to edit, never applied by itself. */
-  suggest(id: string, name: string): void {
-    if (!this.st.over) this.st = { ...this.st, over: { t: 'ask', label: 'Rename the line', buf: name, secret: false, then: (text) => ({ t: 'do', action: { t: 'rename', id, name: text } }) } };
+  /** Haiku answered: its name fills the rename line still waiting for it (never applied by itself), else `why` shows there. */
+  suggest(id: string, name: string | null, why: string): void {
+    const o = this.st.over;
+    if (o?.t !== 'ask' || !o.asking || o.session !== id) return;
+    this.st = { ...this.st, over: { ...o, asking: false, ...(name ? { buf: name } : { note: why }) } };
   }
 
   /** The checkout whose services the Desk shows, and the service whose log it reads. */

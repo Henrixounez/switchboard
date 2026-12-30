@@ -38,8 +38,8 @@ export type Act =
   | { t: 'do'; action: NonNullable<Action> }
   /** A y / N question first. The text says what will happen. */
   | { t: 'confirm'; text: string; action: NonNullable<Action> }
-  /** One line typed by the user. `secret`: shown as dots, never kept. `empty`: an empty line is an answer too (it clears a filter); otherwise it cancels. `then` gets the trimmed text. */
-  | { t: 'ask'; label: string; value?: string; secret?: boolean; empty?: boolean; then: (text: string) => Act | null }
+  /** One line typed by the user. `session`: the line renames that session, so tab asks Haiku for a name (`asking`: it opens already waiting for one). `secret`: shown as dots, never kept. `empty`: an empty line is an answer too (it clears a filter); otherwise it cancels. `then` gets the trimmed text. */
+  | { t: 'ask'; label: string; value?: string; secret?: boolean; empty?: boolean; session?: string; asking?: boolean; then: (text: string) => Act | null }
   /** A short list to choose from (a phase, a merge request). */
   | { t: 'pick'; title: string; options: Array<{ label: string; note?: string; act: Act }> }
   | { t: 'go'; view: ViewId; open?: string }
@@ -55,6 +55,8 @@ export interface Command {
   words?: string;
   /** One thing among many (a merge request, a session, a setting): listed only once something is typed. */
   quiet?: boolean;
+  /** It acts on what is selected on its view: offered only while that view is the one on screen. */
+  onSelection?: boolean;
   act: Act;
 }
 

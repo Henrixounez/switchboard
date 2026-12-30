@@ -14,7 +14,7 @@ type Do = NonNullable<Action>;
 
 type Overlay =
   | { t: 'find'; st: FinderState }
-  | { t: 'ask'; label: string; buf: string; secret: boolean; empty?: boolean; then: (text: string) => Act | null }
+  | { t: 'ask'; label: string; buf: string; secret: boolean; empty?: boolean; session?: string; asking?: boolean; note?: string; then: (text: string) => Act | null }
   | { t: 'confirm'; text: string; action: Do }
   | { t: 'goto' }
   | { t: 'pick'; title: string; options: Array<{ label: string; note?: string; act: Act }>; at: number; off: number };
@@ -116,7 +116,9 @@ export function allCommands(views: Views, st: ShellState, models: Record<ViewId,
   for (const v of order) {
     // the pages come before what the other views offer: "ship" means the page
     if (v !== st.view && v === order[1]) add(PLACES.map((p): Command => ({ cmd: 'open', label: 'Go to ' + p.label, key: 'g ' + p.key, words: p.words, act: { t: 'go', view: p.view, open: p.open } })));
-    add(views[v].commands(models[v], st.states[v]));
+    const cs = views[v].commands(models[v], st.states[v]);
+    // the selection of a view that is not on screen is out of sight: nothing may act on it from here
+    add(v === st.view ? cs : cs.filter((c) => !c.onSelection));
     if (v === st.view) here = list.length;
   }
   add(env.extra);
@@ -131,7 +133,11 @@ function apply(views: Views, models: Record<ViewId, unknown>, st: ShellState, ac
     case 'do': return { st, actions: [act.action] };
     case 'flash': return { st, actions: [], flash: act.text };
     case 'confirm': return { st: { ...st, over: { t: 'confirm', text: act.text, action: act.action } }, actions: [] };
-    case 'ask': return { st: { ...st, over: { t: 'ask', label: act.label, buf: act.value ?? '', secret: !!act.secret, empty: act.empty, then: act.then } }, actions: [] };
+    case 'ask': {
+      const asking = !!(act.asking && act.session);
+      const over: Overlay = { t: 'ask', label: act.label, buf: asking ? '' : act.value ?? '', secret: !!act.secret, empty: act.empty, session: act.session, asking, then: act.then };
+      return { st: { ...st, over }, actions: asking ? [{ t: 'suggest-name', id: act.session! }] : [] };
+    }
     case 'pick': return { st: { ...st, over: { t: 'pick', title: act.title, options: act.options, at: 0, off: 0 } }, actions: [] };
     case 'go': {
       const next = { ...st, view: act.view };
@@ -216,8 +222,11 @@ function overlayKey(views: Views, models: Record<ViewId, unknown>, st: ShellStat
       return r ? { ...r, st: p.view === st.view ? leave(closed, r.st) : r.st } : k.t === 'mouse' ? { st, actions: [] } : { st: closed, actions: [] };
     }
     case 'ask': {
-      const type = (buf: string): ShellStep => stay({ ...over, buf });
+      // typing over a wait drops it: the answer no longer lands on what the user wrote
+      const type = (buf: string): ShellStep => stay({ ...over, buf, asking: false, note: undefined });
       if (k.t === 'esc') return { st: closed, actions: [] };
+      if (k.t === 'tab' && over.session && !over.asking) return { st: { ...st, over: { ...over, buf: '', asking: true, note: undefined } }, actions: [{ t: 'suggest-name', id: over.session }] };
+      if (k.t === 'enter' && over.asking) return { st, actions: [] };
       if (k.t === 'enter') return over.buf.trim() || over.empty ? apply(views, models, closed, over.then(over.buf.trim())) : { st: closed, actions: [] };
       if (k.t === 'backspace') return type(chars(over.buf).slice(0, -1).join(''));
       if (k.t === 'clear') return type('');
@@ -400,8 +409,15 @@ function drawOverlay(cv: Canvas, over: Overlay, views: Views, st: ShellState, mo
   let tail = shown;
   while (strWidth(tail) > inner - 1) tail = chars(tail).slice(1).join('');
   cv.fill(x + 3, y + 4, inner, 1, INK.bg);
-  cv.text(cv.text(x + 3, y + 4, tail, INK.ink, { bold: true }), y + 4, '▏', CORD.coral);
-  cv.text(cv.text(x + 3, y + 6, 'enter', INK.ink, { bold: true }) + 1, y + 6, 'send    esc cancel', INK.mut);
+  const end = cv.text(x + 3, y + 4, tail, INK.ink, { bold: true });
+  cv.text(end, y + 4, '▏', CORD.coral);
+  if (over.asking) cv.text(end + 2, y + 4, '✨ asking Haiku…', CORD.sun, { bold: true, max: inner - 2 });
+  if (over.note) cv.text(x + 3, y + 6, over.note, CORD.sun, { max: inner });
+  else {
+    const kx = cv.text(cv.text(x + 3, y + 6, 'enter', INK.ink, { bold: true }) + 1, y + 6, 'send', INK.mut) + 4;
+    const tx = over.session ? cv.text(cv.text(kx, y + 6, 'tab', INK.ink, { bold: true }) + 1, y + 6, '✨ Haiku name', INK.mut) + 4 : kx;
+    cv.text(tx, y + 6, 'esc cancel', INK.mut);
+  }
   return over;
 }
 
