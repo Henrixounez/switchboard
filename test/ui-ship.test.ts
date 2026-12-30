@@ -14,7 +14,7 @@ import { RELEASE_PROFILES } from '../src/gitlab/release-profile.ts';
 import type { PipeSnap } from '../src/gitlab/release-watch.ts';
 import { ciView } from '../src/gitlab/session.ts';
 import type { Job, Mr, Pipeline, Stage, TestReport, TrainCarInfo } from '../src/gitlab/types.ts';
-import { cordOf } from '../src/ui/theme.ts';
+import { CORD, cordOf } from '../src/ui/theme.ts';
 import type { Act, Source } from '../src/ui/view.ts';
 import { runWindow, stageKey, ticks } from '../src/ui/views/mr.ts';
 import { fitJob, ship, type ShipModel, type ShipState } from '../src/ui/views/ship.ts';
@@ -152,7 +152,27 @@ test('ship: the list says it all in a row each; moving down it changes the detai
   // the pipeline itself, not a summary: its stages, its jobs, its bars
   assert.ok(pipeline.includes('!226 Barcode scanner on iPad') && pipeline.includes('▆') && pipeline.includes('shard 3'), pipeline);
   const next = beside(run(m, [{ t: 'down' }]).text);
-  assert.ok(next.includes('!231') && !next.includes('!226'), next);
+  assert.ok(next.includes('!224') && !next.includes('!226'), next);
+});
+
+test('ship: drafts come last in their project, under a label, in grey even when their pipeline is red', () => {
+  const till = (iid: number, p: Pipeline, draft = false) => gm(mr(TILL, iid, 'Change ' + iid, p, { draft }));
+  const m = ship.model(source({ mrs: [till(301, red(), true), till(302, green()), till(303, green(), true), till(304, red())] }));
+  assert.deepEqual(m.mrs.map((r) => r.iid), [304, 302, 301, 303]);
+  for (const size of [[100, 30], [200, 55]] as Array<[number, number]>) {
+    const d = run(m, [], size).drawn;
+    const list = d.cv.plain().map((l) => l.split('│')[0]);
+    const colored = d.cv.lines().map((l) => l.split('│')[0]);
+    const at = (what: RegExp) => list.findIndex((l) => what.test(l));
+    assert.ok(at(/!302/) < at(/^ +drafts *$/) && at(/^ +drafts *$/) < at(/!301/) && at(/!301/) < at(/!303/), list.join('\n'));
+    const redInk = '38;2;' + [1, 3, 5].map((i) => parseInt(CORD.red.slice(i, i + 2), 16)).join(';') + ';';
+    assert.ok(colored[at(/!304/)].includes(redInk), 'a red merge request that is not a draft stays red');
+    assert.ok(!colored[at(/!301/)].includes(redInk), 'a red draft is grey');
+    assert.match(list[at(/!301/)], /✗/, 'and still says it failed');
+    assert.doesNotMatch(list[at(/!303/)], /draft/, 'the label says it once');
+  }
+  const none = run(ship.model(source({ mrs: [till(302, green())] })), []).text;
+  assert.doesNotMatch(none, /drafts/);
 });
 
 test('ship: every row is reached with right, down and left, in sight, at every size', () => {

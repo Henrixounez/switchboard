@@ -67,7 +67,7 @@ Claude cloud sessions (claude.ai/code) show beside the local ones: under their o
 
 - A top bar on every view: keep awake, the 5-hour and weekly limits with their reset times, the clock.
 - **Board**: what waits for you as cards (permission requests, release gates, failed checks, reviews asked by people), then one coloured cord per session or merge request through coding, checks, review, train, staging and production. `→` opens a line, `enter` goes to its tab, `space` walks the cards.
-- **Ship**: per project, where staging and production stand (their stages, what runs or waits for you, which commits are where), merge trains, your merge requests, job history, reviews and todos; `→` opens the jobs, with the log beside them from 170 columns and under them below that.
+- **Ship**: per project, where staging and production stand (their stages, what runs or waits for you, which commits are where), merge trains, your merge requests (each project's drafts last, under `drafts`, in grey whatever their pipeline says), job history, reviews and todos; `→` opens the jobs, with the log beside them from 170 columns and under them below that.
 - **Day**, **Insights** (all seven reports on one wall, `enter` enlarges one) and **Desk** (keep awake, Slack status, dev services, inbox, usage, updates, settings).
 - `ctrl+k` or `?` finds any command by name; `tab` changes view; digits go to a session.
 - `dashboard.seeThrough` leaves Patchbay's background unpainted, so your Terminal profile's colour and opacity show (give the profile `#10211D` to keep the dark green).

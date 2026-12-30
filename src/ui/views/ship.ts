@@ -70,6 +70,8 @@ interface MrRow {
   iid: number;
   title: string;
   owner: Owner | null;
+  /** Listed last in its project and in grey, whatever its pipeline says. */
+  draft: boolean;
   cells: Record<string, Cell>;
   checks: Cell;
   review: Cell;
@@ -405,7 +407,7 @@ function mrRow(m: GlMr, d: GlTabData, now: number): MrRow {
   const age = pipelineAge(p, now) || (mr.updatedAt !== null ? formatAge(Math.max(0, now - mr.updatedAt)) : '');
   return {
     key: 'mr:' + mr.key, project: mr.projectPath, iid: mr.iid, title: clean(mr.title), owner: m.agent ? { id: m.agent.id, number: m.agent.number } : null,
-    cells, checks: checksCell(p, cells), review, threads: threads, age, marks, say,
+    draft: mr.draft, cells, checks: checksCell(p, cells), review, threads: threads, age, marks, say,
   };
 }
 
@@ -490,10 +492,10 @@ function model(src: Source): ShipModel {
   const trains = trained.map((p) => trainOf(p, d, now, items));
 
   const sorted = sortMrs(d.mrs);
-  // one project after the other (pinned first), each most urgent first
+  // one project after the other (pinned first), each most urgent first, its drafts after the rest
   const groups: string[] = [];
   for (const p of [...projects, ...sorted.map((m) => m.mr.projectPath), ...others.map((o) => o.project), ...trained]) if (!groups.some((x) => sameProject(x, p))) groups.push(p);
-  const byProject = groups.flatMap((p) => sorted.filter((m) => sameProject(m.mr.projectPath, p)));
+  const byProject = groups.flatMap((p) => sorted.filter((m) => sameProject(m.mr.projectPath, p)).sort((a, b) => Number(a.mr.draft) - Number(b.mr.draft)));
   const mrs = byProject.map((m) => {
     const info = mrInfo(m);
     items[info.id] = { key: info.id, project: m.mr.projectPath, label: '!' + m.mr.iid, url: m.mr.webUrl, open: info.id, owner: info.owner, mr: info };
@@ -598,10 +600,14 @@ const column = (segs: Seg[], w: number): Seg[] => [...segs, { text: ' '.repeat(M
 /** It asks nothing of the user while its checks run or a reviewer has it: said on its line when there is room, never on a second one. */
 const calm = (r: MrRow): boolean => r.say.color === INK.mut || r.say.color === CORD.sky;
 
-/** A project's merge requests as a table: number, title, what it needs, its stages, its age. */
+/**
+ * A project's merge requests as a table: number, title, what it needs, its stages, its age. The drafts, which come last,
+ * stand under their own label and in grey, a red stage included: colour is for what asks something.
+ */
 function mrTable(mrs: MrRow[], w: number): Row[] {
   if (!mrs.length) return [];
-  const said = mrs.map((r) => r.say.text.split(',')[0]);
+  // under the label, "draft" alone would say it twice
+  const said = mrs.map((r) => (r.draft && r.say.text === 'draft' ? '' : r.say.text.split(',')[0]));
   const sayW = Math.max(0, ...said.map((t) => visibleWidth(t)));
   const ageW = Math.max(0, ...mrs.map((r) => r.age.length));
   const room = (stW: number, say: number) => w - 2 - 8 - (say ? say + 2 : 0) - (stW ? stW + 2 : 0) - ageW - 2;
@@ -609,16 +615,23 @@ function mrTable(mrs: MrRow[], w: number): Row[] {
   const stages = room(widest(stagesByName), sayW) >= TITLE ? stagesByName : stagesByCount;
   const stW = widest(stages);
   const beside = room(stW, sayW) >= TITLE - 6;
-  return mrs.map((r, i): Row => ({
-    key: r.key, indent: 10,
-    segs: [{ text: '', color: INK.mut, w: 2 }, { text: '!' + r.iid, color: INK.mut, w: 8 }, { text: title(r.title), color: INK.ink }],
-    right: [
-      ...(beside ? [...column([{ text: said[i], color: r.say.color }], sayW), { text: '  ', color: INK.mut }] : []),
-      ...column(stages(r), stW),
-      { text: '  ' + ' '.repeat(ageW - r.age.length) + r.age, color: INK.dim },
-    ],
-    ...(!beside && said[i] && !calm(r) ? { tall: [{ text: said[i], color: r.say.color }] } : {}),
-  }));
+  const rows = mrs.map((r, i): Row => {
+    const shade = (c: Seg): Seg => (r.draft ? { ...c, color: INK.dim } : c);
+    const say = shade({ text: said[i], color: r.say.color });
+    return {
+      key: r.key, indent: 10,
+      segs: [{ text: '', color: INK.mut, w: 2 }, shade({ text: '!' + r.iid, color: INK.mut, w: 8 }), { text: title(r.title), color: r.draft ? INK.mut : INK.ink }],
+      right: [
+        ...(beside ? [...column([say], sayW), { text: '  ', color: INK.mut }] : []),
+        ...column(stages(r).map(shade), stW),
+        { text: '  ' + ' '.repeat(ageW - r.age.length) + r.age, color: INK.dim },
+      ],
+      ...(!beside && said[i] && !calm(r) ? { tall: [say] } : {}),
+    };
+  });
+  const first = mrs.findIndex((r) => r.draft);
+  if (first >= 0) rows.splice(first, 0, { key: null, segs: [{ text: '', color: INK.dim, w: 10 }, { text: 'drafts', color: INK.dim }] });
+  return rows;
 }
 
 /** One block per project: its name, what master is doing, its merge requests, its train. */
