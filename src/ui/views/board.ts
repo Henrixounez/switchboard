@@ -3,7 +3,7 @@
  * row in full, its conversation first. Pure: model() turns the collector's facts into a small screen model; the queue, the ship track, the
  * release lanes and the group order are the existing ones, not worked out again.
  */
-import { DEFAULT_PHASES } from '../../config.ts';
+import { DEFAULT_PHASES, type PhaseId } from '../../config.ts';
 import { channelLive, channelRequest } from '../../dash/channel.ts';
 import { phaseChoices, type Cmd, type Key, type PhaseChoice } from '../../dash/keys.ts';
 import { MIN_SAMPLES, type GlMr } from '../../dash/gltab.ts';
@@ -22,7 +22,7 @@ import { median } from '../../gitlab/session.ts';
 import type { Mr } from '../../gitlab/types.ts';
 import type { Recap } from '../../dash/recap.ts';
 import { cleanNext, type ResumeEntry } from '../../history/resume.ts';
-import { formatAge, formatDuration, rowIcon } from '../../render.ts';
+import { formatAge, formatDuration } from '../../render.ts';
 import { stripLeadingEmoji } from '../../phase.ts';
 import type { ChannelPending } from '../../channel/state.ts';
 import { sanitize } from '../../gitlab/sanitize.ts';
@@ -251,11 +251,20 @@ function askWords(kind: string | undefined, tool: string | undefined): string {
 function subOf(r: DashRow, request: RequestView | null, now: number): string {
   const s = r.s;
   if (r.shipping) return one(r.shipping.detail);
+  // a cloud session's own words say more than "finished" or "working"
+  if (s.cloud && s.state !== 'needs-you' && s.lastMessage) return one(s.lastMessage);
   if (s.state === 'needs-you') return askWords(s.reason?.kind, request?.tool ?? s.reason?.tool);
   if (s.state === 'idle') return 'idle for ' + formatAge(Math.max(0, now - s.since));
   if (s.state === 'done') return 'finished';
   if (s.state === 'failed' || s.state === 'stuck') return s.state + (s.reason?.detail ? ': ' + one(s.reason.detail) : '');
   return one(nowPhrase(r));
+}
+
+/** A cloud session's phase: what its merge request says, else the emoji its title carries (nothing of what it does reaches sb). */
+function cloudPhase(link: RowLink | null, mr: Mr | null, titled: string, emoji: Record<PhaseId, string>): string {
+  if (link && !link.open && link.urgency === 'merged') return emoji.merged;
+  if (link?.open) return mr?.conflicts ? emoji.conflicts : link.urgency === 'red' ? emoji['pipeline-red'] : emoji.shipping;
+  return titled;
 }
 
 function sessionLine(r: DashRow, src: Source, fleet: Map<string, GlMr>): LineInfo {
@@ -273,12 +282,12 @@ function sessionLine(r: DashRow, src: Source, fleet: Map<string, GlMr>): LineInf
   const cord: Cord = link
     ? cordOfMr(link, ship, raw, { now: src.now, etaAt: r.etaAt, history: raw ? src.gl?.history.pipelines[raw.projectPath] : undefined, red: mr?.red })
     : { at: 0, end: s.state === 'idle' ? '○' : s.state === 'failed' || s.state === 'stuck' ? '✗' : s.state === 'needs-you' ? '‖' : '●', note: '', bad: s.state === 'failed' || s.state === 'stuck', dashed: s.state === 'idle', tone: null };
-  const emoji = rowIcon(s);
+  const emoji = s.cloud ? cloudPhase(link, raw, s.cloud.phase ?? '', { ...DEFAULT_PHASES.emoji, ...src.cfg.phases?.emoji }) : s.phase?.emoji ?? '';
   return {
     id: s.id, kind: 'session', n: s.number, emoji,
     // the column says the phase: an emoji still in the name (Claude Code renames only at the next prompt) would be a second, older one
     title: one(emoji ? stripLeadingEmoji(s.title) : s.title),
-    project: r.groupLabel, worktree: r.info?.worktree ?? null, branch: r.info?.branch ? one(r.info.branch) : null, state, stateWord: state, sub: subOf(r, request, src.now),
+    cloud: !!s.cloud, about: s.cloud ? one(s.lastMessage) : '', project: r.groupLabel, worktree: r.info?.worktree ?? null, branch: r.info?.branch ? one(r.info.branch) : null, state, stateWord: state, sub: subOf(r, request, src.now),
     doing: s.state === 'working' ? one(s.reason?.kind === 'background' ? s.reason.detail : s.summary) : '',
     cost: r.costUsd, ctxPct: r.ctxPct, ctxTokens: r.ctxTokens, coldInMs: r.coldInMs ?? null, coldMin: r.coldMin,
     since: s.since, lastActivityAt: s.lastActivityAt, helpers: s.workers, background: s.backgroundTasks,
@@ -594,6 +603,7 @@ export function page(m: BoardModel, s: BoardState): Page {
   });
 
   const sessions: Page['sessions'] = [];
+  const away: Page['sessions'] = [];
   let header: string | undefined;
   const group = s.group ?? m.grouping;
   for (const it of m.orders[group + ':' + s.showArchived] ?? []) {
@@ -601,9 +611,11 @@ export function page(m: BoardModel, s: BoardState): Page {
     if ('header' in it) { header = group === 'project' ? it.header : undefined; continue; }
     const line = byId.get(it.id);
     if (!line || called.has(line.id) || !lineMatches(q, line)) continue;
+    if (line.cloud) { away.push({ line }); continue; }
     sessions.push({ line, header });
     header = undefined;
   }
+  sessions.push(...away);
   const kept = new Set((m.orders[group + ':false'] ?? []).flatMap((it) => ('id' in it ? [it.id] : [])));
   const archived = m.lines.filter((l) => l.kind === 'session' && l.archived && !kept.has(l.id) && !called.has(l.id) && lineMatches(q, l));
 
@@ -826,10 +838,13 @@ function listRows(m: BoardModel, s: BoardState, p: Page, w: number): Row[] {
   if (p.calls.length) sections.push([heading('Needs you', w), ...p.calls.map((c) => cardRow(m, c, wordW, w))]);
   else if (!s.filter) sections.push([row('Nothing needs you.', INK.dim)]);
 
-  if (p.sessions.length) {
-    const out: Row[] = p.sessions[0].header ? [] : [heading('Sessions', w)];
-    if (cols) out.push(tableHead(cols));
-    for (const x of p.sessions) {
+  // local sessions, then the cloud ones under their own heading; the column names are said once
+  let named = false;
+  for (const [name, part] of [['Sessions', p.sessions.filter((x) => !x.line.cloud)], ['Cloud', p.sessions.filter((x) => x.line.cloud)]] as const) {
+    if (!part.length) continue;
+    const out: Row[] = part[0].header ? [] : [heading(name, w)];
+    if (cols && !named) { out.push(tableHead(cols)); named = true; }
+    for (const x of part) {
       if (x.header) out.push(row(x.header));
       const l = x.line;
       const r = sessionRow('line:' + l.id, l, l.archived ? { word: 'archived', sign: '·', color: INK.dim } : stateOf(l), wordW, w, m.now, cols);

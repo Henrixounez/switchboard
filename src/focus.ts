@@ -46,10 +46,14 @@ const openWithMac: OpenUrl = (url) => (process.env.NODE_TEST_CONTEXT
   ? Promise.resolve(false)
   : new Promise((resolve) => execFile('open', [url], { timeout: 5000 }, (e) => resolve(!e))));
 
-/** Its Terminal tab, or for a cloud session its page on claude.ai. */
+/** The Claude app's own link to a cloud session (its dock menu opens them this way). */
+const appLink = (url: string): string => 'claude://code/' + url.slice(url.lastIndexOf('/') + 1);
+
+/** Its Terminal tab, or for a cloud session the Claude app, else (no app takes the link) its page on claude.ai. */
 export async function focusSession(s: Session, deps: { adapter: TerminalAdapter; backend: NotifyBackend | null; now?: number; open?: OpenUrl }): Promise<boolean> {
   if (s.cloud) {
-    const opened = await (deps.open ?? openWithMac)(s.cloud.url);
+    const open = deps.open ?? openWithMac;
+    const opened = (await open(appLink(s.cloud.url))) || (await open(s.cloud.url));
     if (opened) await afterLook({ id: s.id, title: s.title, tty: null }, { ...deps, now: deps.now ?? Date.now() });
     return opened;
   }

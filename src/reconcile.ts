@@ -1,7 +1,7 @@
 import { basename } from 'node:path';
 import { cloudUrl, type CloudEntry } from './cloud/sessions.ts';
 import { DEFAULT_CONFIG, type Config, type PhaseConfig } from './config.ts';
-import { displayPhase, stripLeadingEmoji, type PhaseFacts } from './phase.ts';
+import { displayPhase, leadingEmoji, stripLeadingEmoji, type PhaseFacts } from './phase.ts';
 import { effectiveState } from './state/machine.ts';
 import type { Ageing, HookRecord, NeedsKind, Reason, Session, SessionPhase, SessionState, TabRef } from './state/model.ts';
 
@@ -186,7 +186,7 @@ function cloudSession(c: CloudEntry, now: number, cfg: Config): Session {
     state, reason, since, ageMs, ageing: ageingOf(state, ageMs, cfg), stuck: false, unseen: (state === 'done' || state === 'failed') && c.unread,
     workers: 0, backgroundTasks: 0, lastMessage: c.detail || null, summary: null, lastActivityAt: since, transcriptPath: null, startedAt: c.created,
     tab: null, sources: { hook: false, proc: false, agent: false }, healed: null,
-    cloud: { url: cloudUrl(c.id), branch: c.branch, repo: c.repo ? c.repo.owner + '/' + c.repo.name : null },
+    cloud: { url: cloudUrl(c.id), branch: c.branch, repo: c.repo ? c.repo.owner + '/' + c.repo.name : null, phase: leadingEmoji(c.title)?.emoji ?? null },
   };
 }
 

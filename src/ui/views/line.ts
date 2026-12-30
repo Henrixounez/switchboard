@@ -75,6 +75,9 @@ export interface LineInfo {
   n: number | null;
   emoji: string;
   title: string;
+  /** A cloud session, and what it last said of itself: there is no transcript to read on this Mac. */
+  cloud?: boolean;
+  about?: string;
   project: string;
   worktree: string | null;
   branch: string | null;
@@ -569,7 +572,7 @@ const traceColor = (raw: string): string => (/\b(error|expected|received|failed)
  * The conversation in the rows from `y` to `end`, the newest at the bottom; `scroll` counts lines up from there. The row above
  * says how old it is and how much is out of sight. Returns the settled scroll and the row after the last one drawn.
  */
-function talk(cv: Canvas, x: number, y: number, end: number, w: number, scroll: number, age: number | null, items: PeekItem[]): { scroll: number; end: number } {
+function talk(cv: Canvas, x: number, y: number, end: number, w: number, scroll: number, age: number | null, items: PeekItem[], empty: string[] = ['Nothing read yet.']): { scroll: number; end: number } {
   const rows = transcript(items, w);
   const room = end - y - 1;
   if (room < 1) return { scroll: 0, end: y };
@@ -577,10 +580,11 @@ function talk(cv: Canvas, x: number, y: number, end: number, w: number, scroll: 
   const top = Math.max(0, rows.length - room - up);
   const note = [top ? '↑ ' + plural(top, 'line') + ' above' : '', up ? '↓ ' + up + ' below' : '', age !== null ? 'said ' + formatAge(Math.max(0, age)) + ' ago' : ''].filter(Boolean).join('   ');
   if (note) cv.right(x + w, y, note, INK.dim);
-  if (!rows.length) cv.text(x, y + 1, 'Nothing read yet.', INK.dim);
+  const none = rows.length ? [] : empty.flatMap((t) => hardWrap(t, w)).slice(0, room);
+  none.forEach((t, k) => cv.text(x, y + 1 + k, t, INK.dim));
   const view = rows.slice(top, top + room);
   view.forEach((r, k) => (r.ansi ? cv.ansi(x, y + 1 + k, r.text) : cv.text(x, y + 1 + k, r.text, r.fg ?? INK.ink)));
-  return { scroll: up, end: y + 1 + Math.max(1, view.length) };
+  return { scroll: up, end: y + 1 + Math.max(1, view.length, none.length) };
 }
 
 /** The next step the session wrote down, in two lines at most. */
@@ -633,7 +637,8 @@ export function drawDetail(cv: Canvas, i: OpenInput): OpenDrawn {
     const below = next.length ? next.length + 1 : 0;
     // the request is said above: the conversation does not repeat that it waits
     const items = req || l.wants ? i.peek.filter((it) => it.k !== 'pending') : i.peek;
-    const said = talk(cv, x, y - 1, bottom - below, wide, scroll, l.lastActivityAt === null ? null : i.now - l.lastActivityAt, items);
+    const said = talk(cv, x, y - 1, bottom - below, wide, scroll, l.lastActivityAt === null ? null : i.now - l.lastActivityAt, items,
+      l.cloud ? [...(l.about ? [l.about] : []), 'The conversation is in the Claude app: enter opens it.'] : undefined);
     scroll = said.scroll;
     next.forEach((s, k) => cv.text(x, said.end + 1 + k, s, INK.mut));
   } else {

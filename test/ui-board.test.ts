@@ -1057,3 +1057,18 @@ test('one icon per name: the phase column wins over an older emoji the name stil
   assert.doesNotMatch(out, /📦/);
   assert.match(out, /🔥 Hot one/);
 });
+
+test('cloud sessions: after the local ones under their own heading, the phase from their merge request, their words in "now"', () => {
+  const w = busy();
+  const cloud = (n: number, title: string, o: Partial<Session> = {}) => session(n, title, 'done', { pid: null, tty: null, cwd: '', lastMessage: 'Plurals fixed, tests pass', cloud: { url: 'u', branch: null, repo: null, phase: '👷' }, ...o });
+  w.rows = [row(cloud(1, 'Polish plurals')), row(session(2, 'Local work', 'working', { phase: { id: 'harden', emoji: '🧪', source: 'tool', since: NOW } })), owning(cloud(3, 'Card exit'), [rounding])];
+  const r = start(w, 320, 55);
+  const out = list(r);
+  assert.match(out, /Sessions ─+\n[\s\S]*🧪 +Local work[\s\S]*Cloud ─+\n[\s\S]*Polish plurals/);
+  assert.match(out, /👷 +Polish plurals +Plurals fixed, tests pass/);
+  assert.match(listRow(r, /Card exit/), /📦|🚨|⚔️|✅/, 'its merge request says the phase');
+  assert.doesNotMatch(out, /☁/);
+  const order = board.commands(r.m, r.s).length && [r.s.sel];
+  press(r, { t: 'down' });
+  assert.notEqual(r.s.sel, order && order[0], 'the arrows walk the list');
+});

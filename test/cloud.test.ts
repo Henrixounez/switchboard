@@ -85,7 +85,7 @@ test('state: the worker first, then the summary; a silent session is never stuck
 test('row: its own record, apart from the local ones; sb list marks it', () => {
   const s = sessionsOf(row('cse_B2'))[0];
   assert.deepEqual([s.pid, s.tty, s.tab, s.cwd, s.project, s.title], [null, null, null, '', 'lokki-caisse', 'Fix the refund']);
-  assert.deepEqual(s.cloud, { url: 'https://claude.ai/code/session_B2', branch: 'claude/refund', repo: 'lokki-app/lokki-caisse' });
+  assert.deepEqual(s.cloud, { phase: null, url: 'https://claude.ai/code/session_B2', branch: 'claude/refund', repo: 'lokki-app/lokki-caisse' });
   assert.equal(only({ repository: undefined }).project, 'cloud');
   const line = formatList([s]).split('\n')[1];
   assert.match(line, /☁ Fix the refund/);
@@ -97,7 +97,10 @@ test('open: focusing a cloud row opens its page, never a tab', async () => {
   const opened: string[] = [];
   const s = only();
   assert.equal(await focusSession(s, { adapter, backend: null, open: async (u) => { opened.push(u); return true; } }), true);
-  assert.deepEqual(opened, ['https://claude.ai/code/session_A1']);
+  assert.deepEqual(opened, ['claude://code/session_A1'], 'the app took it: no browser');
+  const web: string[] = [];
+  assert.equal(await focusSession(s, { adapter, backend: null, open: async (u) => { web.push(u); return u.startsWith('https:'); } }), true);
+  assert.deepEqual(web, ['claude://code/session_A1', 'https://claude.ai/code/session_A1']);
   assert.equal(await focusSession(s, { adapter, backend: null }), false, 'a test never runs open');
 });
 
@@ -221,18 +224,10 @@ test('dashboard: its loop fetches, the row shows with the cloud mark', async () 
   try { await t.until(/☁ Refund in the cloud/); } finally { await t.quit(); }
 });
 
-test('dashboard, patchbay: one icon, the cloud emoji, then the name; Terminal.app gets the space it does not advance over', async () => {
+test('dashboard, patchbay: cloud sessions under their own heading, the icon column saying the phase its title carries', async () => {
   writeFileSync(configFile(), JSON.stringify({ dashboard: { look: 'patchbay' } }));
-  const was = process.env.TERM_PROGRAM;
-  const shows = async (term: string, re: RegExp) => {
-    process.env.TERM_PROGRAM = term;
-    const s = screen(async () => ({ ok: true, sessions: entries(row('session_A1', { title: '👷 Refund in the cloud' })), truncated: false }));
-    try { await s.until(re); } finally { await s.quit(); }
-  };
-  try {
-    await shows('Apple_Terminal', /☁️ {2}Refund in the cloud/);
-    await shows('iTerm.app', /☁️ Refund in the cloud/);
-  } finally { if (was === undefined) delete process.env.TERM_PROGRAM; else process.env.TERM_PROGRAM = was; }
+  const t = screen(async () => ({ ok: true, sessions: entries(row('session_A1', { title: '👷 Refund in the cloud' })), truncated: false }));
+  try { await t.until(/Cloud ─+/); await t.until(/👷 Refund in the cloud/); } finally { await t.quit(); }
 });
 
 test('terminal: the space after an emoji Terminal.app does not advance over, there and nowhere else', () => {
