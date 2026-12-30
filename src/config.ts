@@ -123,15 +123,17 @@ export interface CloudConfig {
   enabled: boolean;
   /** The dashboard asks for the list at most this often (15 to 300). */
   pollSeconds: number;
+  /** The dashboard writes the phase its merge request says into the session's name. */
+  rename: boolean;
 }
 
-export const DEFAULT_CLOUD: CloudConfig = { enabled: true, pollSeconds: 60 };
+export const DEFAULT_CLOUD: CloudConfig = { enabled: true, pollSeconds: 60, rename: true };
 
 /** The cloud settings in effect: a wrong type or range falls back (300 s keeps a row younger than the 10 min it is shown for). */
 export function cloudConfig(cfg: { cloud?: Partial<CloudConfig> } | undefined): CloudConfig {
   const c = cfg?.cloud;
   const s = c?.pollSeconds;
-  return { enabled: typeof c?.enabled === 'boolean' ? c.enabled : DEFAULT_CLOUD.enabled, pollSeconds: typeof s === 'number' && Number.isFinite(s) && s >= 15 && s <= 300 ? s : DEFAULT_CLOUD.pollSeconds };
+  return { enabled: typeof c?.enabled === 'boolean' ? c.enabled : DEFAULT_CLOUD.enabled, pollSeconds: typeof s === 'number' && Number.isFinite(s) && s >= 15 && s <= 300 ? s : DEFAULT_CLOUD.pollSeconds, rename: typeof c?.rename === 'boolean' ? c.rename : DEFAULT_CLOUD.rename };
 }
 
 export interface UpdateConfig {

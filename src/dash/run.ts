@@ -6,6 +6,7 @@ import { ttyOf } from '../proc.ts';
 import { focusSession } from '../focus.ts';
 import { alertCloud } from '../cloud/alerts.ts';
 import { namedMrs } from '../cloud/sessions.ts';
+import { renameCloud } from '../cloud/rename.ts';
 import { abortCloud, refreshCloud, type CloudRunner } from '../cloud/feed.ts';
 import { CostIndex } from '../cost/index.ts';
 import { sharedCostIndex } from '../insights/cost.ts';
@@ -1495,6 +1496,8 @@ export async function runDashboard(rawAdapter: TerminalAdapter, io: DashIo = { s
       if (!io.quietly) kickIndex(t);
       // beside the screen: the answer lands in cloud.json and a later tick shows it
       if (!io.quietly || io.cloud) void refreshCloud(col.cfg, { run: io.cloud, changed: (prev, next) => { void alertCloud(prev, next, { cfg: col.cfg, backend: chooseBackend(col.cfg.notifications.backend, col.cfg.notifications.icons !== false), quiet: readRuntime().quiet || smartQuiet(col.cfg) !== null }).catch(() => {}); } });
+      // cloud names follow their merge request, from the links the last refresh read
+      if (!io.quietly) void renameCloud(col.cfg, col.rowLinks, readFleetCache()?.fleet?.mrs ?? []).catch(() => {});
       if (!io.quietly && t - watcherAt > 30_000 && gitlabEnabled(col.cfg.gitlab)) {
         watcherAt = t;
         ensureWatcher();

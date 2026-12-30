@@ -23,13 +23,15 @@ export type CloudRunner = (signal?: AbortSignal) => Promise<CloudResult>;
 /** Refused under node --test and SWITCHBOARD_NO_SPAWN: no test ever starts the real claude. */
 const muted = (): boolean => !!process.env.NODE_TEST_CONTEXT || process.env.SWITCHBOARD_NO_SPAWN === '1';
 
-/** initialize, then list_cloud_sessions, over stream-json; stdin closed on the answer, the child killed after `timeoutMs`. */
-export function runCloudList(deps: { spawnFn?: typeof spawn; timeoutMs?: number; signal?: AbortSignal } = {}): Promise<CloudResult> {
+export type CliAnswer = { ok: true; response: unknown } | { ok: false; reason: string };
+
+/** initialize, then one control request, over stream-json; stdin closed on the answer, the child killed after `timeoutMs`. */
+export function askCli(request: Record<string, unknown>, deps: { spawnFn?: typeof spawn; timeoutMs?: number; signal?: AbortSignal } = {}): Promise<CliAnswer> {
   const spawnFn = deps.spawnFn ?? spawn;
   if (spawnFn === spawn && muted()) return Promise.resolve({ ok: false, reason: 'not started (test run)' });
   const timeoutMs = deps.timeoutMs ?? FETCH_TIMEOUT_MS;
   return new Promise((resolve) => {
-    let result: CloudResult | null = null;
+    let result: CliAnswer | null = null;
     let timedOut = false;
     let child: ReturnType<typeof spawn>;
     try {
@@ -41,8 +43,8 @@ export function runCloudList(deps: { spawnFn?: typeof spawn; timeoutMs?: number;
     }
     const timer = setTimeout(() => { timedOut = true; child.kill('SIGKILL'); }, timeoutMs);
     const end = (failure: string) => { clearTimeout(timer); resolve(result ?? { ok: false, reason: timedOut ? 'no answer after ' + Math.round(timeoutMs / 1000) + 's' : failure }); };
-    const ask = (id: string, subtype: string) => child.stdin!.write(JSON.stringify({ type: 'control_request', request_id: id, request: { subtype } }) + '\n');
-    const done = (r: CloudResult) => { result = r; child.stdin!.end(); };
+    const ask = (id: string, req: Record<string, unknown>) => child.stdin!.write(JSON.stringify({ type: 'control_request', request_id: id, request: req }) + '\n');
+    const done = (r: CliAnswer) => { result = r; child.stdin!.end(); };
     let buf = '';
     child.stdout!.setEncoding('utf8');
     child.stdout!.on('data', (d: string) => {
@@ -54,15 +56,20 @@ export function runCloudList(deps: { spawnFn?: typeof spawn; timeoutMs?: number;
         const r = o?.type === 'control_response' ? o.response : null;
         if (!r || result || (r.request_id !== '1' && r.request_id !== '2')) continue;
         if (r.subtype !== 'success') done({ ok: false, reason: oneLine(r.error, 200) || 'the request was refused' });
-        else if (r.request_id === '1') ask('2', 'list_cloud_sessions');
-        else done(parseCloudList(r.response));
+        else if (r.request_id === '1') ask('2', request);
+        else done({ ok: true, response: r.response });
       }
     });
     child.on('error', (e) => end('cannot start claude: ' + e.message));
     child.on('close', (code) => end('claude exited ' + code + ' without an answer'));
     child.stdin!.on('error', () => { /* the child died before reading: its exit says why */ });
-    ask('1', 'initialize');
+    ask('1', { subtype: 'initialize' });
   });
+}
+
+export async function runCloudList(deps: Parameters<typeof askCli>[1] = {}): Promise<CloudResult> {
+  const r = await askCli({ subtype: 'list_cloud_sessions' }, deps);
+  return r.ok ? parseCloudList(r.response) : r;
 }
 
 export function cloudFile(): string { return join(stateDir(), 'cloud.json'); }

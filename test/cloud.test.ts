@@ -1,9 +1,10 @@
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync, rmSync, writeFileSync } from 'node:fs';
 import { PassThrough } from 'node:stream';
 import { alertCloud } from '../src/cloud/alerts.ts';
+import { namesFile, renameCloud } from '../src/cloud/rename.ts';
 import { abortCloud, CLOUD_ARGS, cloudFile, readCloud, refreshCloud, runCloudList, STALE_MS } from '../src/cloud/feed.ts';
 import { cloudMr, parseCloudList, type CloudEntry } from '../src/cloud/sessions.ts';
 import { cloudConfig, DEFAULT_CONFIG, resolveConfig } from '../src/config.ts';
@@ -318,4 +319,41 @@ test('alerts: compared only with an answer read a moment ago', async () => {
   await ask(NOW + 61_000);
   await ask(NOW + 61_000 + STALE_MS + 1000);
   assert.deepEqual(seen, [61_000]);
+});
+
+test('names: the phase its merge request says is written once, and a name changed by hand stays until the phase moves', async () => {
+  const sent: Array<[string, string]> = [];
+  const send = async (id: string, title: string) => { sent.push([id, title]); return { ok: true as const }; };
+  const link = (o: Record<string, unknown> = {}) => new Map([['session_N1', [{ key: 'g/p!1', open: true, urgency: 'running', url: 'u', ...o } as never]]]);
+  const listed = (title: string) => cacheCloud(entries(row('session_N1', { title }), row('session_N2', { title: '👷 No merge request' })));
+  const pass = (links: ReturnType<typeof link>, now = Date.now(), how = send) => renameCloud(DEFAULT_CONFIG, links, [], { send: how, now });
+  rmSync(namesFile(), { force: true });
+  listed('👷 Fix - Plurals');
+  await pass(link());
+  await pass(link());
+  assert.deepEqual(sent, [['session_N1', '📦 Fix - Plurals']]);
+  listed('🧪 Fix - Plurals');
+  await pass(link());
+  assert.equal(sent.length, 1, 'changed by hand: left alone');
+  await pass(link({ urgency: 'red' }));
+  assert.deepEqual(sent[1], ['session_N1', '🚨 Fix - Plurals']);
+  listed('✅ Fix - Plurals');
+  await pass(link({ open: false, urgency: 'merged' }));
+  assert.equal(sent.length, 2, 'already says it: nothing to write');
+});
+
+test('names: a refused rename waits before it is asked again, and the setting turns it off', async () => {
+  let asked = 0;
+  const refuse = async () => { asked++; return { ok: false as const, reason: 'failed' }; };
+  const links = new Map([['session_N1', [{ key: 'g/p!1', open: true, urgency: 'rest', url: 'u' } as never]]]);
+  rmSync(namesFile(), { force: true });
+  cacheCloud(entries(row('session_N1', { title: 'Plurals' })));
+  const now = Date.now();
+  await renameCloud({ ...DEFAULT_CONFIG, cloud: { ...cloudConfig(DEFAULT_CONFIG), rename: false } }, links, [], { send: refuse, now });
+  assert.equal(asked, 0);
+  await renameCloud(DEFAULT_CONFIG, links, [], { send: refuse, now });
+  await renameCloud(DEFAULT_CONFIG, links, [], { send: refuse, now: now + 60_000 });
+  assert.equal(asked, 1);
+  await renameCloud(DEFAULT_CONFIG, links, [], { send: refuse, now: now + 6 * 60_000 });
+  assert.equal(asked, 2);
 });

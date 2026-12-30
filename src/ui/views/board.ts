@@ -8,6 +8,7 @@ import { channelLive, channelRequest } from '../../dash/channel.ts';
 import { phaseChoices, type Cmd, type Key, type PhaseChoice } from '../../dash/keys.ts';
 import { MIN_SAMPLES, type GlMr } from '../../dash/gltab.ts';
 import { chainEta, playCommand, type LaneView } from '../../dash/lane.ts';
+import { mrPhase } from '../../cloud/rename.ts';
 import { dashSettings } from '../../dash/settings.ts';
 import { jobProgress } from '../../dash/shipping.ts';
 import { shipOf, type Ship } from '../../dash/ship.ts';
@@ -262,9 +263,7 @@ function subOf(r: DashRow, request: RequestView | null, now: number): string {
 
 /** A cloud session's phase: what its merge request says, else the emoji its title carries (nothing of what it does reaches sb). */
 function cloudPhase(link: RowLink | null, mr: Mr | null, titled: string, emoji: Record<PhaseId, string>): string {
-  if (link && !link.open && link.urgency === 'merged') return emoji.merged;
-  if (link?.open) return mr?.conflicts ? emoji.conflicts : link.urgency === 'red' ? emoji['pipeline-red'] : emoji.shipping;
-  return titled;
+  return mrPhase(link, !!mr?.conflicts, emoji) ?? titled;
 }
 
 function sessionLine(r: DashRow, src: Source, fleet: Map<string, GlMr>): LineInfo {
