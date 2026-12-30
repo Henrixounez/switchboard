@@ -1,7 +1,7 @@
 import { basename } from 'node:path';
 import { cloudUrl, type CloudEntry } from './cloud/sessions.ts';
 import { DEFAULT_CONFIG, type Config, type PhaseConfig } from './config.ts';
-import { displayPhase, type PhaseFacts } from './phase.ts';
+import { displayPhase, stripLeadingEmoji, type PhaseFacts } from './phase.ts';
 import { effectiveState } from './state/machine.ts';
 import type { Ageing, HookRecord, NeedsKind, Reason, Session, SessionPhase, SessionState, TabRef } from './state/model.ts';
 
@@ -179,8 +179,10 @@ function cloudSession(c: CloudEntry, now: number, cfg: Config): Session {
   const since = c.at || now;
   const ageMs = Math.max(0, now - since);
   const project = c.repo?.name ?? 'cloud';
+  // a cloud title often starts with a phase emoji of its own: beside the cloud it would be a second icon, pushing that name out of line
+  const name = stripLeadingEmoji(c.title);
   return {
-    id: c.id, number: 0, pid: null, tty: null, cwd: '', project, name: c.title || null, title: c.title || project,
+    id: c.id, number: 0, pid: null, tty: null, cwd: '', project, name: name || null, title: name || project,
     state, reason, since, ageMs, ageing: ageingOf(state, ageMs, cfg), stuck: false, unseen: (state === 'done' || state === 'failed') && c.unread,
     workers: 0, backgroundTasks: 0, lastMessage: c.detail || null, summary: null, lastActivityAt: since, transcriptPath: null, startedAt: c.created,
     tab: null, sources: { hook: false, proc: false, agent: false }, healed: null,

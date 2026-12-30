@@ -1048,3 +1048,12 @@ test('ctrl+k finds the suggestion by "haiku" and by "rename", and opens the wait
   other.hit('?', ...'rename');
   assert.match(other.shown(), /Suggest a name \(Haiku\)/);
 });
+
+test('one icon per name: the phase column wins over an older emoji the name still carries; no phase, the name keeps its own', () => {
+  const w = busy();
+  w.rows = [row(session(1, '📦 Refactor the till', 'working', { phase: { id: 'conflicts', emoji: '⚔️', source: 'tool', since: NOW } })), row(session(2, '🔥 Hot one', 'working'))];
+  const out = list(start(w, 140, 38));
+  assert.match(out, /⚔️ +Refactor the till/);
+  assert.doesNotMatch(out, /📦/);
+  assert.match(out, /🔥 Hot one/);
+});

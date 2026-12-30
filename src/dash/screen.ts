@@ -1,3 +1,11 @@
+import { strWidth } from './text.ts';
+/**
+ * Terminal.app paints a text character + VS16 ("☁️", "⚔️") two cells wide, as it is measured, but moves the cursor by one: a space
+ * after it keeps the rest of the row in its columns. Other terminals move by two and need none. Only here, on the way out.
+ */
+export const fitTerminal = (line: string): string => (process.env.TERM_PROGRAM !== 'Apple_Terminal' || !line.includes('\u{FE0F}') ? line
+  : line.replace(/(?<!\u{200D})([^\u{200D}])\u{FE0F}(?![\u{200D}\u{20E3}])/gu, (m, base: string) => (strWidth(base) === 1 ? m + ' ' : m)));
+
 /**
  * Diffed redraw: only the rows whose text changed are rewritten. `prev` null (first frame, resize) clears the screen first.
  * Pure: returns the escape string to write.
@@ -10,7 +18,7 @@ export function diffFrame(prev: string[] | null, next: string[]): string {
     const a = prev === null ? undefined : prev[i];
     const b = next[i];
     if (a === b) continue;
-    out += '\x1b[' + (i + 1) + ';1H' + (b ?? '') + '\x1b[0m\x1b[K';
+    out += '\x1b[' + (i + 1) + ';1H' + fitTerminal(b ?? '') + '\x1b[0m\x1b[K';
   }
   return out;
 }

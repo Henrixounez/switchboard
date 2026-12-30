@@ -8,6 +8,7 @@ import { cloudMr, parseCloudList, type CloudEntry } from '../src/cloud/sessions.
 import { cloudConfig, DEFAULT_CONFIG, resolveConfig } from '../src/config.ts';
 import { configFile } from '../src/paths.ts';
 import { Collector, runDashboard, type DashIo } from '../src/dash/run.ts';
+import { diffFrame, fitTerminal } from '../src/dash/screen.ts';
 import { layoutItems } from '../src/dash/view.ts';
 import { stripSgr } from '../src/dash/text.ts';
 import { focusSession } from '../src/focus.ts';
@@ -220,10 +221,29 @@ test('dashboard: its loop fetches, the row shows with the cloud mark', async () 
   try { await t.until(/☁ Refund in the cloud/); } finally { await t.quit(); }
 });
 
-test('dashboard, patchbay: the cloud mark sits in the icon column, not in front of the name', async () => {
+test('dashboard, patchbay: one icon, the cloud emoji, then the name; Terminal.app gets the space it does not advance over', async () => {
   writeFileSync(configFile(), JSON.stringify({ dashboard: { look: 'patchbay' } }));
-  const t = screen(async () => ({ ok: true, sessions: entries(row('session_A1', { title: '👷 Refund in the cloud' })), truncated: false }));
-  try { await t.until(/☁ {2}👷 Refund in the cloud/); } finally { await t.quit(); }
+  const was = process.env.TERM_PROGRAM;
+  const shows = async (term: string, re: RegExp) => {
+    process.env.TERM_PROGRAM = term;
+    const s = screen(async () => ({ ok: true, sessions: entries(row('session_A1', { title: '👷 Refund in the cloud' })), truncated: false }));
+    try { await s.until(re); } finally { await s.quit(); }
+  };
+  try {
+    await shows('Apple_Terminal', /☁️ {2}Refund in the cloud/);
+    await shows('iTerm.app', /☁️ Refund in the cloud/);
+  } finally { if (was === undefined) delete process.env.TERM_PROGRAM; else process.env.TERM_PROGRAM = was; }
+});
+
+test('terminal: the space after an emoji Terminal.app does not advance over, there and nowhere else', () => {
+  const was = process.env.TERM_PROGRAM;
+  try {
+    process.env.TERM_PROGRAM = 'Apple_Terminal';
+    assert.equal(fitTerminal('☁️ a ⚔️ b 📦 c'), '☁️  a ⚔️  b 📦 c');
+    assert.ok(diffFrame(null, ['☁️ a']).includes('☁️  a'));
+    process.env.TERM_PROGRAM = 'iTerm.app';
+    assert.equal(fitTerminal('☁️ a'), '☁️ a');
+  } finally { if (was === undefined) delete process.env.TERM_PROGRAM; else process.env.TERM_PROGRAM = was; }
 });
 
 test('dashboard: a refusal shows as unavailable', async () => {

@@ -23,6 +23,7 @@ import type { Mr } from '../../gitlab/types.ts';
 import type { Recap } from '../../dash/recap.ts';
 import { cleanNext, type ResumeEntry } from '../../history/resume.ts';
 import { formatAge, formatDuration, rowIcon } from '../../render.ts';
+import { stripLeadingEmoji } from '../../phase.ts';
 import type { ChannelPending } from '../../channel/state.ts';
 import { sanitize } from '../../gitlab/sanitize.ts';
 import { Canvas } from '../canvas.ts';
@@ -275,7 +276,8 @@ function sessionLine(r: DashRow, src: Source, fleet: Map<string, GlMr>): LineInf
   const emoji = rowIcon(s);
   return {
     id: s.id, kind: 'session', n: s.number, emoji,
-    title: one(emoji && s.title.startsWith(emoji) ? s.title.slice(emoji.length) : s.title),
+    // the column says the phase: an emoji still in the name (Claude Code renames only at the next prompt) would be a second, older one
+    title: one(emoji ? stripLeadingEmoji(s.title) : s.title),
     project: r.groupLabel, worktree: r.info?.worktree ?? null, branch: r.info?.branch ? one(r.info.branch) : null, state, stateWord: state, sub: subOf(r, request, src.now),
     doing: s.state === 'working' ? one(s.reason?.kind === 'background' ? s.reason.detail : s.summary) : '',
     cost: r.costUsd, ctxPct: r.ctxPct, ctxTokens: r.ctxTokens, coldInMs: r.coldInMs ?? null, coldMin: r.coldMin,
@@ -489,7 +491,7 @@ function orders(rows: DashRow[]): Record<string, Ordered> {
 function resumeInfo(e: ResumeEntry): ResumeInfo {
   const emoji = e.phase ?? '';
   return {
-    id: e.id, title: one(emoji && e.title.startsWith(emoji) ? e.title.slice(emoji.length) : e.title), emoji, folder: short(e.cwd), endedAt: e.endedAt, next: cleanNext(e.next),
+    id: e.id, title: one(emoji ? stripLeadingEmoji(e.title) : e.title), emoji, folder: short(e.cwd), endedAt: e.endedAt, next: cleanNext(e.next),
     mrText: e.mr ? one(e.mr.text) : null, mrBad: e.mr?.tone === 'bad', lastState: e.lastState, dismissed: e.dismissed,
     mr: e.mr ? { key: e.mr.key, iid: e.mr.iid, url: e.mr.url } : null,
   };
