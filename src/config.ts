@@ -79,6 +79,8 @@ export interface Config {
   channel?: { enabled: boolean };
   /** Keep the Mac awake by itself while a session works (src/caffeinate/auto.ts). */
   caffeinate?: CaffeinateConfig;
+  /** Claude cloud sessions (claude.ai/code) listed beside the local ones (src/cloud/). */
+  cloud?: CloudConfig;
   /** Your Slack status and do-not-disturb, from sb status and the dashboard (Y). Off by default: it writes to Slack. */
   slack?: SlackConfig;
 }
@@ -115,6 +117,21 @@ export const DEFAULT_CAFFEINATE: CaffeinateConfig = { whileWorking: false, displ
 export function caffeinateConfig(cfg: { caffeinate?: Partial<CaffeinateConfig> } | undefined): CaffeinateConfig {
   const c = cfg?.caffeinate;
   return { whileWorking: typeof c?.whileWorking === 'boolean' ? c.whileWorking : DEFAULT_CAFFEINATE.whileWorking, display: typeof c?.display === 'boolean' ? c.display : DEFAULT_CAFFEINATE.display };
+}
+
+export interface CloudConfig {
+  enabled: boolean;
+  /** The dashboard asks for the list at most this often (15 to 300). */
+  pollSeconds: number;
+}
+
+export const DEFAULT_CLOUD: CloudConfig = { enabled: true, pollSeconds: 60 };
+
+/** The cloud settings in effect: a wrong type or range falls back (300 s keeps a row younger than the 10 min it is shown for). */
+export function cloudConfig(cfg: { cloud?: Partial<CloudConfig> } | undefined): CloudConfig {
+  const c = cfg?.cloud;
+  const s = c?.pollSeconds;
+  return { enabled: typeof c?.enabled === 'boolean' ? c.enabled : DEFAULT_CLOUD.enabled, pollSeconds: typeof s === 'number' && Number.isFinite(s) && s >= 15 && s <= 300 ? s : DEFAULT_CLOUD.pollSeconds };
 }
 
 export interface UpdateConfig {
@@ -368,6 +385,7 @@ export const DEFAULT_CONFIG: Config = {
   update: DEFAULT_UPDATE,
   channel: { enabled: true },
   caffeinate: DEFAULT_CAFFEINATE,
+  cloud: DEFAULT_CLOUD,
   slack: DEFAULT_SLACK,
 };
 

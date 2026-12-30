@@ -1,6 +1,6 @@
 import type { QuotaView } from './data.ts';
 import type { Projection } from '../cost/quota.ts';
-import { detailOf, detailWithCi, displayTitle, formatAge, listGlyph } from '../render.ts';
+import { cloudMark, detailOf, detailWithCi, displayTitle, formatAge, listGlyph } from '../render.ts';
 import { stripLeadingEmoji } from '../phase.ts';
 import type { UiState, DashCtx } from './keys.ts';
 import { filterMenu, filterPhases, itemKeys, menuEntries, toCtx } from './keys.ts';
@@ -344,7 +344,7 @@ export function glyphCell(g: string): string {
 
 /** The list's title: the session's name without its leading emoji (the phase emoji has its own cell in the row). */
 export function listTitle(r: DashRow): string {
-  return (r.pinned ? '★ ' : '') + (channelLive(r) ? CHANNEL_MARK + ' ' : '') + stripLeadingEmoji(r.s.title);
+  return (r.pinned ? '★ ' : '') + (channelLive(r) ? CHANNEL_MARK + ' ' : '') + cloudMark(r.s) + stripLeadingEmoji(r.s.title);
 }
 
 /**
@@ -633,7 +633,7 @@ export function detailPane(r: DashRow | null, peek: PeekItem[], w: number, h: nu
   let mid: string[] = [];
   if (room > 0) {
     const last = lastFromAgent(peek, tw, c);
-    const text = last.length === 0 ? [L(c('90', '(no transcript yet)'))] : last.slice(-Math.max(1, room - 1)).map(L);
+    const text = last.length === 0 ? [L(c('90', s.cloud ? 'the conversation is on claude.ai: enter opens it' : '(no transcript yet)'))] : last.slice(-Math.max(1, room - 1)).map(L);
     mid = [L(c('1;90', 'Last from agent')), ...text];
     mid = [...Array<string>(Math.max(0, room - mid.length)).fill(''), ...mid].slice(-room);
   }

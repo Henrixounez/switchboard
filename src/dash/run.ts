@@ -4,6 +4,7 @@ import { setSessionPhase } from '../phase-cli.ts';
 import { renameEnded, renameSession, suggestForSession } from '../rename-run.ts';
 import { ttyOf } from '../proc.ts';
 import { focusSession } from '../focus.ts';
+import { abortCloud, refreshCloud, type CloudRunner } from '../cloud/feed.ts';
 import { CostIndex } from '../cost/index.ts';
 import { sharedCostIndex } from '../insights/cost.ts';
 import { readAgents, takeSnapshot } from '../gather.ts';
@@ -195,7 +196,7 @@ export class Collector {
     this.quota = quotaView(now, this.lastHarvest);
     this.lastHarvest = now;
     this.quiet = readRuntime().quiet;
-    this.warning = blockedWarning();
+    this.warning = [blockedWarning(), snap.cloudNotice].filter(Boolean).join(' · ') || null;
     this.ci = ciEntries(this.sessions, this.cfg, now);
     this.joinLinks(now);
     try { this.known = knownProjects(this.cfg, this.sessions.map((s) => s.cwd)); } catch { this.known = []; }
@@ -683,6 +684,8 @@ export interface DashIo {
   stdin: Pick<NodeJS.ReadStream, 'isTTY' | 'setRawMode' | 'resume' | 'pause'> & { on(ev: 'data', f: (b: Buffer) => void): unknown; off(ev: 'data', f: (b: Buffer) => void): unknown };
   stdout: Pick<NodeJS.WriteStream, 'isTTY' | 'columns' | 'rows'> & { write(s: string): unknown; on(ev: 'resize', f: () => void): unknown };
   quietly?: boolean;
+  /** Who asks for the cloud list; default the real claude (not asked when `quietly`). */
+  cloud?: CloudRunner;
 }
 
 /** Where the conversation of a session is: a live one, else one that ended and can be resumed. */
@@ -988,7 +991,7 @@ export async function runDashboard(rawAdapter: TerminalAdapter, io: DashIo = { s
       const s = col.sessions.find((x) => x.id === a.id);
       if (s) {
         const ok = await focusSession(s, { adapter, backend: chooseBackend(col.cfg.notifications.backend) }).catch(() => false);
-        ui = { ...ui, flash: ok ? 'focused ' + s.number + ' ' + s.title : s.tty ? 'could not find the tab for ' + s.title : s.title + ' has no terminal tab' };
+        ui = { ...ui, flash: ok ? (s.cloud ? 'opened ' : 'focused ') + s.number + ' ' + s.title : s.cloud ? 'could not open ' + s.cloud.url : s.tty ? 'could not find the tab for ' + s.title : s.title + ' has no terminal tab' };
       }
     } else if (a.t === 'resume') {
       // R on a TO RESUME row, or "reopen all" confirmed with y: the same launcher as sb restore (argv, no shell string)
@@ -1415,6 +1418,7 @@ export async function runDashboard(rawAdapter: TerminalAdapter, io: DashIo = { s
     if (finished) return;
     finished = true;
     loopGen++;
+    abortCloud();
     if (timer) clearTimeout(timer);
     if (agentTimer) clearInterval(agentTimer);
     if (celebTimer) clearInterval(celebTimer);
@@ -1482,6 +1486,8 @@ export async function runDashboard(rawAdapter: TerminalAdapter, io: DashIo = { s
       const t = Date.now();
       try { touchDashAlive(t); } catch { /* no state dir */ }
       if (!io.quietly) kickIndex(t);
+      // beside the screen: the answer lands in cloud.json and a later tick shows it
+      if (!io.quietly || io.cloud) void refreshCloud(col.cfg, { run: io.cloud });
       if (!io.quietly && t - watcherAt > 30_000 && gitlabEnabled(col.cfg.gitlab)) {
         watcherAt = t;
         ensureWatcher();

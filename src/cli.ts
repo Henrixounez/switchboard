@@ -1,3 +1,4 @@
+import { readCloud } from './cloud/feed.ts';
 import { DEFAULT_GITLAB, loadConfig, updateConfig } from './config.ts';
 import { focusSession, resolveRef } from './focus.ts';
 import { takeSnapshot } from './gather.ts';
@@ -84,10 +85,10 @@ async function jump(s: Session | null, adapter: TerminalApp, what: string): Prom
   }
   const ok = await focusSession(s, { adapter, backend: chooseBackend(loadConfig().notifications.backend, loadConfig().notifications.icons !== false) });
   if (!ok) {
-    console.error(s.tty ? 'could not find the Terminal tab for ' + s.title + ' (' + s.tty + ')' : s.title + ' has no terminal tab on this machine');
+    console.error(s.cloud ? 'could not open ' + s.cloud.url : s.tty ? 'could not find the Terminal tab for ' + s.title + ' (' + s.tty + ')' : s.title + ' has no terminal tab on this machine');
     return 1;
   }
-  console.log('focused ' + s.number + ' ' + s.title);
+  console.log((s.cloud ? 'opened ' : 'focused ') + s.number + ' ' + s.title);
   return 0;
 }
 
@@ -118,6 +119,8 @@ export async function main(cmd: string | undefined, args: string[]): Promise<num
       console.log(args.includes('--json') ? JSON.stringify(sessions, null, 2) : formatList(sessions, (id) => ci.get(id)?.view.line ?? null));
       const blocked = args.includes('--json') ? null : blockedWarning();
       if (blocked) console.log(blocked);
+      const cloud = args.includes('--json') ? null : readCloud(loadConfig(), Date.now()).notice;
+      if (cloud) console.log(cloud);
       return 0;
     }
 
@@ -138,6 +141,8 @@ export async function main(cmd: string | undefined, args: string[]): Promise<num
       const t = nextTarget(sessions);
       if (!t) {
         console.log('nothing is waiting for you');
+        const cloud = readCloud(loadConfig(), Date.now()).notice;
+        if (cloud) console.log(cloud);
         return 0;
       }
       return jump(t, adapter, '');

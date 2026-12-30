@@ -1,4 +1,5 @@
 import { basename } from 'node:path';
+import { cloudUrl, type CloudEntry } from './cloud/sessions.ts';
 import { DEFAULT_CONFIG, type Config, type PhaseConfig } from './config.ts';
 import { displayPhase, type PhaseFacts } from './phase.ts';
 import { effectiveState } from './state/machine.ts';
@@ -55,6 +56,9 @@ export interface Snapshot {
   phases?: Map<string, { pc: PhaseConfig; facts: PhaseFacts }>;
   /** Switchboard writes the tab title (CLAUDE_CODE_DISABLE_TERMINAL_TITLE): a ◐ or ✳ there is ours, not Claude's. */
   titleOwned?: boolean;
+  /** Claude cloud sessions as cloud.json holds them, and why that list is missing or late. */
+  cloud?: CloudEntry[];
+  cloudNotice?: string | null;
 }
 
 /** Claude writes these at the start of the tab title; ours (✋ • ✗, and ◐ when we own the title) are deliberately not read back. */
@@ -166,6 +170,24 @@ function shortProject(cwd: string): string {
   return basename(cwd) || cwd || '?';
 }
 
+/** A cloud session's row. The service's own words decide the state: a silent one is never 'stuck' or 'ended'. */
+function cloudSession(c: CloudEntry, now: number, cfg: Config): Session {
+  const asks = c.worker === 'requires_action' || (c.worker !== 'running' && ['need_input', 'blocked', 'waiting'].includes(c.category ?? ''));
+  const state: SessionState = asks ? 'needs-you' : c.worker === 'running' ? 'working' : c.category === 'failed' ? 'failed' : c.category === 'review_ready' || c.category === 'completed' ? 'done' : 'idle';
+  const why = c.needs || c.detail;
+  const reason: Reason | null = state === 'needs-you' ? { kind: 'question', detail: why || 'waiting for you on claude.ai' } : state === 'failed' ? { kind: 'error', detail: why || 'failed' } : null;
+  const since = c.at || now;
+  const ageMs = Math.max(0, now - since);
+  const project = c.repo?.name ?? 'cloud';
+  return {
+    id: c.id, number: 0, pid: null, tty: null, cwd: '', project, name: c.title || null, title: c.title || project,
+    state, reason, since, ageMs, ageing: ageingOf(state, ageMs, cfg), stuck: false, unseen: (state === 'done' || state === 'failed') && c.unread,
+    workers: 0, backgroundTasks: 0, lastMessage: c.detail || null, summary: null, lastActivityAt: since, transcriptPath: null, startedAt: c.created,
+    tab: null, sources: { hook: false, proc: false, agent: false }, healed: null,
+    cloud: { url: cloudUrl(c.id), branch: c.branch, repo: c.repo ? c.repo.owner + '/' + c.repo.name : null },
+  };
+}
+
 /**
  * Merge every source into one Session per session id. Pure: all I/O happened when the snapshot was taken.
  * Ended sessions are included (state 'ended'); callers filter.
@@ -250,6 +272,7 @@ export function reconcile(snap: Snapshot, cfg: Config = DEFAULT_CONFIG): Session
       ...(phase ? { phase } : {}),
     });
   }
+  for (const c of snap.cloud ?? []) out.push(cloudSession(c, snap.now, cfg));
   return orderSessions(out);
 }
 
@@ -269,10 +292,10 @@ export function orderSessions(sessions: Session[]): Session[] {
 export function nextTarget(sessions: Session[]): Session | null {
   const live = sessions.filter((s) => s.state !== 'ended' && !(s.tab?.frontmost));
   const byAge = (a: Session, b: Session) => a.since - b.since;
-  return (
-    live.filter((s) => s.state === 'needs-you').sort(byAge)[0] ??
-    live.filter((s) => s.state === 'failed' && s.unseen).sort(byAge)[0] ??
-    live.filter((s) => s.state === 'done' && s.unseen).sort(byAge)[0] ??
-    null
-  );
+  const pick = (xs: Session[]): Session | undefined =>
+    xs.filter((s) => s.state === 'needs-you').sort(byAge)[0] ??
+    xs.filter((s) => s.state === 'failed' && s.unseen).sort(byAge)[0] ??
+    xs.filter((s) => s.state === 'done' && s.unseen).sort(byAge)[0];
+  // cloud ones come after every local one: a page left waiting for days must not take the key from your tabs
+  return pick(live.filter((s) => !s.cloud)) ?? pick(live.filter((s) => !!s.cloud)) ?? null;
 }

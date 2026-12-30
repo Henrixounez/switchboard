@@ -102,6 +102,11 @@ async function cmdInfoOrOpen(cmd: 'info' | 'open', args: string[], adapter: Term
   const sessions = await liveList(adapter, cfg);
   const s = resolveRef(ref, sessions);
   if (!s) { console.error('no session matches "' + ref + '": run sb list'); return 1; }
+  if (s.cloud) {
+    if (cmd === 'open') { console.error('no local actions for a cloud session: sb ' + s.number + ' opens it on claude.ai'); return 1; }
+    console.log(args.includes('--json') ? JSON.stringify(s.cloud, null, 2) : [s.title + '  (' + s.state + ')', 'cloud     ' + s.cloud.url, 'repo      ' + (s.cloud.repo ?? '?') + '   branch ' + (s.cloud.branch ?? '?')].join('\n'));
+    return 0;
+  }
   let p = await getProjectInfo(s, sessions, { cfg });
   if (cmd === 'info' && args.includes('--wait') && p && p.reviewStatus === 'pending' && p.repoRoot && p.branch) {
     const kind = await resolveKind(cfg, p.repoRoot);

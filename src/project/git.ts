@@ -69,6 +69,8 @@ export function gitInfoSync(cwd: string, timeoutMs = 1500): GitInfo | null {
 }
 
 export function gitInfo(cwd: string): Promise<GitInfo | null> {
+  // `git -C ''` answers for the current directory: a session without one (a cloud session) is in no checkout
+  if (!cwd) return Promise.resolve(null);
   return memoized('gitinfo:' + cwd, 5000, async () => {
     const rp = await git(cwd, ['rev-parse', '--path-format=absolute', '--show-toplevel', '--git-dir', '--git-common-dir']);
     const parsed = rp ? parseRevParse(rp) : null;

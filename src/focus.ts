@@ -1,3 +1,4 @@
+import { execFile } from 'node:child_process';
 import { readShown, updateShown, pushRecent, readLastList } from './state/runtime.ts';
 import { markSeen } from './state/machine.ts';
 import { updateRecord } from './state/store.ts';
@@ -39,7 +40,19 @@ export async function afterLook(s: { id: string; title: string; tty: string | nu
   pushRecent({ id: s.id, title: s.title, at: deps.now });
 }
 
-export async function focusSession(s: Session, deps: { adapter: TerminalAdapter; backend: NotifyBackend | null; now?: number }): Promise<boolean> {
+export type OpenUrl = (url: string) => Promise<boolean>;
+
+const openWithMac: OpenUrl = (url) => (process.env.NODE_TEST_CONTEXT
+  ? Promise.resolve(false)
+  : new Promise((resolve) => execFile('open', [url], { timeout: 5000 }, (e) => resolve(!e))));
+
+/** Its Terminal tab, or for a cloud session its page on claude.ai. */
+export async function focusSession(s: Session, deps: { adapter: TerminalAdapter; backend: NotifyBackend | null; now?: number; open?: OpenUrl }): Promise<boolean> {
+  if (s.cloud) {
+    const opened = await (deps.open ?? openWithMac)(s.cloud.url);
+    if (opened) await afterLook({ id: s.id, title: s.title, tty: null }, { ...deps, now: deps.now ?? Date.now() });
+    return opened;
+  }
   if (!s.tty) return false;
   const ok = await deps.adapter.focusTab(s.tty);
   if (ok) await afterLook({ id: s.id, title: s.title, tty: s.tty, tabTitle: s.tab?.title ?? null }, { ...deps, now: deps.now ?? Date.now() });

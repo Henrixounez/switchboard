@@ -5,7 +5,7 @@ import { resolveRef } from '../focus.ts';
 import { liveSessions } from '../gather.ts';
 import { getProjectInfo } from '../project/index.ts';
 import type { TerminalAdapter } from '../terminal/adapter.ts';
-import { planIsEmpty, planLines, planTeardown, runTeardown, type TeardownDeps, type TeardownPlan } from './teardown.ts';
+import { CLOUD_TEARDOWN, planIsEmpty, planLines, planTeardown, runTeardown, type TeardownDeps, type TeardownPlan } from './teardown.ts';
 
 export const TEARDOWN_HELP = '  sb teardown <n|id> [--yes] [--dry-run] [--worktree]   what a finished session leaves behind: its running services, the dev servers still listening from its checkout, its Terminal tab (only once the session ended) and, with --worktree, its worktree (only when clean and nothing would be lost; git itself refuses otherwise); shows the plan and asks y/N first, never touches a session that still runs';
 
@@ -19,6 +19,7 @@ export async function runTeardownCli(args: string[], adapter: TerminalAdapter, c
     const sessions = await liveSessions(adapter, cfg);
     const s = resolveRef(ref!, sessions);
     if (!s) { io.err('no session matches "' + ref + '": run sb list'); return 1; }
+    if (s.cloud) { io.err(CLOUD_TEARDOWN); return 1; }
     const info = await getProjectInfo(s, sessions, { cfg }).catch(() => null);
     plan = await planTeardown(s, cfg, adapter, { merged: !!info?.merged, others: sessions }, deps);
   }

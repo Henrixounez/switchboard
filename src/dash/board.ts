@@ -5,7 +5,7 @@
  * The pinned projects' release lines close it. Pure: built from the frame's rows (links, ship track) and the GitLab tab's data
  * (fleet, review todos, release lanes); no read of its own and no GitLab call.
  */
-import { formatAge } from '../render.ts';
+import { cloudMark, formatAge } from '../render.ts';
 import { linkKey, rowLinks, type RowLink } from '../gitlab/links.ts';
 import { sanitize } from '../gitlab/sanitize.ts';
 import type { CiTone } from '../gitlab/session.ts';
@@ -133,7 +133,7 @@ export function boardView(rows: DashRow[], gl: GlTabData | null | undefined, now
     const ci = link && r.ci && linkKey(r.ci.mr.projectPath, r.ci.mr.iid) === link.key ? r.ci.view.line : null;
     out.push({
       key: 'b:' + r.s.id, kind: 'session', sessionId: r.s.id, mrKey: link?.key ?? null, number: r.s.number, glyph: rowGlyph(r), state: rowState(r),
-      name: one(r.s.title), now: nowPhrase(r), mr: link ? '!' + link.iid + (more > 0 ? '+' + more : '') : '—', track: stationsOf(link, ship), where: wherePhrase(link, ship, ci),
+      name: cloudMark(r.s) + one(r.s.title), now: nowPhrase(r), mr: link ? '!' + link.iid + (more > 0 ? '+' + more : '') : '—', track: stationsOf(link, ship), where: wherePhrase(link, ship, ci),
       since: r.s.since, url: link?.url ?? null,
     });
   }

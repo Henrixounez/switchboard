@@ -33,9 +33,12 @@ export function listGlyph(s: Pick<Session, 'state'>): string {
   }
 }
 
-/** The name to show in a row: the phase emoji in front of the name without its own leading emoji. */
-export function displayTitle(s: Pick<Session, 'title' | 'phase'>): string {
-  return s.phase ? s.phase.emoji + ' ' + stripLeadingEmoji(s.title) : s.title;
+/** In front of a cloud session's name in every row. */
+export const cloudMark = (s: Pick<Session, 'cloud'>): string => (s.cloud ? '☁ ' : '');
+
+/** The name to show in a row: the phase emoji (or the cloud mark) in front of the name without its own leading emoji. */
+export function displayTitle(s: Pick<Session, 'title' | 'phase' | 'cloud'>): string {
+  return s.phase ? s.phase.emoji + ' ' + stripLeadingEmoji(s.title) : cloudMark(s) + s.title;
 }
 
 /** An age: "45s", "4m", "22h", "2d" (one unit, rounded down: nobody needs "22h11" to know a session is old). */
@@ -94,7 +97,7 @@ export function formatRow(s: Session, widths: { title: number; detail: number } 
   const ageC = s.ageing === 'stale' ? c('31', age) : s.ageing === 'aging' ? c('33', age) : age;
   const num = String(s.number).padStart(2);
   const here = s.tab?.frontmost ? c('36', '◂') : ' ';
-  const tabMark = s.tab ? '' : c('90', ' (no tab)');
+  const tabMark = s.tab || s.cloud ? '' : c('90', ' (no tab)');
   return (
     num + ' ' + stateGlyph(s) + ' ' + padW(clipW(displayTitle(s), widths.title), widths.title) + '  ' +
     padW(clipW(detailWithCi(s, ci), widths.detail), widths.detail) + ' ' + ageC + '  ' + c('90', clipTo(s.project, 24)) + here + tabMark

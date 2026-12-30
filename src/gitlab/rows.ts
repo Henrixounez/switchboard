@@ -1,5 +1,7 @@
 import { existsSync } from 'node:fs';
+import { cloudMr } from '../cloud/sessions.ts';
 import type { Config } from '../config.ts';
+import type { Session } from '../state/model.ts';
 import { readGitFs, readHeadSha, type GitFs } from '../project/gitfs.ts';
 import { readRecord } from '../state/store.ts';
 import { readTailLines } from '../dash/peek.ts';
@@ -67,10 +69,16 @@ function masterJobsOf(ctx: CiContext, mr: Mr): string[] | null {
   return mj && mj.ref === (mr.targetBranch || 'master') ? mj.failed : null;
 }
 
+/** A cloud session has no checkout: its repository and branch stand in for one, once they name a single open MR. */
+function cloudGit(c: NonNullable<Session['cloud']>, fleet: Fleet): SessionGit | null {
+  const mr = cloudMr(c, fleet.mrs);
+  return mr ? { projectPath: mr.projectPath, branch: mr.sourceBranch, headSha: mr.diffHeadSha, mainRoot: null } : null;
+}
+
 /** The CI view of one session, or null when its branch has no open MR in the fleet cache. */
-export function ciEntryFor(s: { id: string; cwd: string }, ctx: CiContext, deps: { git?: SessionGit | null; pushedAt?: number | null } = {}): CiEntry | null {
+export function ciEntryFor(s: { id: string; cwd: string; cloud?: Session['cloud'] }, ctx: CiContext, deps: { git?: SessionGit | null; pushedAt?: number | null } = {}): CiEntry | null {
   if (!ctx.fleet) return null;
-  const git = deps.git !== undefined ? deps.git : sessionGit(s.cwd);
+  const git = deps.git !== undefined ? deps.git : s.cloud ? cloudGit(s.cloud, ctx.fleet) : sessionGit(s.cwd);
   const mr = mrFor(ctx.fleet, git?.projectPath ?? null, git?.branch ?? null);
   if (!mr || !git) return null;
   const pid = mr.pipeline?.id ?? null;
@@ -110,7 +118,7 @@ export function ciEntryFor(s: { id: string; cwd: string }, ctx: CiContext, deps:
 }
 
 /** Every session's CI entry for one refresh. Never throws: a row without CI is better than no dashboard. */
-export function ciEntries(sessions: Array<{ id: string; cwd: string }>, cfg: Pick<Config, 'projects'>, now: number): Map<string, CiEntry> {
+export function ciEntries(sessions: Array<{ id: string; cwd: string; cloud?: Session['cloud'] }>, cfg: Pick<Config, 'projects'>, now: number): Map<string, CiEntry> {
   const out = new Map<string, CiEntry>();
   let ctx: CiContext;
   try {

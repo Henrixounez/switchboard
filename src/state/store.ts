@@ -9,10 +9,10 @@ export function safeId(id: string): string {
   return id.replace(/[^A-Za-z0-9_.-]/g, '_');
 }
 
-export function writeJsonAtomic(path: string, value: unknown): void {
+export function writeJsonAtomic(path: string, value: unknown, mode?: number): void {
   mkdirSync(join(path, '..'), { recursive: true });
   const tmp = path + '.' + process.pid + '.' + Math.random().toString(36).slice(2, 8) + '.tmp';
-  writeFileSync(tmp, JSON.stringify(value) + '\n');
+  writeFileSync(tmp, JSON.stringify(value) + '\n', { mode });
   renameSync(tmp, path);
 }
 

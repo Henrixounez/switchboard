@@ -106,7 +106,7 @@ export function enrichSessions(sessions: Session[], d: EnrichDeps): DashRow[] {
     if (d.idx) {
       let path = d.paths.get(s.id);
       if (path === undefined) {
-        path = findTranscript(s.id, { transcriptPath: s.transcriptPath, cwd: s.cwd });
+        path = s.cloud ? null : findTranscript(s.id, { transcriptPath: s.transcriptPath, cwd: s.cwd });
         d.paths.set(s.id, path);
       }
       if (path) cost = costOf(d.idx, s.id, path, d.now);

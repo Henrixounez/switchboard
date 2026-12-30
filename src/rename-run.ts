@@ -21,6 +21,7 @@ async function retitle(rec: HookRecord, adapter: TerminalAdapter): Promise<void>
   if (t) await adapter.setTitle(rec.tty, t).catch(() => false);
 }
 
+export const CLOUD_NO_RENAME = 'a cloud session is renamed on claude.ai, not from sb';
 export const RENAMED = 'renamed — Claude Code picks it up on your next prompt';
 
 export interface RenameDeps { adapter: TerminalAdapter; sessions: () => Promise<Session[]>; now?: number }
@@ -31,6 +32,7 @@ export async function renameSession(ref: string, raw: string, deps: RenameDeps):
   const name = cleanUserName(raw);
   if (!name) return { code: 2, message: 'empty name: nothing changed' };
   const s = resolveRef(ref, await deps.sessions(), now);
+  if (s?.cloud) return { code: 1, message: CLOUD_NO_RENAME };
   if (!s || !readRecord(s.id)) return { code: 1, message: 'no session with a hook record matches "' + ref + '"' };
   const r = setPendingName(s.id, name, false, now);
   if (!r.rec) return { code: 1, message: 'the session record is gone' };
@@ -114,6 +116,7 @@ export interface SuggestRun { sessions: () => Promise<Session[]>; /** A TO RESUM
 export async function suggestForSession(ref: string, deps: SuggestRun): Promise<{ code: number; name: string | null; message: string }> {
   const now = deps.now ?? Date.now();
   const s = resolveRef(ref, await deps.sessions(), now);
+  if (s?.cloud) return { code: 1, name: null, message: CLOUD_NO_RENAME };
   const ended = !s && deps.ended?.id === ref ? deps.ended : null;
   // an ended session may keep its hook record; when it does not, the transcript path and the folder are enough to name it
   const rec = s ? readRecord(s.id) : ended ? readRecord(ended.id) ?? ({ sessionId: ended.id, cwd: ended.cwd, transcriptPath: ended.transcriptPath } as HookRecord) : null;

@@ -67,6 +67,8 @@ export interface Session {
   healed: string | null;
   /** Lifecycle phase (exploring, building, ...) with its emoji; absent when phases are off or the session has no hook record. */
   phase?: SessionPhase;
+  /** Only a Claude cloud session: it runs on claude.ai, so pid, tty and tab are null and cwd is ''. repo is "owner/name". */
+  cloud?: { url: string; branch: string | null; repo: string | null };
 }
 
 /** Where a session is in its lifecycle. 'parked' is a display overlay for an idle session and is never stored. */

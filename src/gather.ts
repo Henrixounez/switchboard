@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
+import { readCloud } from './cloud/feed.ts';
 import { loadConfig, type Config, type PhaseConfig } from './config.ts';
 import { titleOwned } from './install/settings.ts';
 import { gatherFacts } from './phase-hook.ts';
@@ -128,7 +129,9 @@ export async function takeSnapshot(adapter: TerminalAdapter, opts: GatherOptions
       /* a session whose checkout cannot be read shows its stored phase */
     }
   }
-  return { now, hooks, procs, agents, alivePids, deadPids, ttyByPid, transcriptMtimes, tabs, phases, titleOwned: titleOwned() };
+  // cloud sessions come from the cache the dashboard writes: nothing is asked of claude here
+  const cloud = readCloud(cfg, now);
+  return { now, hooks, procs, agents, alivePids, deadPids, ttyByPid, transcriptMtimes, tabs, phases, titleOwned: titleOwned(), cloud: cloud.sessions, cloudNotice: cloud.notice };
 }
 
 export async function liveSessions(adapter: TerminalAdapter, cfg: Config = loadConfig(), opts: GatherOptions = {}): Promise<Session[]> {

@@ -83,10 +83,13 @@ export const defaultTeardownDeps = (): TeardownDeps => ({
 
 const inside = (p: string, root: string): boolean => p === root || p.startsWith(root + sep);
 
-export async function planTeardown(s: Pick<Session, 'id' | 'title' | 'cwd' | 'pid' | 'tty' | 'state'>, cfg: Config, adapter: TerminalAdapter, opts: { merged?: boolean; /** Every session the dashboard knows: another one working in this checkout keeps its servers and worktree. */ others?: Array<Pick<Session, 'id' | 'cwd' | 'pid' | 'state'>> } = {}, deps: Partial<TeardownDeps> = {}): Promise<TeardownPlan> {
+export const CLOUD_TEARDOWN = 'a cloud session has nothing to tear down on this Mac: archive it on claude.ai';
+
+export async function planTeardown(s: Pick<Session, 'id' | 'title' | 'cwd' | 'pid' | 'tty' | 'state' | 'cloud'>, cfg: Config, adapter: TerminalAdapter, opts: { merged?: boolean; /** Every session the dashboard knows: another one working in this checkout keeps its servers and worktree. */ others?: Array<Pick<Session, 'id' | 'cwd' | 'pid' | 'state'>> } = {}, deps: Partial<TeardownDeps> = {}): Promise<TeardownPlan> {
   const d = { ...defaultTeardownDeps(), ...deps };
   const alive = s.state !== 'ended' && s.pid !== null && d.alive(s.pid);
   const plan: TeardownPlan = { session: { id: s.id, title: s.title, tty: s.tty }, root: null, mainRoot: null, branch: null, worktree: null, alive, services: [], listeners: [], tab: null, tree: null, notes: [] };
+  if (s.cloud) return { ...plan, notes: [CLOUD_TEARDOWN] };
   const g = await gitInfo(s.cwd).catch(() => null);
   if (g) {
     plan.root = g.repoRoot; plan.mainRoot = g.mainRoot; plan.branch = g.branch; plan.worktree = g.worktree;
