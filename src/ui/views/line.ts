@@ -431,7 +431,8 @@ function facts(t: Target, now: number): Seg[][] {
     const pr = mr === main && l.cord.at === 1 && l.cord.end === '◐' ? mr.progress : null;
     out.push([{ text: '!' + mr.iid + ' ' + note, color }, ...(pr ? [{ text: ' ', color }, ...jobBar(pr.done, pr.total, 16)] : [])]);
   }
-  if (!l.mrs.length) add('no merge request yet');
+  // Claude reports no branch for most cloud sessions, so an unlinked one may well have an MR
+  if (!l.mrs.length) add(l.cloud ? 'no merge request linked (; links one)' : 'no merge request yet');
   if (l.coldInMs !== null) add('cache goes cold in ' + formatAge(l.coldInMs));
   else if (l.coldMin !== null) add('cache cold for ' + formatAge(l.coldMin * 60_000));
   if (l.helpers) add(plural(l.helpers, 'helper') + ' running');

@@ -1067,6 +1067,8 @@ test('cloud sessions: after the local ones under their own heading, the phase fr
   assert.match(out, /Sessions ─+\n[\s\S]*🧪 +Local work[\s\S]*Cloud ─+\n[\s\S]*Polish plurals/);
   assert.match(out, /👷 +Polish plurals +Plurals fixed, tests pass/);
   assert.match(listRow(r, /Card exit/), /📦|🚨|⚔️|✅/, 'its merge request says the phase');
+  assert.match(listRow(r, /Polish plurals/), /not linked/, 'Claude reports no branch: "no MR yet" would be a guess');
+  assert.doesNotMatch(listRow(r, /Polish plurals/), /no MR yet/);
   assert.doesNotMatch(out, /☁/);
   const order = board.commands(r.m, r.s).length && [r.s.sel];
   press(r, { t: 'down' });
@@ -1081,5 +1083,6 @@ test('a cloud session says nothing of a tab, a cost or a context', () => {
   const out = text(r);
   assert.match(out, /Answer in the Claude app/);
   assert.equal(command(r, 'focus').label, 'Open in the Claude app');
-  assert.doesNotMatch(out, /its tab|cost not read|context not read/);
+  assert.doesNotMatch(out, /its tab|cost not read|context not read|no MR yet|no merge request yet/);
+  assert.match(out, /no merge request linked/);
 });

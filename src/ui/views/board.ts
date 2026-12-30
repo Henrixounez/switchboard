@@ -709,7 +709,7 @@ const TABLE_FROM = 100;
 /** The widths of the table's columns, from the sessions it lists. */
 interface Cols { title: number; stands: number; word: number }
 
-const standsOf = (l: LineInfo): { text: string; color: string } => (l.mr ? { text: one('!' + l.mr.iid + ' ' + l.cord.note), color: l.cord.tone ? toneColor(l.cord.tone) : INK.mut } : { text: 'no MR yet', color: INK.dim });
+const standsOf = (l: LineInfo): { text: string; color: string } => (l.mr ? { text: one('!' + l.mr.iid + ' ' + l.cord.note), color: l.cord.tone ? toneColor(l.cord.tone) : INK.mut } : { text: l.cloud ? 'not linked' : 'no MR yet', color: INK.dim });
 const doingOf = (l: LineInfo): string => { const t = l.doing || l.sub; return t === l.state ? '' : one(t); };
 
 /** Six places from coding to production: passed, where it is, still ahead. */
